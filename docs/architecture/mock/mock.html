@@ -1,0 +1,1085 @@
+<!doctype html><meta charset="utf-8" /><title>Ops · desktop mock v2</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e1014;
+    --side: #12151b;
+    --card: #181c24;
+    --line: #222733;
+    --mut: #8b93a1;
+    --tx: #e6e9ef;
+    --ok: #3fb950;
+    --pend: #c9a227;
+    --bad: #f85149;
+    --acc: #58a6ff;
+    --pur: #a371f7;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    background: var(--bg);
+    color: var(--tx);
+    font: 14px system-ui;
+    display: grid;
+    grid-template-rows: 56px 1fr;
+    overflow: hidden;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  #top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--side);
+  }
+  .chip {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 9px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .chip:hover,
+  .chip.open {
+    border-color: #3a4254;
+  }
+  .chip b {
+    font-size: 17px;
+  }
+  .chip small {
+    color: var(--mut);
+    font-size: 12px;
+  }
+  .chip.green {
+    background: #11301b;
+    border-color: #1f5a30;
+  }
+  .chip.green b {
+    color: var(--ok);
+  }
+  .chip.green small {
+    color: #7fd493;
+  }
+  .chip.pend b {
+    color: var(--pend);
+  }
+  .chip.blue b {
+    color: var(--acc);
+  }
+  .chip.edit b {
+    color: var(--pur);
+  }
+  .sp {
+    flex: 1;
+  }
+  .sep {
+    width: 1px;
+    height: 28px;
+    background: var(--line);
+    margin: 0 6px;
+  }
+  .use {
+    cursor: default;
+    width: 230px;
+    display: block;
+    font-size: 12px;
+    color: var(--mut);
+  }
+  .use .bar {
+    height: 5px;
+    background: #262c38;
+    border-radius: 3px;
+    margin-top: 4px;
+  }
+  .use i {
+    display: block;
+    height: 100%;
+    width: 62%;
+    background: var(--ok);
+    border-radius: 3px;
+  }
+  .use b {
+    font-size: 12px;
+    color: var(--tx);
+  }
+  .pop {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    width: 480px;
+    max-height: 680px;
+    overflow: auto;
+    background: var(--side);
+    border: 1px solid #333b4d;
+    border-radius: 12px;
+    box-shadow: 0 18px 50px #000a;
+    padding: 10px;
+    z-index: 20;
+    white-space: normal;
+    cursor: default;
+  }
+  .pop.r {
+    left: auto;
+    right: 0;
+  }
+  .pop h4 {
+    margin: 10px 4px 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tx);
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .pop h4:hover {
+    color: var(--acc);
+    text-decoration: underline;
+  }
+  .pop h4.first {
+    margin-top: 2px;
+  }
+  .pc {
+    display: block;
+    background: var(--card);
+    border-left: 3px solid var(--acc);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .pc:hover {
+    background: #1e2430;
+  }
+  .pc .t {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pc .t b {
+    font-weight: 600;
+  }
+  .pc .m {
+    color: var(--mut);
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .pc.g {
+    border-color: var(--ok);
+  }
+  .pc.y {
+    border-color: var(--pend);
+  }
+  .pc.pu {
+    border-color: var(--pur);
+  }
+  .tag {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: #262c38;
+    color: #cdd3de;
+    white-space: nowrap;
+  }
+  .tag.g {
+    background: #12351d;
+    color: var(--ok);
+  }
+  .tag.y {
+    background: #3a2f0f;
+    color: var(--pend);
+  }
+  .tag.b {
+    background: #10294a;
+    color: var(--acc);
+  }
+  .tag.pu {
+    background: #2b1d4a;
+    color: var(--pur);
+  }
+  .sch {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--card);
+    margin-bottom: 5px;
+  }
+  .sch .tm {
+    font-variant-numeric: tabular-nums;
+    color: var(--acc);
+    min-width: 92px;
+    white-space: nowrap;
+  }
+  .sch .tx {
+    flex: 1;
+    min-width: 0;
+  }
+  .sch .x {
+    color: var(--bad);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .sch .d {
+    color: var(--ok);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  #main {
+    display: grid;
+    grid-template-columns: 330px 1fr;
+    min-height: 0;
+  }
+  #side {
+    background: var(--side);
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    padding: 8px 8px 20px;
+  }
+  .mainlink {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border-radius: 9px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    margin-bottom: 4px;
+    cursor: pointer;
+  }
+  .mainlink.sel,
+  .s.sel {
+    background: #1c2535;
+    outline: 1px solid #35507d;
+  }
+  .mainlink .ic {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: #243049;
+    display: grid;
+    place-items: center;
+  }
+  .badge {
+    margin-left: auto;
+    background: var(--acc);
+    color: #001;
+    border-radius: 9px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+  }
+  .gh {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--mut);
+    margin: 14px 8px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .s {
+    display: flex;
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    cursor: pointer;
+    align-items: flex-start;
+  }
+  .s:hover {
+    background: #171c26;
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-top: 5px;
+    flex: none;
+    background: #5b6372;
+  }
+  .dot.run {
+    background: var(--ok);
+  }
+  .dot.pend {
+    background: var(--pend);
+  }
+  .s .n {
+    font-weight: 600;
+    line-height: 1.25;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .s.stop .n {
+    font-weight: 500;
+    color: #b4bac6;
+  }
+  .s .m {
+    margin-top: 4px;
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  #chat {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    min-height: 0;
+  }
+  #ch {
+    padding: 12px 22px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-height: 50px;
+  }
+  #ch h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .btn {
+    padding: 6px 14px;
+    border-radius: 8px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .btn.pri {
+    background: var(--acc);
+    color: #001;
+    border: 0;
+    font-weight: 600;
+  }
+  .btn.dng {
+    color: var(--bad);
+  }
+  #msgs {
+    overflow-y: auto;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg {
+    max-width: 880px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--card);
+    line-height: 1.5;
+  }
+  .msg.u {
+    align-self: flex-end;
+    background: #1d3557;
+    border-bottom-right-radius: 3px;
+  }
+  .msg.a {
+    border-bottom-left-radius: 3px;
+  }
+  .msg .w {
+    font-size: 11px;
+    color: var(--mut);
+    margin-bottom: 3px;
+  }
+  .msg code {
+    background: #0b0d11;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 12.5px;
+  }
+  .inj {
+    align-self: stretch;
+    background: #2b1d4a33;
+    border: 1px dashed #4b3a7a;
+    color: #c9b6f2;
+    padding: 7px 12px;
+    border-radius: 9px;
+    font-size: 12.5px;
+  }
+  .act {
+    color: var(--mut);
+    font-size: 12.5px;
+    padding: 2px 6px;
+  }
+  .q {
+    align-self: flex-start;
+    width: 760px;
+    background: #1b2231;
+    border: 1px solid #35507d;
+    border-radius: 12px;
+    padding: 14px;
+  }
+  .q p {
+    margin: 0 0 10px;
+  }
+  .opt {
+    display: flex;
+    gap: 10px;
+    padding: 9px 11px;
+    border: 1px solid #2b3550;
+    border-radius: 9px;
+    margin-bottom: 6px;
+    background: #0e1118;
+    cursor: pointer;
+  }
+  .opt.on {
+    border-color: var(--acc);
+  }
+  .opt i {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid #4a5a80;
+    margin-top: 3px;
+    flex: none;
+  }
+  .opt.on i {
+    background: var(--acc);
+    border-color: var(--acc);
+  }
+  .opt small {
+    color: var(--mut);
+    display: block;
+    margin-top: 2px;
+  }
+  #comp {
+    padding: 12px 22px 18px;
+    border-top: 1px solid var(--line);
+  }
+  .box {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 10px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    min-height: 50px;
+  }
+  .box .in {
+    flex: 1;
+    color: var(--mut);
+  }
+  .ib {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+  }
+  .ib:hover {
+    background: #232a38;
+  }
+  .mic {
+    width: 40px;
+    height: 40px;
+    background: #232a38;
+    font-size: 20px;
+  }
+  .rec {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .rec .rd {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--bad);
+  }
+  .rec .rd.p {
+    background: var(--pend);
+  }
+  .rec .tm {
+    font-variant-numeric: tabular-nums;
+    font-size: 16px;
+    min-width: 48px;
+  }
+  .wave {
+    flex: 1;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .wave i {
+    width: 3px;
+    background: #5b6b8f;
+    border-radius: 2px;
+  }
+  .wave.p i {
+    background: #3c4558;
+  }
+  .modal {
+    position: fixed;
+    inset: 0;
+    background: #000a;
+    display: grid;
+    place-items: center;
+    z-index: 50;
+  }
+  .modal > div {
+    background: var(--side);
+    border: 1px solid #333b4d;
+    border-radius: 12px;
+    padding: 20px 22px;
+    width: 400px;
+  }
+  .modal p {
+    margin: 0 0 16px;
+  }
+  .modal .r {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .t1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sg {
+    position: relative;
+    display: flex;
+    gap: 8px;
+  }
+  .sg .chip {
+    position: static;
+  }
+  .sg .pop {
+    left: auto;
+    right: 0;
+  }
+  #ch {
+    height: 56px;
+    padding: 0 22px;
+  }
+  .btn {
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .box {
+    height: 56px;
+  }
+  .box .in {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--tx);
+  }
+  .box .in.ph {
+    color: var(--mut);
+  }
+  .att {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    background: #232a38;
+    border-radius: 8px;
+    padding: 5px 9px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .att u {
+    text-decoration: none;
+    color: var(--mut);
+    cursor: pointer;
+  }
+  .recbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0 10px 0 14px;
+    height: 48px;
+    margin-bottom: 8px;
+  }
+  .recbar .ind {
+    width: 20px;
+    text-align: center;
+    font-size: 15px;
+  }
+  .recbar .rd {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--bad);
+  }
+  .recbar .tm {
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
+    min-width: 42px;
+  }
+  .rb {
+    height: 34px;
+    min-width: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: #232a38;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .rb.c {
+    color: var(--bad);
+  }
+  .ib.hot {
+    background: #3d1517;
+    color: var(--bad);
+  }
+  .pop .sch {
+    margin-left: 18px;
+  }
+  .sch .x,
+  .sch .d {
+    min-width: 52px;
+    text-align: left;
+  }
+  .hd {
+    width: 10px;
+    color: var(--mut);
+    font-weight: 700;
+    margin-top: 1px;
+    flex: none;
+    text-align: center;
+  }
+  .gh b {
+    color: var(--tx);
+    font-weight: 600;
+    margin-left: 4px;
+  }
+  .gh .ag {
+    letter-spacing: 0;
+    text-transform: none;
+    display: flex;
+    gap: 8px;
+  }
+  .phd {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 0 4px 4px;
+  }
+  .phd b {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--mut);
+  }
+  .phd label {
+    font-size: 12px;
+    color: var(--mut);
+    cursor: pointer;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .tm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--acc);
+    white-space: nowrap;
+  }
+  .tm span {
+    margin-right: 8px;
+  }
+  .tm i {
+    font-style: normal;
+    display: inline-block;
+    width: 30px;
+    text-align: right;
+  }
+  .tm i + i {
+    margin-left: 6px;
+  }
+  .tm.dim,
+  .tm em {
+    color: var(--mut);
+    font-style: normal;
+    font-size: 12px;
+  }
+  .sch .tm {
+    min-width: 112px;
+  }
+  .sch .x,
+  .sch .rs {
+    min-width: 74px;
+  }
+  .rs {
+    color: var(--acc);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .cb {
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    color: var(--mut);
+    width: 26px;
+    text-align: center;
+  }
+  .cb:hover {
+    color: var(--tx);
+  }
+  .sch.dim .tx {
+    color: var(--mut);
+  }
+  .strk {
+    text-decoration: line-through;
+  }
+  .tm > span:first-child {
+    display: inline-block;
+    width: 24px;
+    margin-right: 6px;
+    text-align: center;
+  }
+</style>
+<div id="top"></div>
+<div id="main">
+  <div id="side"></div>
+  <div id="chat"></div>
+</div>
+<div id="modal"></div>
+<script>
+  const Q = new URLSearchParams(location.search);
+  // lu = minutes since YOU last submitted text; the only sort key inside a group
+  const S = [
+    { id: 'ux', n: 'better UX vs stock discord application', st: 'run', m: 'sonnet', lu: 1 },
+    { id: 'org', n: 'github organization switch', st: 'run', m: 'sonnet', lu: 9, bg: 1 },
+    {
+      id: 'rule',
+      n: '⏳ rule: apply standards/pull/100 changes to our rules if not already done',
+      st: 'run',
+      m: 'sonnet',
+      lu: 12,
+    },
+    { id: 'nina', n: 'nina-multi-filter-sky-flats', st: 'run', m: 'sonnet', lu: 41, bg: 2, sc: 2, td: 0 },
+    { id: 'rv6', n: '⏳ review: nina-multi-filter-sky-flats/pull/6', st: 'run', m: 'sonnet', lu: 180 },
+    { id: 'dl', n: 'reviews queued for over an hour', st: 'pend', m: 'sonnet', lu: 660 },
+    { id: 'img', n: 'image-search', st: 'stop', m: 'sonnet', lu: 60 },
+    { id: 'cl', n: 'run claude reviews from an action on github?', st: 'stop', m: 'sonnet', lu: 120, td: 1 },
+    { id: 'biz', n: 'business idea, hosted skyfolio', st: 'stop', m: 'sonnet', lu: 125 },
+    { id: 'dep', n: 'PRs from dependabot', st: 'stop', m: 'sonnet', lu: 130 },
+    { id: 'rv5', n: 'review: nina-multi-filter-sky-flats/pull/5', st: 'stop', m: 'sonnet', lu: 185 },
+    { id: 'pol', n: 'polaroid cameras', st: 'stop', m: 'opus', lu: 190 },
+    { id: 'dead', n: 'update review process for deadlocks', st: 'stop', m: 'sonnet', lu: 780 },
+    { id: 'ci', n: 'CI check for automated code reviews', st: 'stop', m: 'opus', lu: 960 },
+  ];
+  const ORDER = ['run', 'pend', 'stop'],
+    byLu = (a, b) => a.lu - b.lu;
+  const sorted = [...S].sort((a, b) => ORDER.indexOf(a.st) - ORDER.indexOf(b.st) || byLu(a, b)); // same order drives the popovers
+  const nm = (id) => (id === 'main' ? 'Main' : S.find((x) => x.id === id).n);
+  // per-thread scheduled items [seconds until fire, text]; to-dos [text]
+  // schedule: [secondsLeft,text,status,agoIfClosed]; todo: [text,status,agoIfClosed]
+  const SCH = {
+    main: [[3542, 'ping me about the message bus decision', 'open']],
+    rule: [
+      [25272, 'check whether pull/100 merged', 'open'],
+      [11645, 'ping me about standards review', 'open'],
+      [0, 'check the deploy log after the merge', 'canceled', 720],
+    ],
+    nina: [
+      [
+        97445,
+        'run the morning flat test summary and send me the per-filter stacked images plus the rejection statistics so I can decide whether tonight is worth another session',
+        'open',
+      ],
+      [45, 'check the flat stack finished', 'open'],
+    ],
+    ux: [[0, 'run the morning summary', 'fired', 3700]],
+  };
+  const TD = {
+    main: [
+      ['renew RustDesk password', 'done', '4m'],
+      ['decide on message bus', 'open'],
+    ],
+    ux: [['review Discord thread-list ordering', 'open']],
+    cl: [['compare Actions runner cost vs local', 'open']],
+  };
+  const fmt2 = (s) => {
+    const d = Math.floor(s / 86400),
+      h = Math.floor((s % 86400) / 3600),
+      m = Math.floor((s % 3600) / 60),
+      x = s % 60;
+    return d ? [d + 'd', h + 'h'] : h ? [h + 'h', m + 'm'] : [m + 'm', x + 's'];
+  }; // two largest units, no zero padding; below an hour always minutes+seconds
+  const tmHtml = (s) => {
+    const [a, b] = fmt2(s);
+    return '<i>' + a + '</i><i>' + b + '</i>';
+  };
+  const PRS = {
+    ready: {
+      t: 'Ready',
+      cls: 'green',
+      items: [
+        [
+          'standards#100',
+          'docs(build): add untrusted PR guidance to github-workflows',
+          'agent ✓ clean',
+          'g',
+          'updated 6m',
+        ],
+        [
+          'main-branch-protection#6',
+          'feat(ruleset): scope the ruleset to the default branch',
+          'agent ✓ clean',
+          'g',
+          'updated 14m',
+        ],
+      ],
+    },
+    pend: {
+      t: 'Pending',
+      cls: 'pend',
+      items: [
+        ['skyfolio-architecture#1', 'docs: add scope, C4 levels 1-3, data model and ADRs', 'queued', 'b', 'updated 2m'],
+        ['nina-multi-filter-sky-flats#7', 'fix(flats): handle missing filter in header', 'queued', 'b', 'updated 5m'],
+        ['mcp-location-server#4', 'feat: elevation cache', 'conflict, skipped', 'y', 'updated 1h'],
+      ],
+    },
+    rev: {
+      t: 'Reviewing',
+      cls: 'blue',
+      items: [['nina-multi-filter-sky-flats#6', 'refactor: split flat-matching', 'running 4m', 'b', 'sha 5e3c217']],
+    },
+    edit: {
+      t: 'Editing',
+      cls: 'edit',
+      items: [
+        ['standards#99', 'docs: review cycles', '3 important · author working', 'y', 'sent back 22m ago'],
+        ['work#42', 'feat: card refiner', '1 critical · author stopped', 'y', 'sent back 3h ago'],
+      ],
+    },
+  };
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  let pop = Q.get('pop'),
+    hist = Q.get('hist') === '1';
+  const prChip = (k) => {
+    const g = PRS[k];
+    return `<div class="chip ${g.cls} ${pop === k ? 'open' : ''}" data-pop=${k}><b>${g.items.length}</b><small>${g.t}</small>${pop === k ? `<div class=pop>${g.items.map((i) => `<a class="pc ${i[3]}" href="#"><div class=t><b>${i[0]}</b><span class="tag ${i[3]}">${i[2]}</span></div><div class=m>${esc(i[1])}</div><div class=m>${i[4]} ↗</div></a>`).join('')}</div>` : ''}</div>`;
+  };
+  const ord = ['main', ...sorted.map((x) => x.id)];
+  const head = (id, first) =>
+    `<h4 class="${first ? 'first' : ''}" title="${esc(nm(id))}" data-s=${id}>${esc(nm(id))}</h4>`;
+  const vis = (st) => st === 'open' || hist;
+  const hdr = (t) =>
+    `<div class=phd><b>${t}</b><label><input type=checkbox data-hist ${hist ? 'checked' : ''}> Show last hour</label></div>`;
+  function schPop() {
+    let f = 1;
+    return (
+      `<div class="pop r">${hdr('Schedules')}` +
+      ord
+        .filter((id) => (SCH[id] || []).some((r) => vis(r[2])))
+        .map((id) => {
+          const h = head(id, f);
+          f = 0;
+          return (
+            h +
+            SCH[id]
+              .map((r, i) => [r, i])
+              .filter(([r]) => vis(r[2]))
+              .map(([[s, t, st, ago], i]) => {
+                const act =
+                  st === 'open'
+                    ? `<span class=x data-act="sc:${id}:${i}">✕ Cancel</span>`
+                    : st === 'canceled'
+                      ? `<span class=rs data-act="sc:${id}:${i}">↺ Restore</span>`
+                      : '<span class=x style="visibility:hidden">·</span>';
+                const tm =
+                  st === 'fired'
+                    ? `<span class="tm dim"><span>✅</span>${tmHtml(ago)}</span>`
+                    : st === 'canceled'
+                      ? `<span class="tm dim"><span style="color:var(--bad)">✕</span>${tmHtml(ago)}</span>`
+                      : `<span class=tm data-s=${s}><span>⏰</span>${tmHtml(s)}</span>`;
+                return `<div class="sch ${st === 'open' ? '' : 'dim'}">${act}${tm}<span class="tx t1" title="${esc(t)}">${esc(t)}</span></div>`;
+              })
+              .join('')
+          );
+        })
+        .join('') +
+      '</div>'
+    );
+  }
+  function tdPop() {
+    let f = 1;
+    return (
+      `<div class="pop r">${hdr('TODOs')}` +
+      ord
+        .filter((id) => (TD[id] || []).some((r) => vis(r[1] === 'open' ? 'open' : 'x')))
+        .map((id) => {
+          const h = head(id, f);
+          f = 0;
+          return (
+            h +
+            TD[id]
+              .map((r, i) => [r, i])
+              .filter(([r]) => vis(r[1] === 'open' ? 'open' : 'x'))
+              .map(
+                ([[t, st], i]) =>
+                  `<div class="sch ${st === 'done' ? 'dim' : ''}"><span class=cb data-act="td:${id}:${i}" title="${st === 'done' ? 'Mark not done' : 'Mark done'}">${st === 'done' ? '☑' : '☐'}</span><span class="tx t1 ${st === 'done' ? 'strk' : ''}" title="${esc(t)}">${esc(t)}</span></div>`,
+              )
+              .join('')
+          );
+        })
+        .join('') +
+      '</div>'
+    );
+  }
+  const cnt = (o, k, v) =>
+    Object.values(o)
+      .flat()
+      .filter((r) => r[k] === v).length;
+  function drawTop() {
+    const nS = cnt(SCH, 2, 'open'),
+      nT = cnt(TD, 1, 'open');
+    document.getElementById('top').innerHTML =
+      ['ready', 'pend', 'rev', 'edit'].map(prChip).join('') +
+      `<div class=sp></div>
+ <div class=sg><div class="chip ${pop === 'sched' ? 'open' : ''}" data-pop=sched><span>⏰</span><b>${nS}</b><small>Schedules</small></div>
+ <div class="chip ${pop === 'todo' ? 'open' : ''}" data-pop=todo><span>☐</span><b>${nT}</b><small>TODOs</small></div>${pop === 'sched' ? schPop() : pop === 'todo' ? tdPop() : ''}</div>
+ <div class=sep></div><div class="chip use"><div><b>7-day</b> · 62% left · resets Mon 07:00<div class=bar><i></i></div></div></div>`;
+  }
+  drawTop();
+  // sidebar
+  const sel = Q.get('s') || 'rule';
+  const row = (
+    x,
+  ) => `<div class="s ${x.st === 'stop' ? 'stop' : ''} ${sel === x.id ? 'sel' : ''}" data-s=${x.id}><span class="dot ${x.st}"></span><div style="min-width:0"><div class=n>${esc(x.n)}</div>
+ <div class=m><span class=tag>${x.m}</span>${x.sc ? `<span class=tag>⏰ ${x.sc}</span>` : ''}${x.td ? `<span class=tag>☑ ${x.td}</span>` : ''}${x.bg ? `<span class="tag b">+${x.bg} bg</span>` : ''}</div></div></div>`;
+  const sc = (id) => (SCH[id] || []).filter((r) => r[2] === 'open').length,
+    tdn = (id) => (TD[id] || []).filter((r) => r[1] === 'open').length;
+  S.forEach((x) => {
+    x.sc = sc(x.id) || 0;
+    x.td = tdn(x.id) || 0;
+  });
+  const agg = (k, f) => S.filter((x) => x.st === k).reduce((n, x) => n + x[f], 0);
+  document.getElementById('side').innerHTML =
+    `<div class="s ${sel === 'main' ? 'sel' : ''}" data-s=main><span class=hd>#</span><div style="min-width:0;flex:1"><div class=n>Main</div><div class=m><span class=tag>⏰ ${sc('main')}</span><span class=tag>☑ ${tdn('main')}</span></div></div><span class=badge>3</span></div>` +
+    [
+      ['run', 'Running'],
+      ['pend', 'Pending'],
+      ['stop', 'Stopped'],
+    ]
+      .map(
+        ([k, t]) =>
+          `<div class=gh><span>${t}<b>${S.filter((x) => x.st === k).length}</b></span><span class=ag><span>⏰ ${agg(k, 'sc')}</span><span>☑ ${agg(k, 'td')}</span></span></div>` +
+          S.filter((x) => x.st === k)
+            .sort(byLu)
+            .map(row)
+            .join(''),
+      )
+      .join('');
+  // chat
+  const cur = sel === 'main' ? { id: 'main', n: 'Main' } : S.find((x) => x.id === sel);
+  const MSG = {
+    rule: `<div class="msg u"><div class=w>you · 12m ago</div>apply the standards/pull/100 changes to our rules if not already done</div>
+ <div class="msg a"><div class=w>claude · 11m ago</div>Read PR 100 (4 files). Two of the rules already exist in <code>USER-RULES.md</code>. One is new: untrusted PR guidance for GitHub workflows.</div>
+ <div class=act>⚙ Read · SESSION-BOOT.md, PROCESS.md, USER-RULES.md</div>
+ <div class=inj>⚡ Rules updated by !rule curator: 1 line added to USER-RULES.md (delivered)</div>
+ <div class=q><p><b>Which file should the new rule go in?</b></p>
+ <div class="opt on"><i></i><div>USER-RULES.md<small>One imperative line, newest last. Delivered to all live sessions.</small></div></div>
+ <div class=opt><i></i><div>SESSION-BOOT.md<small>Prepended to every new session brief.</small></div></div>
+ <div class=opt><i></i><div>PROCESS.md<small>Lifecycle rules.</small></div></div>
+ <div style="display:flex;gap:8px;margin-top:10px"><button class="btn pri">Submit answer</button><button class=btn>Other…</button></div></div>`,
+    img: `<div class="msg u"><div class=w>you · 1h ago</div>compare the three image-search backends on 50 test frames</div>
+ <div class="msg a"><div class=w>claude · 1h ago</div>Done. <code>t3</code> wins on recall, <code>gaia</code> on speed. Report in <code>image-search/REPORT.md</code>.</div>`,
+    ux: `<div class="msg u"><div class=w>you · 1m ago</div>Phone form factor is secondary. Desktop first.</div><div class="msg a"><div class=w>claude · now</div>Rebuilding the board as a session-centric layout…</div>`,
+    main: `<div class=inj>⚡ Router restarted · 8 sessions re-attached</div><div class="msg a"><div class=w>router · 2m ago</div><b>PR ready for your review:</b> standards#100</div><div class="msg a"><div class=w>router · 40m ago</div>⏰ Reminder: renew RustDesk password</div>`,
+  };
+  const rec = Q.get('rec');
+  const bars = Array.from(
+    { length: 60 },
+    (_, i) => `<i style="height:${(6 + Math.abs(Math.sin(i * 0.7) * 16)) | 0}px"></i>`,
+  ).join('');
+  const paused = rec === '2' || rec === '4',
+    recording = rec === '1' || paused,
+    stopped = rec === '3';
+  const bar = recording
+    ? `<div class=recbar><span class=ind>${paused ? '⏸' : '<span class=rd></span>'}</span><span class=tm>${paused ? '1:24' : '0:47'}</span><div class="wave ${paused ? 'p' : ''}">${bars}</div><button class=rb>${paused ? '▶ Resume' : '⏸ Pause'}</button><button class=rb>⏹ Stop</button><button class="rb c">✕ Cancel</button></div>`
+    : '';
+  const chips = '<div class="in ph">Message</div>';
+  const comp = `${bar}<div class=box><span class=ib>＋</span>${chips}<button class="ib mic ${recording ? 'hot' : ''}" title="Click to record">🎙</button><button class="btn pri">Send</button></div>`;
+  document.getElementById('chat').innerHTML =
+    `<div id=ch><h3>${esc(cur.n)}</h3><div style="flex:1"></div><button class="btn dng" style="visibility:${cur.st === 'run' ? 'visible' : 'hidden'}">Stop</button></div><div id=msgs>${MSG[sel] || MSG.img}${stopped ? '<div class="msg u"><div class=w>you · now</div>🎙 voice message · 1:24 · <span style="color:var(--mut)">transcribing…</span></div>' : ''}</div><div id=comp>${comp}</div>`;
+  if (rec === '4')
+    document.getElementById('modal').innerHTML =
+      `<div class=modal><div><p><b>Discard this recording?</b><br><span style="color:var(--mut)">1:24 recorded. It cannot be recovered.</span></p><div class=r><button class=btn>Keep recording</button><button class="btn dng">Discard</button></div></div></div>`;
+  document.querySelectorAll('[data-s]').forEach((e) => {
+    if (!/^\d+$/.test(e.dataset.s))
+      e.onclick = (ev) => {
+        ev.stopPropagation();
+        Q.set('s', e.dataset.s);
+        Q.delete('pop');
+        location.search = Q;
+      };
+  });
+  document.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const [k, id, i] = act.dataset.act.split(':');
+      if (k === 'sc') {
+        const r = SCH[id][i];
+        r[2] = r[2] === 'open' ? ((r[3] = 5), (r[2] = 'canceled')) : ((r[2] = 'open'), (r[0] = r[0] || 600));
+      } else {
+        const r = TD[id][i];
+        r[1] = r[1] === 'open' ? ((r[2] = '0m'), 'done') : 'open';
+      }
+      drawTop();
+      return;
+    }
+    if (e.target.closest('[data-hist]')) {
+      hist = e.target.closest('[data-hist]').checked;
+      drawTop();
+      return;
+    }
+    const ch = e.target.closest('[data-pop]');
+    if (ch) {
+      pop = pop === ch.dataset.pop ? '' : ch.dataset.pop;
+      drawTop();
+    }
+  });
+  setInterval(
+    () =>
+      document.querySelectorAll('.tm[data-s]').forEach((e) => {
+        const s = Math.max(0, +e.dataset.s - 1);
+        e.dataset.s = s;
+        const [a, b] = fmt2(s);
+        const i = e.querySelectorAll('i');
+        i[0].textContent = a;
+        i[1].textContent = b;
+      }),
+    1000,
+  );
+</script>
