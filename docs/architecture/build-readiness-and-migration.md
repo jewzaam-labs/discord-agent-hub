@@ -2,7 +2,7 @@
 
 Date: 2026-12-12. Companion to `design.md` and `dependencies-and-rebuild.md`.
 
-Hard constraint (user, 2026-12-12): nothing that is running today is changed while the new system is built and tested. That covers `discord-router` (code, state, scheduled tasks `DiscordRouter` and `RouterAutoRestart`), the live Discord bot and its token, `_claude` tools and scheduled tasks, and `~\.claude`. The new system is built beside it and replaces it only at an explicit cutover.
+Hard constraint (user, 2026-12-12): nothing that is running today is changed while the new system is built and tested. That covers the current router (code, state and its scheduled tasks), the live Discord bot and its token, the host-side tooling and scheduled tasks, and the Claude Code configuration. The new system is built beside it and replaces it only at an explicit cutover.
 
 ## 1. To settle before building
 
@@ -30,13 +30,13 @@ Decided (user, 2026-12-12): no state migration and no cutover window. The new pl
 ### Phase 1: parallel use
 
 - New work starts in the new main channel; old threads keep running on the router until they finish. Both systems live side by side; nothing on the router changes.
-- Shared resources to watch: total live Claude processes (router cap 3 plus runner cap) against RAM and the usage quota; the PR review tasks (`PrAutoReview`, `PrSnapshot`) keep running for both, since the hub only reads GitHub.
+- Shared resources to watch: total live Claude processes (router cap 3 plus runner cap) against RAM and the usage quota; the host-side PR review tasks keep running for both, since the hub only reads GitHub.
 - Exit: the user no longer starts work on the router.
 
 ### Phase 2: retire the router (user decides when)
 
-- When no router thread is still needed: disable `DiscordRouter` and `RouterAutoRestart` (a user-approved action at that time), archive `discord-router`, retire scripts the hub replaced. Nothing is imported; old threads stay readable in Discord. If an old thread must continue, the user starts a new thread on the new platform and points it at the old one.
-- Terminal sessions' Discord notices (`_claude/discord/notify.js`) use the old bot's REST API, not the gateway; decide then whether they move to the new bot.
+- When no router thread is still needed: disable the router's scheduled tasks (a user-approved action at that time), archive the router repository, retire scripts the hub replaced. Nothing is imported; old threads stay readable in Discord. If an old thread must continue, the user starts a new thread on the new platform and points it at the old one.
+- Terminal sessions' Discord notices use the old bot's REST API, not the gateway; decide then whether they move to the new bot.
 
 ## 3. Parity checklist (from the router's documented features)
 
