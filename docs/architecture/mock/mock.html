@@ -790,10 +790,10 @@
     { id: 'dl', n: 'reviews queued for over an hour', st: 'pend', m: 'sonnet', lu: 660 },
     { id: 'img', n: 'image-search', st: 'stop', m: 'sonnet', lu: 60 },
     { id: 'cl', n: 'run claude reviews from an action on github?', st: 'stop', m: 'sonnet', lu: 120, td: 1 },
-    { id: 'biz', n: 'business idea, hosted skyfolio', st: 'stop', m: 'sonnet', lu: 125 },
+    { id: 'biz', n: 'release checklist', st: 'stop', m: 'sonnet', lu: 125 },
     { id: 'dep', n: 'PRs from dependabot', st: 'stop', m: 'sonnet', lu: 130 },
     { id: 'rv5', n: 'review: nina-multi-filter-sky-flats/pull/5', st: 'stop', m: 'sonnet', lu: 185 },
-    { id: 'pol', n: 'polaroid cameras', st: 'stop', m: 'opus', lu: 190 },
+    { id: 'pol', n: 'camera research', st: 'stop', m: 'opus', lu: 190 },
     { id: 'dead', n: 'update review process for deadlocks', st: 'stop', m: 'sonnet', lu: 780 },
     { id: 'ci', n: 'CI check for automated code reviews', st: 'stop', m: 'opus', lu: 960 },
   ];
@@ -822,7 +822,7 @@
   };
   const TD = {
     main: [
-      ['renew RustDesk password', 'done', '4m'],
+      ['renew the domain registration', 'done', '4m'],
       ['decide on message bus', 'open'],
     ],
     ux: [['review Discord thread-list ordering', 'open']],
@@ -1016,7 +1016,7 @@
     img: `<div class="msg u"><div class=w>you · 1h ago</div>compare the three image-search backends on 50 test frames</div>
  <div class="msg a"><div class=w>claude · 1h ago</div>Done. <code>t3</code> wins on recall, <code>gaia</code> on speed. Report in <code>image-search/REPORT.md</code>.</div>`,
     ux: `<div class="msg u"><div class=w>you · 1m ago</div>Phone form factor is secondary. Desktop first.</div><div class="msg a"><div class=w>claude · now</div>Rebuilding the board as a session-centric layout…</div>`,
-    main: `<div class=inj>⚡ Router restarted · 8 sessions re-attached</div><div class="msg a"><div class=w>router · 2m ago</div><b>PR ready for your review:</b> standards#100</div><div class="msg a"><div class=w>router · 40m ago</div>⏰ Reminder: renew RustDesk password</div>`,
+    main: `<div class=inj>⚡ Router restarted · 8 sessions re-attached</div><div class="msg a"><div class=w>router · 2m ago</div><b>PR ready for your review:</b> standards#100</div><div class="msg a"><div class=w>router · 40m ago</div>⏰ Reminder: renew the domain registration</div>`,
   };
   const rec = Q.get('rec');
   const bars = Array.from(
