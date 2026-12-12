@@ -4,12 +4,12 @@ Date: 2026-12-12. Companion to `design.md`.
 
 ## 1. Does the hub consume the router, or is it separate?
 
-Separate, with a clean split of responsibilities. Today `discord-router` does two jobs in one process: it is the Discord bot (the single gateway connection, commands, threads, polls, voice) and it is the session runtime (one Claude Code process per thread, detached hosts, idle exit, at most 3 live). The future design (section 7 of the architecture doc) separates them:
+Separate, with a clean split of responsibilities. Today the current router does two jobs in one process: it is the Discord bot (the single gateway connection, commands, threads, polls, voice) and it is the session runtime (one Claude Code process per thread, detached hosts, idle exit, at most 3 live). The future design (section 7 of the architecture doc) separates them:
 
-| Component       | Repository                                                                                                            | Owns                                                                                                                                                               | Runs where                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Hub             | `jewzaam-labs/discord-agent-hub`                                                                                      | State and command service, browser board, Discord adapter (the bot's one gateway connection), PR/review feed, schedules and to-dos, the large-file upload endpoint | Anywhere reachable on the home network (laptop now; the Pi or hosted later)     |
-| Session runtime | `jewzaam-labs/discord-agent-runner` (name decided 2026-12-12; source is today's `discord-router` reduced to this job) | Starting, stopping and talking to Claude Code processes; streaming their events; nothing about Discord                                                             | Must run on the machine where Claude Code and the source tree live (the laptop) |
+| Component       | Repository                                                                                                  | Owns                                                                                                                                                               | Runs where                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Hub             | `jewzaam-labs/discord-agent-hub`                                                                            | State and command service, browser board, Discord adapter (the bot's one gateway connection), PR/review feed, schedules and to-dos, the large-file upload endpoint | Anywhere reachable on the home network (laptop now; the Pi or hosted later)     |
+| Session runtime | `jewzaam-labs/discord-agent-runner` (name decided 2026-12-12; source is today's router reduced to this job) | Starting, stopping and talking to Claude Code processes; streaming their events; nothing about Discord                                                             | Must run on the machine where Claude Code and the source tree live (the laptop) |
 
 Why two projects:
 
@@ -24,7 +24,7 @@ browser board --> hub --> Discord (bot)
                   hub --> GitHub (PRs, reviews, checks)
                   hub --> Pi drop (uploads, in/out folders)
                   hub --> session runtime --> Claude Code CLI --> Anthropic
-                                          --> source repos, _claude rules and hooks
+                                          --> source repos, rules and hooks
 ```
 
 The hub never runs Claude itself; the runtime never talks to Discord.
@@ -41,6 +41,6 @@ What `discord-agent-hub` (and the runtime repository) should provide so a wiped 
 2. **A secrets checklist, not secrets in git:** the script stops at each missing login (GitHub, Claude, Discord token, drop credential) and says which one; it never prints or stores them.
 3. **One state directory** for the hub and one for the runtime, backed up to the Pi on a schedule, restored by the bootstrap. Contents: thread-to-session map, schedules, to-dos, PR pipeline state. Session transcripts belong in the runtime's state and are backed up the same way, so threads can resume after a rebuild.
 4. **Health check** that reports each dependency (Discord connected, GitHub reachable, drop mounted, runtime reachable, Claude login valid) and is shown on the board.
-5. **Pi side** (upload endpoint and drop shares) has its own setup in `drop-nas` (`setup.sh` exists today); the hub's bootstrap only checks it is reachable.
+5. **Pi side** (upload endpoint and drop shares) has its own setup, kept outside this repository; the hub's bootstrap only checks it is reachable.
 
 Order on a wiped machine: OS and accounts, remote access (so the user can reach it), tools, logins, bootstrap script, health check green, then the runtime and the hub start.
