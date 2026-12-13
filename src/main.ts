@@ -52,6 +52,7 @@ export function makePrFeed(
   settings: ReturnType<typeof loadSettings>,
   hub: () => { onApprovedGreen(p: RawPr): void } | null,
   fetch: () => Promise<RawPr[]> = () => ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser }),
+  log: (what: string, detail: string) => void = () => {},
 ): PrFeed {
   return new PrFeed({
     githubUser: settings.githubUser,
@@ -59,6 +60,7 @@ export function makePrFeed(
     debounceMs: 180_000,
     fetch,
     announced: loadAnnounced(settings.stateDir),
+    log,
     onApprovedGreen: (p) => hub()?.onApprovedGreen(p),
   });
 }
@@ -129,7 +131,7 @@ export async function start(
 
     const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
-    const prFeed = dev ? null : makePrFeed(settings, () => hubRef);
+    const prFeed = dev ? null : makePrFeed(settings, () => hubRef, undefined, err);
     const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
     const hub = new Hub({
       runner,

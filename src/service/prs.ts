@@ -133,6 +133,7 @@ export class PrFeed {
     onChange?: () => void;
     onApprovedGreen?: (p: RawPr) => void;
     announced?: string[];
+    log?: (what: string, detail: string) => void;
   };
   private list: PrCard[] = [];
   private seen: Set<string>;
@@ -167,9 +168,12 @@ export class PrFeed {
       }
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
+      if (this.lastError) this.o.log?.('pr feed', 'recovered');
       this.lastError = null;
     } catch (e) {
-      this.lastError = String((e as Error).message ?? e).slice(0, 300);
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      if (msg !== this.lastError) this.o.log?.('pr feed', String((e as Error).stack ?? e));
+      this.lastError = msg;
     }
     if (JSON.stringify([this.list, this.lastError]) !== before) this.o.onChange?.();
   }

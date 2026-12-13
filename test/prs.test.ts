@@ -542,3 +542,29 @@ test('toRawPr: approvals keep each author latest APPROVED review with its commit
   );
   assert.deepEqual(r.approvals, [{ login: 'jewzaam', sha: 'f'.repeat(40) }]);
 });
+
+test('PrFeed logs when the error changes and when it recovers', async () => {
+  const logs: string[] = [];
+  let mode: 'a' | 'b' | 'ok' = 'a';
+  const feed = new PrFeed({
+    githubUser: 'u',
+    agentUser: 'a',
+    debounceMs: 0,
+    fetch: async () => {
+      if (mode === 'ok') return [];
+      throw new Error(mode === 'a' ? 'boom a' : 'boom b');
+    },
+    log: (w, d) => void logs.push(`${w}: ${d}`),
+  });
+  await feed.poll();
+  await feed.poll(); // same error: not logged again
+  mode = 'b';
+  await feed.poll();
+  mode = 'ok';
+  await feed.poll();
+  await feed.poll();
+  assert.equal(logs.length, 3);
+  assert.match(logs[0]!, /boom a/);
+  assert.match(logs[1]!, /boom b/);
+  assert.match(logs[2]!, /recovered/);
+});
