@@ -77,6 +77,10 @@ test('upload: a failed save refunds its token; a stored upload is never answered
   for (let i = 0; i < 30; i++)
     assert.equal((await call('POST', '/api/upload?threadId=t1&name=a', own, 'x')).status, 200);
   assert.equal((await call('POST', '/api/upload?threadId=t1&name=a', own, 'x')).status, 429);
+  for (let i = 0; i < 5; i++)
+    assert.equal((await call('POST', '/api/upload?threadId=t1&name=a', own, 'x')).status, 429);
+  // 429s are rate-gated per status and address like 401s: one line for six refusals in the same minute
+  assert.equal(logs.filter((l) => l[0] === 'web refused' && l[1] === 429).length, 1);
 });
 
 test('401 refusals are logged once per source address per minute', async () => {

@@ -78,7 +78,8 @@ function setState(s) {
   renderTitle();
 }
 async function act(path, json) {
-  await post(path, json);
+  const r = await post(path, json);
+  if (!r.ok) localMsg(sel, 'Action failed: ' + errText(r));
   await loadState();
 }
 const session = (id) => (state ? state.sessions.find((x) => x.id === id) : undefined);

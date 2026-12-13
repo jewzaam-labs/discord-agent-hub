@@ -30,7 +30,8 @@ export function readQuota(file: string | undefined, now: number, log?: (msg: str
       label: typeof q.label === 'string' && q.label.trim() ? q.label.trim().slice(0, 40) : '7-day',
     };
   } catch (e) {
-    log?.(`quota file ${file}: ${(e as Error).message}`);
+    // a SyntaxError message can quote file content (see util/store.ts): log only that it is not JSON
+    log?.(`quota file ${file}: ${e instanceof SyntaxError ? 'not valid JSON' : (e as Error).message}`);
     return null;
   }
 }
