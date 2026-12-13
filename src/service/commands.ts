@@ -83,6 +83,10 @@ export const HELP: string = GROUPS.map(
 
 const NUM = /^#?\d+$/;
 
+// Over-long text is refused, never cut: a truncated scheduled instruction would run with its end missing.
+const capped = (name: string, arg: string, max: number, ok: Parsed): Parsed =>
+  arg.length > max ? { name: 'error', message: `!${name} text is ${arg.length} characters; the limit is ${max}` } : ok;
+
 export function parse(text: string): Parsed | null {
   const m = /^!([\w-]+)[ \t]*([\s\S]*)$/.exec(String(text).trim());
   if (!m) return null;
@@ -106,11 +110,13 @@ export function parse(text: string): Parsed | null {
     case 'at':
     case 'remind':
       return arg
-        ? { name, text: arg.slice(0, 2000) }
+        ? capped(name, arg, 2000, { name, text: arg })
         : { name: 'error', message: `!${name} needs a time and a message: !${name} <when> <text>` };
     case 'todo':
     case 'todos':
-      return /^(done|completed)$/i.test(arg) ? { name: 'todo', done: true } : { name: 'todo', text: arg.slice(0, 500) };
+      return /^(done|completed)$/i.test(arg)
+        ? { name: 'todo', done: true }
+        : capped(name, arg, 500, { name: 'todo', text: arg });
     case 'resume':
     case 'unpause':
       return { name: 'resume' };
@@ -129,15 +135,15 @@ export function parse(text: string): Parsed | null {
         : { name: 'error', message: '!cancel needs an id from !schedules: !cancel 3' };
     case 'rule':
       return arg
-        ? { name, text: arg.slice(0, 1500) }
+        ? capped(name, arg, 1500, { name, text: arg })
         : { name: 'error', message: '!rule needs the rule text: !rule <text>' };
     case 'new':
       return arg
-        ? { name, text: arg.slice(0, 2000) }
+        ? capped(name, arg, 2000, { name, text: arg })
         : { name: 'error', message: '!new needs a title: !new <title> [in <folder>]' };
     case 'review':
       return arg
-        ? { name, text: arg.slice(0, 2000) }
+        ? capped(name, arg, 2000, { name, text: arg })
         : {
             name: 'error',
             message:
