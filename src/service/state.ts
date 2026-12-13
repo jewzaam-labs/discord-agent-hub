@@ -165,19 +165,26 @@ export class HubStore {
         this.log('state version unsupported', e.message);
         throw e;
       }
-      this.aside('bad', true); // corrupt: keep it for the user, start empty
-      this.log('state corrupt, set aside', (e as Error).message);
+      // corrupt: keep it for the user, start empty. If the copy cannot be kept, never overwrite the original.
+      if (this.aside('bad', true)) this.log('state corrupt, set aside', (e as Error).message);
+      else {
+        this.locked = true;
+        this.log('state corrupt and could not be set aside; hub.json will not be overwritten', (e as Error).message);
+      }
       this.state = emptyState();
     }
   }
 
-  private aside(kind: 'bad' | 'unreadable' | 'newer', move = false): void {
+  private aside(kind: 'bad' | 'unreadable' | 'newer', move = false): boolean {
     const to = `${this.file}.${kind}-${this.clock.now()}`;
     try {
       if (move) fs.renameSync(this.file, to);
       else fs.copyFileSync(this.file, to);
-    } catch {
-      /* best effort */
+      return true;
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      this.log(`could not set aside ${this.file} (${kind}): ${err.code ?? 'unknown errno'} ${err.message}`);
+      return false;
     }
   }
 

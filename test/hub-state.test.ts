@@ -309,3 +309,20 @@ test('HubStore.load: an unreadable hub.json throws, is not overwritten and no em
   assert.ok(fs.statSync(path.join(dir, 'hub.json')).isDirectory());
   assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith('hub.json.bad-')));
 });
+
+test('HubStore.load: a corrupt hub.json that cannot be set aside is logged and never overwritten', (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, 'hub.json'), '{ not json');
+  const logs: string[] = [];
+  const st = new HubStore({ dir, log: (...a) => logs.push(a.join(' ')) });
+  const rename = t.mock.method(fs, 'renameSync', () => {
+    throw Object.assign(new Error('denied'), { code: 'EPERM' });
+  });
+  st.load();
+  rename.mock.restore();
+  assert.ok(logs.some((l) => /could not set aside .*hub\.json.*EPERM/.test(l)));
+  assert.ok(!logs.some((l) => l.startsWith('state corrupt, set aside')));
+  st.save();
+  st.flush();
+  assert.equal(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8'), '{ not json');
+});

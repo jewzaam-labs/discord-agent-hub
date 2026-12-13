@@ -538,3 +538,29 @@ test('rules are checked every 30 seconds by the timer', async (t) => {
   await h.settle();
   assert.ok(h.runner.sent.some((s) => /timer rule/.test(s.text)));
 });
+
+test('runner health turns up only once the event stream has opened, and down when it fails', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  h.runner.failNext('health', 500);
+  let open: (() => void) | undefined;
+  h.runner.events = (_s, _e, signal, onOpen) => {
+    open = onOpen;
+    return new Promise<void>((r) => signal.addEventListener('abort', () => r()));
+  };
+  await h.hub.start();
+  await h.settle();
+  assert.equal(h.hub.snapshot().health.runner, false);
+  open!();
+  assert.equal(h.hub.snapshot().health.runner, true);
+});
+
+test('runner health stays down when the event stream never opens', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  h.runner.failNext('health', 500);
+  h.runner.events = () => Promise.reject(new Error('refused'));
+  await h.hub.start();
+  await h.settle();
+  assert.equal(h.hub.snapshot().health.runner, false);
+});

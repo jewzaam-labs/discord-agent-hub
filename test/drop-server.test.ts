@@ -18,6 +18,7 @@ let server: http.Server;
 let base: string;
 let clock = 1_000_000;
 let free = { bsize: 1, blocks: 1_000_000, bavail: 900_000 };
+const dropLog: unknown[][] = [];
 let rate = { max: 100, windowMs: 60_000 };
 
 const sha = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex');
@@ -40,6 +41,7 @@ async function start(): Promise<void> {
     secret,
     now: () => clock,
     statfs: async () => free,
+    log: (...a) => dropLog.push(a),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -51,6 +53,7 @@ const stop = async (): Promise<void> => {
 };
 
 beforeEach(async () => {
+  dropLog.length = 0;
   clock = 1_000_000;
   free = { bsize: 1, blocks: 1_000_000, bavail: 900_000 };
   rate = { max: 100, windowMs: 60_000 };
@@ -131,6 +134,18 @@ test('token is single use', async () => {
   const t = tok('x');
   assert.equal((await upload(t, 'x')).status, 200);
   assert.equal((await upload(t, 'x')).status, 401);
+});
+
+test('a failed upload does not burn the token: a hash mismatch can be retried, a success cannot be reused', async () => {
+  const t = tok('abc');
+  assert.equal((await upload(t, 'abd')).status, 422);
+  assert.deepEqual(left('in', 'My Thread'), []);
+  assert.equal((await upload(t, 'abc')).status, 200);
+  assert.equal((await upload(t, 'abc')).status, 401);
+  const lines = dropLog.map((l) => l.join(' '));
+  assert.ok(lines.some((l) => l.includes('POST /upload 422')));
+  assert.ok(lines.some((l) => l.includes('POST /upload 401')));
+  assert.ok(!lines.some((l) => l.includes('?') || l.includes('Bearer')));
 });
 
 test('expired and tampered tokens are refused', async () => {

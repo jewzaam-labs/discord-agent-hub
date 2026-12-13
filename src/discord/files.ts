@@ -111,3 +111,34 @@ export function validate(requested: string[], o: FileOptions): Validated {
   }
   return { ok, rejected };
 }
+
+// Resolves a deny entry the way validate() resolves the file: symlinks followed, via the nearest existing ancestor when the entry does not exist yet.
+export function realDeny(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    const parent = path.dirname(abs);
+    if (parent === abs) return abs;
+    return path.join(realDeny(parent), path.basename(abs));
+  }
+}
+
+// Files that must never be attached: tokens, the bot's secrets.env, and the hub's own state (hub.json, chat/, rules/).
+export function denyList(s: {
+  stateDir: string;
+  tokenFile?: string;
+  secretFile?: string;
+  configDir?: string;
+}): string[] {
+  return [
+    s.tokenFile ?? '',
+    s.secretFile ?? '',
+    s.configDir ? path.join(s.configDir, 'secrets.env') : '',
+    path.join(s.stateDir, 'hub.json'),
+    path.join(s.stateDir, 'chat'),
+    path.join(s.stateDir, 'rules'),
+  ]
+    .filter(Boolean)
+    .map(realDeny);
+}

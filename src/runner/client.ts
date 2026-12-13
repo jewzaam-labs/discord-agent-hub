@@ -203,7 +203,12 @@ export class RunnerClient implements RunnerPort {
     await this.call('DELETE', `/v1/sessions/${encodeURIComponent(key)}`);
   }
 
-  events(since: number | undefined, onEvent: (e: RunnerEvent) => void, signal: AbortSignal): Promise<void> {
+  events(
+    since: number | undefined,
+    onEvent: (e: RunnerEvent) => void,
+    signal: AbortSignal,
+    onOpen?: () => void,
+  ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const q = since === undefined ? '' : `?since=${encodeURIComponent(String(since))}`;
     let opts: http.RequestOptions;
@@ -235,6 +240,7 @@ export class RunnerClient implements RunnerPort {
           res.on('error', () => finish(this.errorFrom(status, '')));
           return;
         }
+        onOpen?.();
         req.setTimeout(this.sseIdleMs); // keeps the idle timer for the open stream
         const dec = new StringDecoder('utf8');
         const feed = sseParser((data) => {

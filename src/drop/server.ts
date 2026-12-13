@@ -71,13 +71,24 @@ export function createDropServer(o: DropServerOptions): http.Server {
   ); // jti -> exp, single-use for upload/put
   const hits = new Map<string, number[]>();
 
-  const consume = (c: TokenClaims): boolean => {
+  const inflight = new Set<string>(); // jtis with an upload in progress: concurrent reuse is refused
+  // Single use: a token is held while its upload runs and only burned by commit() once the file is stored; release() frees it for a retry.
+  const claim = (c: TokenClaims): boolean => {
     const t = now();
     for (const [j, e] of used) if (e <= t) used.delete(j);
-    if (used.has(c.jti)) return false;
-    used.set(c.jti, c.exp);
-    if (o.usedFile) writeJsonAtomic(o.usedFile, Object.fromEntries(used)); // fails closed: a throw means 500, the upload does not proceed
+    if (used.has(c.jti) || inflight.has(c.jti)) return false;
+    inflight.add(c.jti);
     return true;
+  };
+  const release = (c: TokenClaims): void => void inflight.delete(c.jti);
+  const commit = (c: TokenClaims): void => {
+    inflight.delete(c.jti);
+    used.set(c.jti, c.exp);
+    try {
+      if (o.usedFile) writeJsonAtomic(o.usedFile, Object.fromEntries(used));
+    } catch (e) {
+      log('drop: could not persist used token', e); // the file is stored; the token stays burned for this process
+    }
   };
   const rateOk = (thread: string): boolean => {
     const t = now();
@@ -166,7 +177,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     const dir = await resolveDir(kind, c.folder, true);
     if (!dir) throw new HttpError(500, 'no folder');
     await checkFloor(size);
-    if (!consume(c)) throw new HttpError(401, 'token already used');
+    if (!claim(c)) throw new HttpError(401, 'token already used');
     const tmp = path.join(dir, `.upload-${crypto.randomBytes(8).toString('hex')}.part`);
     const hash = crypto.createHash('sha256');
     let n = 0;
@@ -204,8 +215,10 @@ export function createDropServer(o: DropServerOptions): http.Server {
         }
       }
       await fs.promises.rm(tmp, { force: true });
+      commit(c);
       return { path: final, size, sha256: sha256!.toLowerCase(), name };
     } catch (e) {
+      release(c);
       await cleanup().catch(() => {}); // a cleanup failure must not mask the original error
       if (e instanceof HttpError) throw e;
       // a client that hung up is a client fault; anything else (ENOSPC, EIO, EPERM) is ours and becomes a 500
@@ -373,9 +386,15 @@ export function createDropServer(o: DropServerOptions): http.Server {
   const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     route(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
-      if (!(e instanceof HttpError)) {
+      if (
+        !(e instanceof HttpError) ||
+        status >= 500 ||
+        [422, 429].includes(status) ||
+        e.message === 'token already used'
+      ) {
         try {
-          log('drop: request failed', req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, e);
+          // pathname only: the query string may carry a token
+          log('drop: request failed', req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status, e);
         } catch {
           /* logging must not break the reply */
         }

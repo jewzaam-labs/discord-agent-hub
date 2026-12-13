@@ -14,6 +14,8 @@ The hub for Claude Code agent sessions: a browser board, a state and command ser
 
 v1: Discord adapter (threads, polls, voice, files), command and state service (sessions, schedules, to-dos, PR chips, rules delivery), browser board served over HTTPS with Discord-approved sign-in, and a separate drop endpoint for large files.
 
+File attachments are limited to `fileRoots`, which defaults to `<stateDir>/out`. `sourceRoot` and the temp folder must be listed in `fileRoots` explicitly to be attachable.
+
 The session runtime lives in [discord-agent-runner](https://github.com/jewzaam-labs/discord-agent-runner).
 
 ## Installation

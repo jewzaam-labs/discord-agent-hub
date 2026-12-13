@@ -5,8 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
-import { MAX_REQUEST_BYTES, validate } from '../discord/files.ts';
-import { configDir } from '../config.ts';
+import { MAX_REQUEST_BYTES, denyList, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
@@ -107,6 +106,7 @@ export interface HubOptions {
   clock?: Clock;
   log?: (...a: unknown[]) => void;
   dropSecret?: Buffer;
+  configDir?: string; // the resolved config dir (its secrets.env is never attached)
   deps?: {
     transcribe?: (file: string) => Promise<string>;
     checkout?: typeof review.checkout;
@@ -157,6 +157,7 @@ export class Hub implements HubApi {
   private runner: RunnerPort;
   private chat: ChatPort;
   private settings: HubSettings;
+  private configDir: string | undefined;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
   private auth: AuthPort | null;
@@ -195,6 +196,7 @@ export class Hub implements HubApi {
     this.runner = o.runner;
     this.chat = o.chat;
     this.settings = o.settings;
+    this.configDir = o.configDir;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
     this.auth = o.auth ?? null;
@@ -351,9 +353,12 @@ export class Hub implements HubApi {
       this.abort = ac;
       try {
         const since = this.store.state.lastSeq ?? undefined;
-        const p = this.runner.events(since, (e) => this.onEvent(e), ac.signal);
-        this.setRunnerUp(true);
-        await p;
+        await this.runner.events(
+          since,
+          (e) => this.onEvent(e),
+          ac.signal,
+          () => this.setRunnerUp(true),
+        );
         backoff = 1000;
       } catch (e) {
         if (this.stopped) break;
@@ -499,23 +504,14 @@ export class Hub implements HubApi {
     this.emit({ type: 'typing', threadId: id, on });
   }
 
-  // Files that must never be attached: tokens, the bot's secrets.env, and the hub's own state (hub.json, chat/, rules/).
   private denyList(): string[] {
     const s = this.settings;
-    let cfgDir = '';
-    try {
-      cfgDir = configDir();
-    } catch {
-      /* no config dir on this platform setup */
-    }
-    return [
-      s.runner.tokenFile ?? '',
-      s.drop?.secretFile ?? '',
-      cfgDir && path.join(cfgDir, 'secrets.env'),
-      path.join(s.stateDir, 'hub.json'),
-      path.join(s.stateDir, 'chat'),
-      path.join(s.stateDir, 'rules'),
-    ];
+    return denyList({
+      stateDir: s.stateDir,
+      tokenFile: s.runner.tokenFile,
+      secretFile: s.drop?.secretFile,
+      configDir: this.configDir,
+    });
   }
 
   // The final reply of a turn: recorded on the board, then posted once to the thread with a mention.
