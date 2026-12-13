@@ -83,7 +83,7 @@ export async function download(
     if (b.length > max) throw new Error('file too large');
     chunks.push(b);
   }
-  fs.writeFileSync(dest, Buffer.concat(chunks), { mode: 0o600 });
+  fs.writeFileSync(dest, Buffer.concat(chunks), { mode: 0o600, flag: 'wx' }); // never overwrite (or follow a link planted at) dest
 }
 
 export function quarantineDir(root: string, id: string): string {

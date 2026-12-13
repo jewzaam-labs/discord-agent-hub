@@ -73,3 +73,12 @@ export function readJson<T>(file: string): T | undefined {
     return undefined;
   }
 }
+
+/** JSON.parse for config files: a SyntaxError message can quote file content, so the error names only the file. */
+export function parseJsonFile(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label} is not valid JSON`);
+  }
+}

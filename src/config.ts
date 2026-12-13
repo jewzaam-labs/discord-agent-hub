@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_TRANSCRIBE } from './service/media.ts';
 import type { HubSettings } from './service/types.ts';
+import { parseJsonFile } from './util/store.ts';
 
 export interface HubConfig {
   applicationId: string;
@@ -33,7 +34,7 @@ const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1)
 
 /** Parses config.json. IDs must be strings of digits (they exceed JavaScript's safe integer range). */
 export function parseConfig(text: string): HubConfig {
-  const raw: unknown = JSON.parse(stripBom(text));
+  const raw = parseJsonFile(stripBom(text), 'config.json');
   if (typeof raw !== 'object' || raw === null) throw new Error('config.json must be a JSON object');
   const obj = raw as Record<string, unknown>;
   const bad = KEYS.filter((k) => typeof obj[k] !== 'string' || !SNOWFLAKE.test(obj[k] as string));
@@ -142,7 +143,7 @@ export function stateDirDefault(
 export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv = process.env): LoadedSettings {
   let root: Obj = {};
   try {
-    const raw: unknown = JSON.parse(stripBom(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')));
+    const raw = parseJsonFile(stripBom(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')), 'config.json');
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
       throw new Error('config.json must be a JSON object');
     root = raw as Obj;

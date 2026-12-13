@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AuthNotifier, AuthPort } from '../service/types.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
 import { readJson, writeJsonAtomic } from '../util/store.ts';
 
 const MIN = 60_000;
@@ -70,6 +71,7 @@ export class Auth implements AuthPort {
   private bySource: { source: string; t: number }[] = [];
   private dirty = false;
   private lastSave = 0;
+  private refusedGate: (key: string) => boolean;
 
   constructor(o: AuthOptions) {
     this.notifier = o.notifier;
@@ -79,6 +81,7 @@ export class Auth implements AuthPort {
     this.maxMs = o.sessionMaxMs ?? 7 * 24 * HOUR;
     this.idleMs = o.idleMs ?? 12 * HOUR;
     this.log = o.log ?? (() => {});
+    this.refusedGate = makeLogGate(this.now); // unauthenticated callers drive refusals: once a minute per reason and address
     if (this.store) {
       const d = readJson<{ sessions?: unknown }>(this.store);
       const list: unknown[] = Array.isArray(d?.sessions) ? d.sessions : [];
@@ -233,7 +236,7 @@ export class Auth implements AuthPort {
   }
 
   private refuse(source: string, status: 423 | 429 | 503, error: string, ms: number, locked?: true): RequestResult {
-    if (status !== 503) this.log('sign-in request refused', error, source); // 503 is already logged as a post failure
+    if (status !== 503 && this.refusedGate(`${error}|${source}`)) this.log('sign-in request refused', error, source); // 503 is already logged as a post failure
     const r: RequestResult = { ok: false, status, error, retryAfterS: Math.max(1, Math.ceil(ms / 1000)) };
     if (locked) r.locked = true;
     return r;

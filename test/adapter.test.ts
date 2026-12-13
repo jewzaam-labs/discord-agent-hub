@@ -521,6 +521,15 @@ describe('DiscordAdapter', () => {
       assert.equal(hub.answers.length, 0);
     });
 
+    it('a text question longer than one message is split, never cut', async () => {
+      const q = Q1();
+      q.questions[0]!.question = 'Q'.repeat(3000);
+      await a.ask(th.id, q);
+      const parts = th.sent.map((m) => m.opts.content ?? '');
+      assert.ok(parts.length >= 2 && parts.every((c) => c.length <= 2000));
+      assert.ok(parts.join('\n').includes('Reply with a number'));
+    });
+
     it('archiveThread ignores a thread that is gone', async () => {
       const gone = Object.assign(new Error('x'), { code: 10003 });
       th.setArchived = async () => {

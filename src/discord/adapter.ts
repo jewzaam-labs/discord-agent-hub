@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chunk } from '../util/chunk.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
 import { parse } from '../service/commands.ts';
 import * as media from '../service/media.ts';
 import type {
@@ -196,6 +197,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     Pick<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir'>;
   private deps: AdapterDeps;
   private clock: Clock;
+  private gwGate: (key: string) => boolean; // gateway error events can arrive in bursts: once a minute per kind
   private log: (...a: unknown[]) => void;
   private hub: HubApi | null = null;
   private auth: AuthPort | null = null;
@@ -211,6 +213,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.cfg = { typingMs: 8000, questionMs: 3600000, maxDiscordFileBytes: 20 * 1024 * 1024, ...o.config };
     this.deps = o.deps ?? {};
     this.clock = this.deps.clock ?? realClock;
+    this.gwGate = makeLogGate(() => this.clock.now());
     this.log = this.deps.log ?? (() => {});
     this.hub = o.hub ?? null;
     this.auth = o.auth ?? null;
@@ -226,8 +229,11 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     c.on('messagePollVoteRemove', (a: DPollAnswer, uid: string) => this.vote(a, uid, false));
     c.on('messageUpdate', (_o: unknown, n: DMessage) => this.pollEnded(n));
     c.on('interactionCreate', (i: DInteraction) => this.interaction(i));
-    c.on('error', (e: unknown) => this.log('discord client error', msgOf(e)));
-    c.on('shardError', (e: unknown, id: unknown) => this.log('discord shard error', id, msgOf(e)));
+    c.on('error', (e: unknown) => this.gwGate('error') && this.log('discord client error', msgOf(e)));
+    c.on(
+      'shardError',
+      (e: unknown, id: unknown) => this.gwGate(`shard ${String(id)}`) && this.log('discord shard error', id, msgOf(e)),
+    );
     c.on('shardDisconnect', (e: { code?: unknown } | undefined, id: unknown) => {
       this.log('discord shard disconnect', id, `code ${String(e?.code)}`);
       this.hub?.setDiscordUp(false);
@@ -316,10 +322,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       if (!text) {
         // an empty answer is never accepted (voice-only and attachment-only replies have no text)
         await this.say(tid, {
-          text: `Please answer in text (voice is not read while a question is open).\n${textQuestion(pq.cur.q)}`.slice(
-            0,
-            2000,
-          ),
+          text: `Please answer in text (voice is not read while a question is open).\n${textQuestion(pq.cur.q)}`, // say() splits long text
         });
         return;
       }
@@ -394,6 +397,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const dir = media.quarantineDir(this.cfg.quarantineRoot, 'voice-' + msgId);
     const file = path.join(dir, name);
     try {
+      fs.rmSync(file, { force: true }); // a re-delivered voice message reuses its name; download never overwrites
       await (this.deps.download ?? media.download)(a.url, file, { max: media.MAX_AUDIO_BYTES });
       return await (this.deps.transcribe ?? media.transcribe)(file, {
         command: this.cfg.transcribeCommand ?? media.DEFAULT_TRANSCRIBE,
@@ -625,7 +629,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     // post first: a failed send must leave no open question (and no timer) behind
     try {
       if (fitsPoll(q)) cur.msg = await ch.send({ content: `<@${uid}>`, poll: pollData(q), allowedMentions });
-      else await ch.send({ content: `<@${uid}> ${textQuestion(q)}`.slice(0, 2000), allowedMentions });
+      else for (const content of chunk(`<@${uid}> ${textQuestion(q)}`)) await ch.send({ content, allowedMentions }); // a long question is split, never cut
     } catch (e) {
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       throw e;

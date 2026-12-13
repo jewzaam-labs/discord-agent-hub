@@ -233,6 +233,11 @@ test('json routes: validation, errors, hub calls', async () => {
     ok: true,
   });
   assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: 5 }, session)).status, 400);
+  // an over-long answer is refused, never cut
+  const tooLong = { q: 'a'.repeat(5001) };
+  assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: tooLong }, session)).status, 400);
+  const longKey = { ['k'.repeat(501)]: 'a' };
+  assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: longKey }, session)).status, 400);
   assert.deepEqual((await post('/api/schedule/1/cancel', {}, session)).json, { ok: true });
   assert.deepEqual((await post('/api/schedule/2/cancel', {}, session)).json, { ok: false });
   assert.deepEqual((await post('/api/schedule/2/restore', {}, session)).json, { ok: true });

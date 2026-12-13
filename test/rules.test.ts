@@ -43,7 +43,7 @@ test('diff: added and removed lines per file, unchanged files skipped', () => {
 });
 
 test('diff: long lines and output are truncated', () => {
-  assert.equal(diff({}, { f: 'x'.repeat(900) }), `### f\n+ ${'x'.repeat(500)}`);
+  assert.equal(diff({}, { f: 'x'.repeat(900) }), `### f\n+ ${'x'.repeat(500)}... (line truncated)`); // marked, never silent
   const big = diff({}, { f: Array.from({ length: 500 }, (_, i) => `line number ${i}`).join('\n') }, 300);
   assert.ok(big.endsWith('(truncated; read the files for the rest)'));
   assert.ok(big.length < 400);

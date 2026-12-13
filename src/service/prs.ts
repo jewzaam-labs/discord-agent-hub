@@ -186,8 +186,9 @@ export class PrFeed {
     if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string);
     try {
       this.o.onApprovedGreen?.(p);
-    } catch {
-      /* the consumer's problem; the signal is not repeated */
+    } catch (e) {
+      // the signal is not repeated; the failure must still be visible
+      this.o.log?.('pr feed', `approved-green callback failed: ${String((e as Error)?.stack ?? e)}`);
     }
   }
 
