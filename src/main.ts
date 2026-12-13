@@ -1,6 +1,7 @@
 // Entry point: node src/main.ts [--dev-insecure-loopback] [--fake-runner] [--no-discord] [--config-dir <dir>] [--port <n>]
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { denyList } from './discord/files.ts';
 import { configDir, loadConfig, loadSettings, loadToken } from './config.ts';
 import { DiscordAdapter } from './discord/adapter.ts';
 import type { DClient } from './discord/adapter.ts';
@@ -125,6 +126,12 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
         userId: cfg.userId,
         guildId: cfg.guildId,
         fileRoots: settings.fileRoots,
+        deny: denyList({
+          stateDir: settings.stateDir,
+          tokenFile: settings.runner.tokenFile,
+          secretFile: settings.drop?.secretFile,
+          configDir: dir,
+        }),
         quarantineRoot: settings.quarantineRoot,
         transcribeCommand: settings.transcribeCommand,
       },
@@ -153,6 +160,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
     auth,
     log: err,
     dropSecret,
+    configDir: dir,
   });
   await hub.start();
   if (adapter) {

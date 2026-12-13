@@ -191,13 +191,19 @@ export class FakeRunner implements RunnerPort {
     this.sessions.delete(key);
   }
 
-  async events(since: number | undefined, onEvent: (e: RunnerEvent) => void, signal: AbortSignal): Promise<void> {
+  async events(
+    since: number | undefined,
+    onEvent: (e: RunnerEvent) => void,
+    signal: AbortSignal,
+    onOpen?: () => void,
+  ): Promise<void> {
     this.check('events');
     const first = this.buffer[0]?.seq;
     if (since !== undefined && first !== undefined && since < first - 1)
       throw new RunnerError(410, 'replay buffer too old');
     this.connectedSince = since;
     this.streams++;
+    onOpen?.();
     if (since !== undefined) for (const e of this.buffer) if (e.seq > since) onEvent(e); // no `since` = live events only
     if (signal.aborted) return;
     await new Promise<void>((resolve) => {

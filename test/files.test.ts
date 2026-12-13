@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { MAX_FILES, validate } from '../src/discord/files.ts';
+import { MAX_FILES, denyList, validate } from '../src/discord/files.ts';
 import type { FileOptions } from '../src/discord/files.ts';
 
 describe('files.validate', () => {
@@ -100,5 +100,29 @@ describe('files.validate', () => {
   it('a root that does not exist accepts nothing', () => {
     const p = mk('a.txt');
     assert.equal(why(p, { roots: [path.join(root, 'nope')], maxBytes: 100 }), 'outside the allowed folders');
+  });
+});
+
+describe('files.denyList', () => {
+  it('follows symlinked entries and honours the given config dir', (t) => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'deny-')));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const realState = path.join(base, 'real-state');
+    fs.mkdirSync(path.join(realState, 'chat'), { recursive: true });
+    const link = path.join(base, 'state-link');
+    try {
+      fs.symlinkSync(realState, link, 'junction');
+    } catch {
+      return t.skip('symlinks not permitted here');
+    }
+    const cfg = path.join(base, 'custom-cfg');
+    const d = denyList({ stateDir: link, configDir: cfg });
+    assert.ok(d.includes(path.join(realState, 'chat')));
+    assert.ok(d.includes(path.join(cfg, 'secrets.env')));
+    const f = path.join(realState, 'chat', '1.json');
+    fs.writeFileSync(f, 'x');
+    const v = validate([f], { roots: [base], maxBytes: 100, deny: d });
+    assert.equal(v.ok.length, 0);
+    assert.match(v.rejected[0]!.reason, /secret/);
   });
 });

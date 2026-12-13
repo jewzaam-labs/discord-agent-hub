@@ -111,6 +111,7 @@ describe('DiscordAdapter', () => {
         userId: 'U1',
         guildId: 'G1',
         fileRoots: [tmp],
+        deny: [],
         quarantineRoot: path.join(tmp, 'q'),
       },
       deps: {
@@ -272,7 +273,13 @@ describe('DiscordAdapter', () => {
     it('a failed download is reported and described as not saved', async () => {
       const a2 = new DiscordAdapter({
         client: d as unknown as DClient,
-        config: { mainChannelId: d.main.id, userId: 'U1', fileRoots: [tmp], quarantineRoot: path.join(tmp, 'q') },
+        config: {
+          mainChannelId: d.main.id,
+          userId: 'U1',
+          fileRoots: [tmp],
+          deny: [],
+          quarantineRoot: path.join(tmp, 'q'),
+        },
         deps: {
           clock,
           download: async () => {
@@ -339,6 +346,19 @@ describe('DiscordAdapter', () => {
       assert.match(m.opts.content!, /nope\.png: (file not found|outside)/);
     });
 
+    it('refuses a denied file at the adapter', async () => {
+      const secret = path.join(tmp, 'hub-token.txt');
+      fs.writeFileSync(secret, 'x');
+      const a2 = new DiscordAdapter({
+        client: d as unknown as DClient,
+        config: { mainChannelId: d.main.id, userId: 'U1', fileRoots: [tmp], deny: [secret], quarantineRoot: tmp },
+        deps: { clock },
+      });
+      await a2.say(th.id, { text: 'r', files: [secret] });
+      assert.equal(th.sent[0]!.opts.files, undefined);
+      assert.match(th.sent[0]!.opts.content!, /hub-token.txt: looks like a secret/);
+    });
+
     it('does not attach a file over the Discord limit (the service routes it to the drop)', async () => {
       const a2 = new DiscordAdapter({
         client: d as unknown as DClient,
@@ -346,6 +366,7 @@ describe('DiscordAdapter', () => {
           mainChannelId: d.main.id,
           userId: 'U1',
           fileRoots: [tmp],
+          deny: [],
           quarantineRoot: tmp,
           maxDiscordFileBytes: 10,
         },

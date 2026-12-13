@@ -8,15 +8,16 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 `config.json` holds the four Discord ids plus optional keys (all validated at start):
 
-| Key                                                       | Default                                                                              |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `board.host` / `board.port`                               | `127.0.0.1` / `8443`                                                                 |
-| `board.tlsCert`, `board.tlsKey`, `board.origin`           | none; cert and key are required unless dev mode; `origin` is checked on POSTs        |
-| `runner.url`, `runner.tokenFile`                          | `http://127.0.0.1:8420`, the runner's `token` file in its per-user config folder     |
-| `drop.url`, `drop.secretFile`                             | none (large files then fall back to gzip or a note)                                  |
-| `transcribeCommand`                                       | the laptop's `transcribe.ps1` (argv, `{file}` placeholder)                           |
-| `quarantineRoot`, `sourceRoot`, `fileRoots`, `stateDir`   | `C:\quarantine`, `~/source`, `[sourceRoot, tmp]`, `%LOCALAPPDATA%\discord-agent-hub` |
-| `maxLiveSessions`, `githubUser`, `agentUser`, `quotaFile` | 2, `jewzaam`, `thelenorith`, none (7-day quota hidden)                               |
+| Key                                                       | Default                                                                                                                          |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `board.host` / `board.port`                               | `127.0.0.1` / `8443`                                                                                                             |
+| `board.tlsCert`, `board.tlsKey`, `board.origin`           | none; cert and key are required unless dev mode; `origin` is checked on POSTs                                                    |
+| `runner.url`, `runner.tokenFile`                          | `http://127.0.0.1:8420`, the runner's `token` file in its per-user config folder                                                 |
+| `drop.url`, `drop.secretFile`                             | none (large files then fall back to gzip or a note)                                                                              |
+| `transcribeCommand`                                       | the laptop's `transcribe.ps1` (argv, `{file}` placeholder)                                                                       |
+| `quarantineRoot`, `sourceRoot`, `stateDir`                | `C:\quarantine`, `~/source`, `%LOCALAPPDATA%\discord-agent-hub`                                                                  |
+| `fileRoots`                                               | `[<stateDir>/out]` only. `sourceRoot` and the temp folder are not included: list them explicitly to make their files attachable. |
+| `maxLiveSessions`, `githubUser`, `agentUser`, `quotaFile` | 2, `jewzaam`, `thelenorith`, none (7-day quota hidden)                                                                           |
 
 ## Run the hub
 

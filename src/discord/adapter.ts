@@ -116,6 +116,7 @@ export interface AdapterConfig {
   typingMs?: number; // default 8000
   questionMs?: number; // default 3600000
   fileRoots: string[];
+  deny: string[]; // files never attached (tokens, secrets.env, hub state)
   quarantineRoot: string;
   transcribeCommand?: string[];
   maxDiscordFileBytes?: number; // default 20 MiB
@@ -413,7 +414,11 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const notes: string[] = [];
     let attach: { path: string; name: string }[] = [];
     if (m.files?.length) {
-      const v = validate(m.files, { roots: this.cfg.fileRoots, maxBytes: this.cfg.maxDiscordFileBytes });
+      const v = validate(m.files, {
+        roots: this.cfg.fileRoots,
+        maxBytes: this.cfg.maxDiscordFileBytes,
+        deny: this.cfg.deny,
+      });
       attach = v.ok;
       notes.push(...v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`));
     }

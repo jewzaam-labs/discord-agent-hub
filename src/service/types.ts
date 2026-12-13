@@ -64,7 +64,12 @@ export interface RunnerPort {
   stop(key: string): Promise<void>;
   remove(key: string): Promise<void>;
   /** Streams events with seq > since to onEvent until the stream ends or signal aborts. Rejects with RunnerError(410) when since is too old. */
-  events(since: number | undefined, onEvent: (e: RunnerEvent) => void, signal: AbortSignal): Promise<void>;
+  events(
+    since: number | undefined,
+    onEvent: (e: RunnerEvent) => void,
+    signal: AbortSignal,
+    onOpen?: () => void, // called once the stream response has opened with a non-error status
+  ): Promise<void>;
 }
 
 // ---------- board model (what the service publishes to the browser) ----------
