@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { store } from '../src/service/rules.ts';
-import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../src/util/store.ts';
+import { execFileSync } from 'node:child_process';
+import { ensureOwnerOnlyDir, readJson, setAclRunner, writeJsonAtomic } from '../src/util/store.ts';
 
 process.env['HUB_SKIP_ACL'] = '1';
 
@@ -111,6 +112,33 @@ test('rules snapshots are stored under the state dir', () => {
     store(d, { hash: 'abcdef123456', map: { f: 'x' } } as never);
     assert.ok(fs.existsSync(path.join(d, 'rules', 'abcdef123456.json')));
   } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('ensureOwnerOnlyDir runs the ACL step once per dir and retries after a failure', () => {
+  const d = tmp();
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const skip = process.env['HUB_SKIP_ACL'];
+  delete process.env['HUB_SKIP_ACL'];
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  let calls = 0;
+  let fail = true;
+  setAclRunner((() => {
+    calls++;
+    if (fail) throw new Error('boom');
+    return Buffer.alloc(0);
+  }) as never);
+  try {
+    assert.throws(() => ensureOwnerOnlyDir(d), /owner-only/);
+    fail = false;
+    ensureOwnerOnlyDir(d);
+    ensureOwnerOnlyDir(d);
+    assert.equal(calls, 2);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    process.env['HUB_SKIP_ACL'] = skip;
+    setAclRunner(execFileSync);
     fs.rmSync(d, { recursive: true, force: true });
   }
 });

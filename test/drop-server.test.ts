@@ -462,3 +462,10 @@ test('loadConfig and loadSecret read files (BOM tolerant, secret length)', () =>
   fs.writeFileSync(path.join(tmp, 'sec'), secret + '\n');
   assert.equal(loadSecret(path.join(tmp, 'sec')).toString(), secret);
 });
+
+test('a read token mints one session cookie; replay is refused', async () => {
+  const body = JSON.stringify({ token: readToken() });
+  const go = (): Promise<Response> => fetch(`${base}/session`, { method: 'POST', body, headers: { Origin: ORIGIN } });
+  assert.equal((await go()).status, 200);
+  assert.equal((await go()).status, 401);
+});

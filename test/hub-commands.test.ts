@@ -448,3 +448,19 @@ test('!dump and !review name a missing external file and the key to set', async 
   const { dumpPrompt } = await import('../src/service/hub.ts');
   assert.match(dumpPrompt(ok.settings), /C:\/m\/memory\.ps1 add .*C:\/r\/registry\.ps1 list/s);
 });
+
+test('!new in <folder>: a link inside the root that points outside is refused', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const outside = fs.mkdtempSync(path.join(path.dirname(h.settings.sourceRoot), 'outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  try {
+    fs.symlinkSync(outside, path.join(h.settings.sourceRoot, 'link'), 'junction');
+  } catch {
+    t.skip('cannot create links here');
+    return;
+  }
+  assert.match(txt(await say(h, 'main', '!new Sneak in link')), /is not a folder under/);
+  await say(h, '101', 'go');
+  assert.notEqual(h.runner.puts[0]?.body.cwd, outside);
+});

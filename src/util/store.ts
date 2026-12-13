@@ -9,11 +9,19 @@ export const setStoreWarn = (fn: (...a: unknown[]) => void): void => {
 };
 
 // On Windows a failing ACL step throws (fail closed: the hub must not run with state open to other users); HUB_SKIP_ACL=1 skips it on purpose (tests).
+const secured = new Set<string>(); // dirs already locked down: icacls is slow, run it once per dir
+let aclRunner: typeof execFileSync = execFileSync; // test seam
+export const setAclRunner = (fn: typeof execFileSync): void => {
+  aclRunner = fn;
+};
+
 export function ensureOwnerOnlyDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (secured.has(dir)) return;
   if (process.platform !== 'win32') {
     try {
       fs.chmodSync(dir, 0o700);
+      secured.add(dir);
     } catch (e) {
       warn('state dir not made owner-only', dir, (e as Error).message);
     }
@@ -22,12 +30,14 @@ export function ensureOwnerOnlyDir(dir: string): void {
   if (process.env['HUB_SKIP_ACL'] === '1') return;
   const user = os.userInfo().username;
   try {
-    execFileSync('icacls', [dir, '/inheritance:r', '/grant:r', `${user}:(OI)(CI)F`], {
+    aclRunner('icacls', [dir, '/inheritance:r', '/grant:r', `${user}:(OI)(CI)F`], {
       timeout: 15000,
       windowsHide: true,
       stdio: 'ignore',
     });
+    secured.add(dir);
   } catch (e) {
+    secured.delete(dir);
     throw new Error(`cannot make ${dir} owner-only: ${(e as Error).message}`);
   }
 }

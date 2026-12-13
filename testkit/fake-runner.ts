@@ -269,6 +269,8 @@ export class FakeChat implements ChatPort {
   failSay: Error | null = null;
   failSayFiles: Error | null = null;
   failCreate: Error | null = null;
+  /** The next setThreadStatus() rejects with this (once). */
+  failStatus: Error | null = null;
   private n = 100;
   async createThread(title: string): Promise<string> {
     if (this.failCreate) throw this.failCreate;
@@ -277,6 +279,11 @@ export class FakeChat implements ChatPort {
     return id;
   }
   async setThreadStatus(threadId: string, s: { name: string; state: SessionState; asking: boolean }): Promise<void> {
+    if (this.failStatus) {
+      const e = this.failStatus;
+      this.failStatus = null;
+      throw e;
+    }
     this.statuses.push({ threadId, ...s });
   }
   async archiveThread(threadId: string): Promise<void> {
