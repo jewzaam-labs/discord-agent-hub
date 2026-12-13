@@ -23,7 +23,7 @@ export function ensureOwnerOnlyDir(dir: string): void {
       fs.chmodSync(dir, 0o700);
       secured.add(dir);
     } catch (e) {
-      warn('state dir not made owner-only', dir, (e as Error).message);
+      throw new Error(`cannot make ${dir} owner-only: ${(e as Error).message}`);
     }
     return;
   }

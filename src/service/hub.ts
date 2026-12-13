@@ -94,18 +94,30 @@ export const DUMP_PROMPT = `The owner sent !dump: persist all context from this 
 4. If knowledgebase or standards (C:/Users/thele/source/knowledgebase, .../standards) gained changes: check _claude/tools/registry.ps1 list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (Conventional Commits, Assisted-by footer), push to remote fork (thelenorith), and open a PR against the upstream default branch with: gh pr create --reviewer jewzaam. If the reviewer request is refused, say so. Never push to the upstream origin.
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
 
-/** The dump prompt with the configured script locations (backslashes become slashes). */
-export function dumpPrompt(o: { memoryScript?: string; registryScript?: string } = {}): string {
+/**
+ * The dump prompt with script locations: an explicit memoryScript/registryScript wins, else
+ * <sourceRoot>/memory/scripts/memory.ps1 and <sourceRoot>/_claude/tools/registry.ps1 when those files exist,
+ * else the ported text (C:/Users/thele/source/...). Backslashes become slashes.
+ */
+export function dumpPrompt(o: { memoryScript?: string; registryScript?: string; sourceRoot?: string } = {}): string {
   const fwd = (p: string): string => p.replaceAll('\\', '/');
+  const found = (rel: string): string | undefined => {
+    if (!o.sourceRoot) return undefined;
+    const f = path.join(o.sourceRoot, rel);
+    return fs.existsSync(f) ? f : undefined;
+  };
+  const mem = o.memoryScript ?? found('memory/scripts/memory.ps1');
+  const reg = o.registryScript ?? found('_claude/tools/registry.ps1');
   let p = DUMP_PROMPT;
-  if (o.memoryScript) p = p.replaceAll('C:/Users/thele/source/memory/scripts/memory.ps1', fwd(o.memoryScript));
-  if (o.registryScript) p = p.replaceAll('_claude/tools/registry.ps1', fwd(o.registryScript));
+  if (mem) p = p.replaceAll('C:/Users/thele/source/memory/scripts/memory.ps1', fwd(mem));
+  if (reg) p = p.replaceAll('_claude/tools/registry.ps1', fwd(reg));
   return p;
 }
 
-const FILE_HINT =
+const fileHint = (roots: string[]): string =>
   'File sharing: to send the user a screenshot or file, put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
-  'Allowed: png jpg gif webp mp4 txt md log csv json pdf zip under the source root or the temp folder. The line is removed from the message and the file is attached; ' +
+  `Allowed: png jpg gif webp mp4 txt md log csv json pdf zip, only inside the attachable folders (default <stateDir>/out): ${roots.join(', ')}. Files elsewhere (the source root, the temp folder) are refused. ` +
+  'The line is removed from the message and the file is attached; ' +
   'a file over 20 MiB is stored in your thread out folder in the drop instead and the message says where.';
 
 export interface HubOptions {
@@ -209,6 +221,7 @@ export class Hub implements HubApi {
   private rulesSeen = '';
   private started = false;
   private stopped = false;
+  private stopAc = new AbortController(); // aborted by stop(): sleeps resolve so handlers fall through
   private abort: AbortController | null = null;
 
   constructor(o: HubOptions) {
@@ -338,6 +351,7 @@ export class Hub implements HubApi {
     this.stopped = true;
     this.started = false;
     this.abort?.abort();
+    this.stopAc.abort();
     for (const h of [...this.timers]) this.clock.clearTimeout(h);
     this.timers.clear();
     this.store.flush(); // state is safe on disk before we wait on anything that may hang
@@ -358,6 +372,21 @@ export class Hub implements HubApi {
   async idle(): Promise<void> {
     for (let i = 0; i < 50 && (this.chains.size || this.bg.size); i++)
       await Promise.all([...this.chains.values(), ...this.bg]);
+  }
+
+  /** Sleep that ends early (resolves) when the hub stops; callers re-check this.stopped. */
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const sig = this.stopAc.signal;
+      if (sig.aborted) return resolve();
+      const done = () => {
+        this.tracked.clearTimeout(h);
+        sig.removeEventListener('abort', done);
+        resolve();
+      };
+      const h = this.tracked.setTimeout(done, ms);
+      sig.addEventListener('abort', done, { once: true });
+    });
   }
 
   private track<T>(p: Promise<T>): void {
@@ -422,7 +451,7 @@ export class Hub implements HubApi {
         this.log('events stream', full(e));
       }
       if (this.stopped) break;
-      await new Promise<void>((r) => this.tracked.setTimeout(r, backoff));
+      await this.sleep(backoff);
       backoff = Math.min(backoff * 2, 30_000);
     }
   }
@@ -627,7 +656,8 @@ export class Hub implements HubApi {
         } catch (e) {
           if (n >= 3) throw e;
           this.log('say final retry', id, full(e));
-          await new Promise<void>((r) => this.tracked.setTimeout(r, (this.deps.sayRetryMs ?? 1000) * n));
+          await this.sleep((this.deps.sayRetryMs ?? 1000) * n);
+          if (this.stopped) throw e;
         }
       }
     } catch (e) {
@@ -806,6 +836,7 @@ export class Hub implements HubApi {
       id: `${this.clock.now().toString(36)}-${(++this.msgN).toString(36)}`,
       t: this.clock.now(),
     };
+    if (m.threadId !== 'main' && !this.store.state.threads[m.threadId]) return msg; // unregistered thread: nothing is recorded or shown
     this.store.addChat(msg);
     this.emit({ type: 'chat', message: { ...msg } });
     return msg;
@@ -828,13 +859,13 @@ export class Hub implements HubApi {
   }
 
   private async handleInner(i: Incoming, record: boolean): Promise<CommandResult> {
+    const handles = i.origin === 'web' ? (i.attachments ?? []) : [];
     try {
       if (i.origin === 'web' && i.attachments?.length) {
         // the board sends upload handles, never paths
         const paths = i.attachments.map((h) => this.uploads.get(h));
         if (!paths.every((p): p is string => p !== undefined))
           return text('Unknown attachment: upload the file again.');
-        for (const h of i.attachments) this.uploads.delete(h); // single-use; the file stays, the session reads it later
         i = { ...i, attachments: paths };
       }
       const tid = i.threadId;
@@ -858,6 +889,8 @@ export class Hub implements HubApi {
               : await this.command(tid, meta, parsed);
       } else if (meta) r = await this.userText(meta, i);
       else r = text(MAIN_HINT);
+      // single-use, consumed only once the send went through (a failed send leaves the handle usable); the file stays
+      if (r.kind === 'none') for (const h of handles) this.uploads.delete(h);
       return r;
     } catch (e) {
       this.log('incoming', i.threadId, full(e));
@@ -940,7 +973,7 @@ export class Hub implements HubApi {
       ruleText
         ? `The following rules are part of your instructions; you already have them, do not go looking for them in files:\n${ruleText}`
         : '',
-      FILE_HINT,
+      fileHint(this.settings.fileRoots),
       `Your thread folder: in\\${folder}, out\\${folder}`,
       `Thread title: ${meta.name}`,
     ]

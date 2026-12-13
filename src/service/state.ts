@@ -139,6 +139,7 @@ export class HubStore {
   private locked = false; // set when hub.json is from a newer version: never written
   private chats = new Map<string, ChatMessage[]>();
   private dirtyChats = new Set<string>();
+  private droppedChats = new Set<string>(); // threads whose chat was dropped: addChat ignores them
 
   constructor(o: { dir: string; clock?: Clock; delayMs?: number; log?: (...a: unknown[]) => void }) {
     this.dir = o.dir;
@@ -262,6 +263,7 @@ export class HubStore {
   }
 
   addChat(m: ChatMessage): void {
+    if (this.droppedChats.has(m.threadId)) return; // the thread was closed: late events must not recreate its chat
     const c = this.chat(m.threadId);
     c.push(m);
     if (c.length > CHAT_RING) c.splice(0, c.length - CHAT_RING);
@@ -277,6 +279,7 @@ export class HubStore {
   }
 
   dropChat(threadId: string): void {
+    this.droppedChats.add(threadId);
     this.chats.delete(threadId);
     this.dirtyChats.delete(threadId);
     if (SAFE_ID.test(threadId)) fs.rmSync(this.chatFile(threadId), { force: true });

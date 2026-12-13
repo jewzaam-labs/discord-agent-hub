@@ -412,3 +412,36 @@ test('HubStore.load: corrupt state log carries the path and error class, never t
   assert.ok(!logs.join('\n').includes('secret-token-xyz'));
   assert.ok(!logs.join('\n').includes('Unexpected'));
 });
+
+test('stop(): a handler sleeping in the stop-aware sleep ends at once, not after stopWaitMs', async (t) => {
+  const h = makeHub({ hub: { deps: { stopWaitMs: 20_000 } } });
+  t.after(h.cleanup);
+  const inner = h.hub as unknown as { track(p: Promise<unknown>): void; sleep(ms: number): Promise<void> };
+  inner.track(inner.sleep(600_000)); // the fake clock never fires it
+  const t0 = Date.now();
+  await h.hub.stop();
+  assert.ok(Date.now() - t0 < 5000, `stop took ${Date.now() - t0} ms`);
+});
+
+test('a closed thread records no chat afterwards', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('x');
+  await h.hub.incoming({ threadId: id, text: '!close', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'late', origin: 'discord' });
+  assert.deepEqual(h.hub.history(id), []);
+});
+
+test('web upload handle survives a failed send and is consumed by a good one', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('x');
+  const up = await h.hub.saveUpload(id, 'a.txt', new Uint8Array(1));
+  h.runner.failNext('send', 500);
+  await h.hub.incoming({ threadId: id, text: 'one', origin: 'web', attachments: [up.handle] });
+  assert.equal(h.runner.sent.length, 0);
+  await h.hub.incoming({ threadId: id, text: 'two', origin: 'web', attachments: [up.handle] });
+  assert.equal(h.runner.sent.length, 1);
+  const again = await h.hub.incoming({ threadId: id, text: 'three', origin: 'web', attachments: [up.handle] });
+  assert.ok(again.kind === 'text' && /Unknown attachment/.test(again.text));
+});

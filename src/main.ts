@@ -89,7 +89,7 @@ export async function start(
 
   // One effective token path for the client and every deny list (hub included), so the default can never differ.
   settings.runner.tokenFile ??= defaultTokenFile();
-  const runner: RunnerPort = ports.runner ?? new RunnerClient(settings.runner);
+  const runner: RunnerPort = ports.runner ?? new RunnerClient({ ...settings.runner, log: err });
 
   let chat: ChatPort & AuthNotifier;
   let discord: { destroy(): unknown } | null = null;
