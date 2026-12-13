@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   configDir,
+  defaultReviewScriptsDir,
   loadConfig,
   loadSettings,
   loadToken,
@@ -145,4 +146,17 @@ test('loadSettings rejects bad values naming the key', () => {
   ];
   for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));
   withDir('{not json', (dir) => assert.throws(() => loadSettings(dir)));
+});
+
+test('loadSettings: external locations are optional, absolute paths', () => {
+  const abs = path.resolve('/x/memory.ps1');
+  withDir({ ...ids }, (dir) => {
+    const s = loadSettings(dir, {});
+    assert.equal(s.memoryScript, undefined);
+    assert.ok(fs.existsSync(path.join(defaultReviewScriptsDir, 'pack-findings.ps1')));
+  });
+  withDir({ ...ids, memoryScript: abs }, (dir) => assert.equal(loadSettings(dir, {}).memoryScript, abs));
+  withDir({ ...ids, memoryScript: 'rel.ps1' }, (dir) =>
+    assert.throws(() => loadSettings(dir, {}), /memoryScript.*absolute/),
+  );
 });

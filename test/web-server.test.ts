@@ -326,3 +326,38 @@ test('sign-out and sign-out-all end sessions', async () => {
   assert.ok(auth.signOutAll() >= 1);
   assert.equal((await call('GET', '/api/me', { cookie: b })).status, 401);
 });
+
+test('an unexpected failure is logged with method and path only, never query or cookies', async () => {
+  const logs: unknown[][] = [];
+  const bad: HubApi = { ...hub };
+  bad.snapshot = () => {
+    throw new Error('boom');
+  };
+  const s2 = createServer({
+    hub: bad,
+    auth,
+    settings: { host: '127.0.0.1', port: 0 },
+    devInsecureLoopback: true,
+    publicDir: dir,
+    log: (...a) => logs.push(a),
+  });
+  const port = (await s2.listen()).port;
+  try {
+    const sess = await signIn();
+    const status = await new Promise<number>((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port, path: '/api/state?secret=q1', headers: { cookie: sess } }, (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        })
+        .on('error', reject);
+    });
+    assert.equal(status, 500);
+    assert.equal(logs.length, 1);
+    assert.deepEqual(logs[0]!.slice(0, 3), ['request failed', 'GET', '/api/state']);
+    assert.match(String(logs[0]![3]), /boom/);
+    assert.doesNotMatch(JSON.stringify(logs), /q1|hub_session/);
+  } finally {
+    await s2.close();
+  }
+});

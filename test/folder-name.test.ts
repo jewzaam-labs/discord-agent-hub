@@ -68,3 +68,13 @@ test('FolderMap assign applies a changed name as a rename', () => {
   assert.equal(m.assign('2', 'New'), 'New - 2');
   assert.deepEqual(m.rename('2', 'Other'), { from: 'New - 2', to: 'Other' });
 });
+
+test("FolderMap reserves 'Main' for the main thread", () => {
+  const m = new FolderMap();
+  assert.equal(m.assign('main', 'Main'), 'Main');
+  assert.equal(m.assign('11', 'Main'), 'Main - 11');
+  assert.equal(m.assign('12', 'main'), 'main - 12');
+  const fresh = new FolderMap();
+  assert.equal(fresh.assign('13', ' MAIN'), 'MAIN - 13'); // even before the main thread is registered
+  assert.equal(fresh.assign('main', 'Main'), 'Main');
+});

@@ -222,3 +222,13 @@ test('run: captures output, exit code, spawn errors; a timeout kills the child',
   const cwd = await run(process.execPath, ['-e', 'console.log(process.cwd())'], { cwd: tmp, timeoutMs: 20_000 });
   assert.equal(fs.realpathSync(cwd.stdout.trim()), fs.realpathSync(tmp));
 });
+
+test('checkout: an unsafe base branch from gh is refused', async () => {
+  const root = path.join(tmp, 'q4');
+  for (const base of ['-x', '--upload-pack=x', 'a..b', 'a;rm', '']) {
+    const f = fake({ prJson: JSON.stringify({ baseRefName: base, headRefOid: SHA }) });
+    const r = await checkout('https://github.com/o/r/pull/1', { quarantineRoot: root, run: f.run });
+    assert.equal(r.ok, false, base);
+    assert.ok(!f.calls.some((c) => c.args.includes('clone')), base);
+  }
+});
