@@ -124,6 +124,7 @@ export interface HubOptions {
     putToDrop?: typeof putToDrop;
     rulesFiles?: rules.RulesConfig;
     homeDir?: string;
+    stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
   };
@@ -316,8 +317,18 @@ export class Hub implements HubApi {
     this.abort?.abort();
     for (const h of [...this.timers]) this.clock.clearTimeout(h);
     this.timers.clear();
-    await this.idle();
-    this.store.stop();
+    this.store.flush(); // state is safe on disk before we wait on anything that may hang
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((r) => {
+      t = setTimeout(r, this.deps.stopWaitMs ?? 8000);
+      t.unref?.();
+    });
+    try {
+      await Promise.race([this.idle(), timeout]);
+    } finally {
+      clearTimeout(t);
+      this.store.stop();
+    }
   }
 
   /** Resolves when every queued event handler and background job (voice transcription, polls) has finished. For tests and shutdown. */
@@ -747,6 +758,12 @@ export class Hub implements HubApi {
   }
 
   private async handle(i: Incoming, record: boolean): Promise<CommandResult> {
+    const r = await this.handleInner(i, record);
+    if (r.kind === 'text') this.addChat({ threadId: i.threadId, role: 'system', text: r.text }); // every text result, once
+    return r;
+  }
+
+  private async handleInner(i: Incoming, record: boolean): Promise<CommandResult> {
     try {
       if (i.origin === 'web' && i.attachments?.length) {
         // the board sends upload handles, never paths
@@ -776,7 +793,6 @@ export class Hub implements HubApi {
               : await this.command(tid, meta, parsed);
       } else if (meta) r = await this.userText(meta, i);
       else r = text(MAIN_HINT);
-      if (r.kind === 'text') this.addChat({ threadId: tid, role: 'system', text: r.text });
       return r;
     } catch (e) {
       this.log('incoming', i.threadId, full(e));
@@ -891,6 +907,7 @@ export class Hub implements HubApi {
     await this.ensureSession(meta);
     let out = t;
     let newHash: string | undefined; // stored only after the runner accepted the send
+    let afterSend: (() => Promise<void>) | undefined;
     if (!o.raw) {
       const snap = this.curRules();
       if (meta.rulesHash !== snap.hash) {
@@ -899,8 +916,10 @@ export class Hub implements HubApi {
         if (ch) {
           out = rules.bundle(ch, { ack: false }) + t;
           const note = '📜 Global rules changed while this session was stopped (sent with your message).';
-          this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
-          await this.safe('rules note', () => this.chat.say(meta.id, { text: note }));
+          afterSend = async () => {
+            this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
+            await this.safe('rules note', () => this.chat.say(meta.id, { text: note }));
+          };
         }
       }
     }
@@ -911,6 +930,7 @@ export class Hub implements HubApi {
         meta.rulesHash = newHash;
         this.store.save();
       }
+      await afterSend?.();
     } catch (e) {
       if (o.typing) this.setTyping(meta.id, false);
       throw e;

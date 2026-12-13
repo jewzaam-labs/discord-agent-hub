@@ -8,6 +8,9 @@ export async function createClient(token: string): Promise<Client> {
     intents: [I.Guilds, I.GuildMessages, I.MessageContent, I.GuildMessagePolls],
     rest: { timeout: 120000 },
   });
+  client.on('error', (e) => console.error('discord client error:', e.message));
+  client.on('shardError', (e, id) => console.error(`discord shard ${id} error:`, e.message));
+  client.on('shardDisconnect', (ev, id) => console.error(`discord shard ${id} disconnected (code ${ev.code})`));
   await client.login(token);
   return client;
 }

@@ -52,7 +52,7 @@ describe('poll', () => {
     });
     const multi = { ...single, multiSelect: true };
     assert.equal(parseReply(single, ' 2 '), 'B');
-    assert.equal(parseReply(single, '1,2'), 'A'); // first one for a single choice
+    assert.equal(parseReply(single, '1,2'), '1,2'); // several numbers on a single choice stay free text
     assert.deepEqual(parseReply(multi, '1, 2'), ['A', 'B']);
     assert.deepEqual(parseReply(multi, '2 1'), ['B', 'A']);
     assert.equal(parseReply(single, '3'), '3'); // out of range: free text

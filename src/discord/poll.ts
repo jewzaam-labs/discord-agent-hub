@@ -34,7 +34,10 @@ export function parseReply(q: Q, text: string): string | string[] {
   const t = text.trim();
   if (/^\d+(\s*[,\s]\s*\d+)*$/.test(t)) {
     const labels = t.split(/[,\s]+/).map((n) => q.options[+n - 1]?.label);
-    if (labels.every((l): l is string => !!l)) return q.multiSelect ? labels : (labels[0] as string);
+    if (labels.every((l): l is string => !!l)) {
+      if (q.multiSelect) return labels;
+      if (labels.length === 1) return labels[0] as string; // several numbers on a single-select question stay free text
+    }
   }
   return t;
 }
