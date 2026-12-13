@@ -206,7 +206,9 @@ export class Hub implements HubApi {
   private bg = new Set<Promise<unknown>>();
   private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
-  private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused
+  private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused (persisted in hub.json)
+  private inflight = new Set<number>(); // event seqs whose handler has not finished
+  private maxSeq = -1;
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
@@ -258,6 +260,7 @@ export class Hub implements HubApi {
     this.voiceLimit = new media.RateLimit(6, 10 * 60_000, () => this.clock.now());
     this.store = new HubStore({ dir: this.settings.stateDir, clock: this.tracked, log: this.log });
     this.store.load();
+    for (const [id, q] of Object.entries(this.store.state.pendingFinals)) this.pendingFinals.set(id, q);
     const st = this.store.state;
     this.folders = new FolderMap(st.folders);
     this.schedules = new Schedules({
@@ -460,6 +463,8 @@ export class Hub implements HubApi {
         this.setRunnerUp(false);
         if (e instanceof RunnerError && e.status === 410) {
           this.setRunnerUp(true);
+          this.inflight.clear();
+          this.maxSeq = -1;
           this.store.state.lastSeq = null; // the replay buffer no longer reaches back: re-read the sessions, then follow live
           this.store.save();
           await this.relist();
@@ -480,12 +485,26 @@ export class Hub implements HubApi {
     this.publish();
   }
 
-  private onEvent(e: RunnerEvent): void {
+  // lastSeq only moves past events whose handler finished, so a crash replays the unfinished ones.
+  private completeSeq(seq: number): void {
+    this.inflight.delete(seq);
+    const upTo = this.inflight.size ? Math.min(...this.inflight) - 1 : this.maxSeq;
     const st = this.store.state;
-    if (st.lastSeq === null || e.seq > st.lastSeq) {
-      st.lastSeq = e.seq;
+    if (st.lastSeq === null || upTo > st.lastSeq) {
+      st.lastSeq = upTo;
       this.store.save();
     }
+  }
+
+  private persistFinals(): void {
+    this.store.state.pendingFinals = Object.fromEntries(this.pendingFinals);
+    this.store.save();
+  }
+
+  private onEvent(e: RunnerEvent): void {
+    this.inflight.add(e.seq);
+    this.maxSeq = Math.max(this.maxSeq, e.seq);
+    let queued = false;
     try {
       if (e.type === 'session.updated') {
         this.mirror.set(e.key, e.session);
@@ -495,16 +514,24 @@ export class Hub implements HubApi {
       }
       const meta = this.live(e.key);
       if (!meta) return; // not a thread of this hub
-      this.enqueue(e.key, () => this.onThreadEvent(meta, e));
+      queued = true;
+      this.enqueue(
+        e.key,
+        () => this.onThreadEvent(meta, e),
+        () => this.completeSeq(e.seq),
+      );
     } catch (x) {
       this.log('event', e.type, full(x));
+    } finally {
+      if (!queued) this.completeSeq(e.seq);
     }
   }
 
-  private enqueue(key: string, fn: () => Promise<void>): void {
+  private enqueue(key: string, fn: () => Promise<void>, done?: () => void): void {
     const next = (this.chains.get(key) ?? Promise.resolve())
       .then(fn)
-      .catch((e) => this.log('event handler', key, full(e)));
+      .catch((e) => this.log('event handler', key, full(e)))
+      .finally(done);
     this.chains.set(key, next);
     void next.then(() => {
       if (this.chains.get(key) === next) this.chains.delete(key);
@@ -700,6 +727,7 @@ export class Hub implements HubApi {
         ...(sent ? { skip: sent } : {}),
       });
       this.pendingFinals.set(id, q);
+      this.persistFinals();
     } finally {
       for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
     }
@@ -709,21 +737,26 @@ export class Hub implements HubApi {
     for (const [id, q] of [...this.pendingFinals]) {
       if (id !== 'main' && !this.live(id)) {
         this.pendingFinals.delete(id);
+        this.persistFinals();
         continue;
       }
       try {
         while (q.length) {
           await this.chat.say(id, q[0]!);
           q.shift();
+          this.persistFinals();
         }
         this.pendingFinals.delete(id);
+        this.persistFinals();
       } catch (e) {
         const n = (e as { sent?: number }).sent;
         if (n && q[0]) q[0].skip = Math.max(q[0].skip ?? 0, n);
         if (goneError(e) || (e as { status?: unknown } | null)?.status === 410) {
           this.pendingFinals.delete(id); // the thread is gone: nothing to deliver to
+          this.persistFinals();
           continue;
         }
+        this.persistFinals();
         this.log('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
       }
     }
@@ -1369,7 +1402,7 @@ export class Hub implements HubApi {
     this.store.state.folders = this.folders.toJSON();
     this.mirror.delete(meta.id);
     this.shown.delete(meta.id);
-    this.pendingFinals.delete(meta.id);
+    if (this.pendingFinals.delete(meta.id)) this.persistFinals();
     this.turnFiles.delete(meta.id);
     this.ackPending.delete(meta.id);
     this.needPut.delete(meta.id);

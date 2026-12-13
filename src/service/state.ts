@@ -32,6 +32,7 @@ export interface PersistedState {
   lastSeq: number | null;
   announcedPrs: string[];
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
+  pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
 }
 
 export const emptyState = (): PersistedState => ({
@@ -43,6 +44,7 @@ export const emptyState = (): PersistedState => ({
   lastSeq: null,
   announcedPrs: [],
   prOrigin: {},
+  pendingFinals: {},
 });
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -91,6 +93,12 @@ export function normalizeState(raw: unknown, warn: (...a: unknown[]) => void = (
   if (Array.isArray(raw['announcedPrs'])) s.announcedPrs = raw['announcedPrs'].filter((x) => typeof x === 'string');
   if (isObj(raw['prOrigin']))
     for (const [k, v] of Object.entries(raw['prOrigin'])) if (typeof v === 'string') s.prOrigin[k] = v;
+  if (isObj(raw['pendingFinals']))
+    for (const [k, v] of Object.entries(raw['pendingFinals'])) {
+      if (!Array.isArray(v)) continue;
+      const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
+      if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
+    }
   return s;
 }
 

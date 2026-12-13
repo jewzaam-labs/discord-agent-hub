@@ -496,3 +496,36 @@ test('rate limit counts only requests that pass validation', async () => {
   assert.equal((await upload(tok('x'), 'x')).status, 200); // the failed attempt did not use the slot
   assert.equal((await upload(tok('x'), 'x')).status, 429);
 });
+
+test('a failing tmp removal after link still reports success and burns the token', async () => {
+  const real = fs.promises.rm;
+  fs.promises.rm = (async (p: fs.PathLike, ...r: unknown[]) => {
+    if (String(p).includes('.upload-')) throw new Error('EBUSY');
+    return (real as (...a: unknown[]) => Promise<void>)(p, ...r);
+  }) as typeof fs.promises.rm;
+  try {
+    const body = 'burn me';
+    const t = tok(body);
+    assert.equal((await upload(t, body)).status, 200);
+    assert.equal((await upload(t, body)).status, 401);
+  } finally {
+    fs.promises.rm = real;
+  }
+});
+
+test('a client that aborts a download is not logged or answered as a server error', async () => {
+  free = { bsize: 1, blocks: 1e10, bavail: 9e9 };
+  const body = Buffer.alloc(8 * 1024 * 1024, 1);
+  const up = await upload(tok(body), body);
+  assert.equal(up.status, 200);
+  const { cookies } = await session();
+  const before = dropLog.length;
+  const ac = new AbortController();
+  const res = await fetch(`${base}/file/111/in/log.txt`, { headers: { Cookie: cookies }, signal: ac.signal });
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  await reader.read();
+  ac.abort();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(dropLog.slice(before).filter((l) => /error|500/i.test(JSON.stringify(l))).length, 0);
+});

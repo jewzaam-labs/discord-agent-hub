@@ -157,6 +157,13 @@ export class RateLimit {
     const t = this.now();
     return (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs).length < this.max;
   }
+  /** Gives back the most recent hit of `key` (an accepted request that then failed). */
+  refund(key: string): void {
+    const v = this.hits.get(key);
+    if (!v) return;
+    v.pop();
+    if (!v.length) this.hits.delete(key);
+  }
   take(key: string): boolean {
     const t = this.now();
     for (const [k, v] of this.hits) if (v.every((x) => t - x >= this.windowMs)) this.hits.delete(k); // bounded by live keys
