@@ -426,3 +426,25 @@ test('I1: handles are single-use but keep the file; evicted handles delete their
   assert.ok(!fs.existsSync(oldDir));
   assert.ok(fs.existsSync(newDir));
 });
+
+test('quarantine cleanup prunes old hub-* directories only (not files, not other names)', async (t) => {
+  const h = makeHub({});
+  t.after(h.cleanup);
+  const root = h.settings.quarantineRoot;
+  fs.mkdirSync(root, { recursive: true });
+  const old = new Date(Date.now() - 31 * 24 * 3600_000);
+  const mk = (n: string, dir: boolean): string => {
+    const p = path.join(root, n);
+    if (dir) fs.mkdirSync(p);
+    else fs.writeFileSync(p, 'x');
+    fs.utimesSync(p, old, old);
+    return p;
+  };
+  const att = mk('hub-1234567890', true);
+  const file = mk('hub-file', false);
+  const other = mk('other-dir', true);
+  await h.hub.start();
+  assert.ok(!fs.existsSync(att));
+  assert.ok(fs.existsSync(file));
+  assert.ok(fs.existsSync(other));
+});

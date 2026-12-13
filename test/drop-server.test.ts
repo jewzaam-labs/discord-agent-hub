@@ -529,3 +529,18 @@ test('a client that aborts a download is not logged or answered as a server erro
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(dropLog.slice(before).filter((l) => /error|500/i.test(JSON.stringify(l))).length, 0);
 });
+
+test('refusals are logged with address, method, path and status; 401 deduped per address; no query or token', async () => {
+  const url = `${base}/file/111/in/log.txt?t=SECRETTOKEN`;
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url)).status, 401);
+  const refused = dropLog.filter((l) => l[0] === 'drop: request refused');
+  assert.equal(refused.length, 1);
+  assert.deepEqual(refused[0]!.slice(1, 4), ['GET', '/file/111/in/log.txt', 401]);
+  assert.ok(String(refused[0]!.at(-1)).includes('127.0.0.1'));
+  assert.ok(!JSON.stringify(dropLog).includes('SECRETTOKEN'));
+  assert.ok(!refused[0]!.some((x) => x instanceof Error));
+  clock += 61_000;
+  await fetch(url);
+  assert.equal(dropLog.filter((l) => l[0] === 'drop: request refused').length, 2);
+});

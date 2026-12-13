@@ -411,3 +411,10 @@ test('an unexpected failure is logged with method and path only, never query or 
     await s2.close();
   }
 });
+
+test('non-dev server without board.origin refuses to start (no Host fallback)', () => {
+  assert.throws(
+    () => createServer({ hub, auth, settings: { host: '0.0.0.0', port: 0, tlsCert: 'x', tlsKey: 'y' } }),
+    /board\.origin is required/,
+  );
+});

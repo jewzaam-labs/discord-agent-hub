@@ -93,3 +93,10 @@ describe('lists', () => {
     assert.equal((left[1]!.accessory as { custom_id: string }).custom_id, 'todo-done:3');
   });
 });
+
+describe('lists retry', () => {
+  it('failed schedule item gets a Retry button instead of Cancel', () => {
+    const s = scheduleSection(sched(9, { status: 'failed' }), due - 3_600_000);
+    assert.deepEqual(s.accessory, { type: 2, style: 1, label: 'Retry', custom_id: 'sched-retry:9' });
+  });
+});

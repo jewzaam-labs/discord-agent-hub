@@ -534,3 +534,27 @@ test('final replies Discord refused survive a restart', async (t) => {
   await b.cleanup();
   await a.cleanup();
 });
+
+test('pending finals are retried by the periodic timer while Discord stays up, never overlapping', async (t) => {
+  const dir = tmp(t);
+  const a = makeHub({ dir });
+  await a.hub.start();
+  const id = await a.thread('Down');
+  a.chat.failSayAll = new Error('down');
+  a.runner.emit({ type: 'assistant.text', key: id, text: 'later', final: true });
+  let done = false;
+  const settled = a.settle().then(() => void (done = true));
+  while (!done) {
+    await new Promise((r) => setImmediate(r));
+    a.clock.advance(5000);
+  }
+  await settled;
+  a.hub.setDiscordUp(true);
+  a.chat.failSayAll = null;
+  const before = a.chat.said.length;
+  a.clock.advance(60_000);
+  await a.settle();
+  assert.equal(a.chat.said.slice(before).filter((s) => s.text === 'later').length, 1);
+  await a.hub.stop();
+  await a.cleanup();
+});

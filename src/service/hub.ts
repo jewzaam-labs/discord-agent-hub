@@ -218,6 +218,7 @@ export class Hub implements HubApi {
   private publishQueued = false;
   private msgN = 0;
   private discordUp = false;
+  private reposting = false;
   private runnerUp = false;
   private dropUp: boolean | null = null;
   private rulesSeen = '';
@@ -295,7 +296,7 @@ export class Hub implements HubApi {
   setDiscordUp(up: boolean): void {
     if (this.discordUp === up) return;
     this.discordUp = up;
-    if (up && this.pendingFinals.size) this.track(this.repostFinals());
+    if (up) this.track(this.repostFinals());
     if (up) this.track(this.schedules.tick()); // items that waited for Discord
     this.publish();
   }
@@ -315,15 +316,17 @@ export class Hub implements HubApi {
     }
   }
 
-  /** Removes upload and review-checkout directories (quarantineRoot/hub-upload-*, hub-review-*) untouched for UPLOAD_MAX_AGE_MS. */
+  /** Removes hub-* directories (uploads, review checkouts, Discord attachments) directly under quarantineRoot untouched for UPLOAD_MAX_AGE_MS. */
   private pruneUploads(): void {
     try {
       const root = this.settings.quarantineRoot;
       for (const d of fs.readdirSync(root)) {
-        if (!d.startsWith('hub-upload-') && !d.startsWith('hub-review-')) continue;
+        if (!d.startsWith('hub-')) continue;
         const p = path.join(root, d);
         try {
-          if (Date.now() - fs.statSync(p).mtimeMs > UPLOAD_MAX_AGE_MS) fs.rmSync(p, { recursive: true, force: true });
+          const st = fs.statSync(p);
+          if (st.isDirectory() && Date.now() - st.mtimeMs > UPLOAD_MAX_AGE_MS)
+            fs.rmSync(p, { recursive: true, force: true });
         } catch (e) {
           this.log('upload cleanup', d, full(e));
         }
@@ -358,6 +361,7 @@ export class Hub implements HubApi {
     this.every(60_000, async () => {
       await this.pollPrs();
       await this.checkDrop();
+      if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
       this.publish(); // quota and countdowns change without any event
     });
     this.track(this.pollPrs());
@@ -734,6 +738,16 @@ export class Hub implements HubApi {
   }
 
   private async repostFinals(): Promise<void> {
+    if (this.reposting || !this.pendingFinals.size) return; // drains never overlap
+    this.reposting = true;
+    try {
+      await this.drainFinals();
+    } finally {
+      this.reposting = false;
+    }
+  }
+
+  private async drainFinals(): Promise<void> {
     for (const [id, q] of [...this.pendingFinals]) {
       if (id !== 'main' && !this.live(id)) {
         this.pendingFinals.delete(id);

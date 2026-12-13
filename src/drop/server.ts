@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import type { DropConfig } from './config.ts';
 import { signToken, verifyToken } from './tokens.ts';
 import type { TokenClaims } from './tokens.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
 import { readJson, writeJsonAtomic } from '../util/store.ts';
 import { isReservedName, sanitizeFileName } from '../util/folder-name.ts';
 
@@ -392,6 +393,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     throw new HttpError(404, 'not found');
   }
 
+  const log401 = makeLogGate(now);
   const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     route(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
@@ -402,8 +404,13 @@ export function createDropServer(o: DropServerOptions): http.Server {
         e.message === 'token already used'
       ) {
         try {
-          // pathname only: the query string may carry a token
-          log('drop: request failed', req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status, e);
+          const addr = req.socket.remoteAddress ?? '';
+          if (status !== 401 || log401(addr)) {
+            // pathname only: the query string may carry a token
+            const where = [req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status];
+            if (e instanceof HttpError && status < 500) log('drop: request refused', ...where, e.message, addr);
+            else log('drop: request failed', ...where, addr, e);
+          }
         } catch {
           /* logging must not break the reply */
         }
