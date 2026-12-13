@@ -59,7 +59,13 @@ test('scheduling commands need arguments and cap length', () => {
   assert.deepEqual(parse('!in 10m do it'), { name: 'in', text: '10m do it' });
   assert.deepEqual(parse('!at\n3pm x'), { name: 'at', text: '3pm x' });
   assert.equal(parse('!remind')?.name, 'error');
-  assert.equal((parse('!in ' + 'x'.repeat(3000)) as { text: string }).text.length, 2000);
+  assert.equal((parse('!in ' + 'x'.repeat(2000)) as { text: string }).text.length, 2000);
+  assert.deepEqual(parse('!in ' + 'x'.repeat(2001)), {
+    name: 'error',
+    message: '!in text is 2001 characters; the limit is 2000',
+  });
+  assert.equal(parse('!todo ' + 'x'.repeat(501))?.name, 'error');
+  assert.equal(parse('!rule ' + 'x'.repeat(1501))?.name, 'error');
 });
 
 test('todo', () => {

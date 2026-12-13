@@ -12,6 +12,7 @@ import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
+import { makeLogGate } from './util/log-dedupe.ts';
 import type { RawPr } from './service/prs.ts';
 import type { AuthNotifier, ChatPort, RunnerPort } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
@@ -130,6 +131,7 @@ export async function start(
     }
 
     const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
+    const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
     const prFeed = dev ? null : makePrFeed(settings, () => hubRef, undefined, err);
     const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
@@ -138,7 +140,7 @@ export async function start(
       chat,
       settings,
       prFeed,
-      quota: () => readQuota(settings.quotaFile, Date.now()),
+      quota: () => readQuota(settings.quotaFile, Date.now(), (msg) => quotaGate(msg) && err(msg)),
       auth,
       log: err,
       dropSecret,
