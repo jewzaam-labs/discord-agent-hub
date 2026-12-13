@@ -59,7 +59,7 @@ test('I1: a failing merge instruction notifies once, retries silently, gives up 
   const h = await started(t, { hub: { prFeed: feed as never } });
   const id = await h.thread();
   await final(h, id, 'Opened https://github.com/o/r/pull/5');
-  const pr = { repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5', headSha: 'abc' } as RawPr;
+  const pr = { repo: 'o/r', number: 5, author: 'agent', url: 'https://github.com/o/r/pull/5', headSha: 'abc' } as RawPr;
   const notices = (): string[] => h.chat.texts(id).filter((x) => /Could not reach/.test(x));
   for (let i = 1; i <= 12; i++) {
     h.runner.failNext('send', 500);

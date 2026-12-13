@@ -26,6 +26,10 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 `node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a lockout, `!signout-all` ends all board sessions.
 
+### Board uploads
+
+Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle is single-use: it is consumed when the message is sent, and the file stays so the session can read it later. A file whose handle is evicted unused (more than 2000 outstanding handles) is deleted. At hub start, `hub-upload-*` directories untouched for more than 30 days are removed.
+
 ## Run the drop endpoint (Pi)
 
 `node src/drop/main.ts [drop.json]` with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. Browser to Pi cookies need the board and the Pi on the same registrable domain (SameSite=Strict); verify in your setup.
