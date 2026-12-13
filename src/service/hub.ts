@@ -1362,7 +1362,9 @@ export class Hub implements HubApi {
         } catch (e) {
           this.log('review rerun', full(e));
           old.cwd = prev; // the new run never started: the thread keeps its previous checkout
-          if (!hadPut) this.needPut.delete(old.id);
+          // a put may have landed on the new cwd: when the cwd changed, the runner must be re-pointed at prev
+          if (prev !== co.path) this.needPut.add(old.id);
+          else if (!hadPut) this.needPut.delete(old.id);
           this.store.save();
           if (prev !== co.path) this.rmReviewCheckout(co.path);
           return `<#${old.id}> exists, but the new review run could not be started (${short(e).slice(0, 100)}). The earlier checkout is kept; try !review again.`;

@@ -90,3 +90,31 @@ test('!review re-run: a failing start keeps the previous checkout, a later succe
   assert.equal(threads['101']!.cwd, dirs[2]);
   assert.ok(!fs.existsSync(dirs[0]!), 'previous checkout removed after the switch');
 });
+
+test('!review re-run: a failed start after a successful put re-points the runner at the old checkout', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const q = h.settings.quarantineRoot;
+  const dirs = ['hub-review-r-dddd0001', 'hub-review-r-dddd0002'].map((n) => {
+    const p = path.join(q, n);
+    fs.mkdirSync(p, { recursive: true });
+    return p;
+  });
+  let n = 0;
+  const h2 = makeHub({
+    dir: h.dir,
+    hub: {
+      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40), base: 'main' }) },
+    },
+  });
+  t.after(h2.cleanup);
+  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  const hub = h2.hub as unknown as { needPut: Set<string> };
+  assert.ok(!hub.needPut.has('101'));
+  h2.runner.failNext('send', 500); // putSession succeeds on the new cwd, then the start fails
+  const r = await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  assert.match(JSON.stringify(r), /could not be started/);
+  assert.ok(hub.needPut.has('101'), 'put pending for the restored cwd');
+  await say(h2, '101', 'hello');
+  assert.equal(h2.runner.puts.at(-1)!.body.cwd, dirs[0]);
+});
