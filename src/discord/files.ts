@@ -1,5 +1,8 @@
 // Outgoing file attachments. Paths come from the service (model output, steerable by untrusted content), so every path is checked again here:
 // allowlisted roots, extension allowlist, secret-looking names and folders denied, size and count caps, symlinks resolved first.
+// Scope: this stops accidental or naive attachment of secrets. It is not a boundary against a session that is actively hostile:
+// sessions run as the same OS user with shell and network access, so such a session could copy a secret under an allowed
+// name or send it elsewhere directly. Containment for that case is the session sandbox, not this list.
 import fs from 'node:fs';
 import path from 'node:path';
 

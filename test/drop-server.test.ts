@@ -543,4 +543,10 @@ test('refusals are logged with address, method, path and status; 401 deduped per
   clock += 61_000;
   await fetch(url);
   assert.equal(dropLog.filter((l) => l[0] === 'drop: request refused').length, 2);
+  // 403 is gated per status and address too
+  const evil = { Origin: 'https://evil.test' };
+  const n403 = () => dropLog.filter((l) => l[0] === 'drop: request refused' && l[3] === 403).length;
+  const before = n403();
+  for (let i = 0; i < 4; i++) await fetch(`${base}/upload`, { method: 'POST', body: 'x', headers: evil });
+  assert.equal(n403() - before, 1);
 });

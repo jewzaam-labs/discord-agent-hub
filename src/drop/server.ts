@@ -393,7 +393,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     throw new HttpError(404, 'not found');
   }
 
-  const log401 = makeLogGate(now);
+  const logRefusal = makeLogGate(now); // 401/403/429: once per status and address per minute
   const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     route(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
@@ -405,7 +405,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       ) {
         try {
           const addr = req.socket.remoteAddress ?? '';
-          if (status !== 401 || log401(addr)) {
+          if (![401, 403, 429].includes(status) || logRefusal(`${status} ${addr}`)) {
             // pathname only: the query string may carry a token
             const where = [req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status];
             if (e instanceof HttpError && status < 500) log('drop: request refused', ...where, e.message, addr);
