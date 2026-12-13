@@ -44,6 +44,9 @@ test('parseReviewArg: PR, repo, tree, extra text, rejects others', () => {
     '',
     'https://github.com/a',
     'https://github.com/a/b/issues/1',
+    'https://github.com/-x/b',
+    'https://github.com/a/-b',
+    'https://github.com/.a/b',
   ]) {
     assert.equal(parseReviewArg(bad), null, bad);
   }

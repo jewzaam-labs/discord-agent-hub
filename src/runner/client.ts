@@ -29,6 +29,8 @@ export interface RunnerClientOptions {
   tokenFile?: string;
   timeoutMs?: number; // per command, default 15 s
   sseIdleMs?: number; // silence on the event stream before it is dropped, default 90 s
+  /** Optional sink for stream errors and the reason a stream closed (never carries the token). */
+  log?: (...a: unknown[]) => void;
 }
 
 /** Incremental Server-Sent Events parser: feed text in any chunking, get one callback per dispatched event. */
@@ -69,6 +71,7 @@ export class RunnerClient implements RunnerPort {
   private tokenFile: string;
   private timeoutMs: number;
   private sseIdleMs: number;
+  private log?: (...a: unknown[]) => void;
 
   constructor(o: RunnerClientOptions) {
     this.base = new URL(o.url);
@@ -81,6 +84,7 @@ export class RunnerClient implements RunnerPort {
     this.tokenFile = o.tokenFile ?? defaultTokenFile();
     this.timeoutMs = o.timeoutMs ?? 15_000;
     this.sseIdleMs = o.sseIdleMs ?? 90_000;
+    this.log = o.log;
   }
 
   private bearer(): string {
@@ -262,12 +266,16 @@ export class RunnerClient implements RunnerPort {
         res.on('data', (c: Buffer) => feed(dec.write(c)));
         res.on('end', () => finish());
         res.on('close', () => finish());
-        res.on('error', () => finish());
+        res.on('error', (e) => {
+          this.log?.('events stream error', e.message);
+          finish(new RunnerError(0, `event stream error: ${e.message}`)); // an error close must back off, not look clean
+        });
       });
       // idle stream: drop it and resolve, the caller reconnects with the last seq
-      req.on('timeout', () =>
-        finish(connected ? undefined : new RunnerError(0, `runner request timed out after ${this.timeoutMs} ms`)),
-      );
+      req.on('timeout', () => {
+        if (connected) this.log?.('events stream idle, reconnecting', `${this.sseIdleMs} ms`);
+        finish(connected ? undefined : new RunnerError(0, `runner request timed out after ${this.timeoutMs} ms`));
+      });
       req.on('error', (e) => finish(e instanceof RunnerError ? e : new RunnerError(0, e.message)));
       signal.addEventListener('abort', onAbort, { once: true });
       req.end();

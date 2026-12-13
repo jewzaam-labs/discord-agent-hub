@@ -158,3 +158,21 @@ test('readJson: logs path and error class when setting a corrupt file aside, nev
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test(
+  'ensureOwnerOnlyDir: a failing chmod throws on POSIX (fail closed)',
+  { skip: process.platform === 'win32' },
+  () => {
+    const d = tmp();
+    const orig = fs.chmodSync;
+    try {
+      (fs as { chmodSync: unknown }).chmodSync = () => {
+        throw new Error('EPERM');
+      };
+      assert.throws(() => ensureOwnerOnlyDir(path.join(d, 'z')), /cannot make .* owner-only: EPERM/);
+    } finally {
+      (fs as { chmodSync: unknown }).chmodSync = orig;
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  },
+);

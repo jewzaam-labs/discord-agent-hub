@@ -20,6 +20,7 @@ let seen: Seen[] = [];
 let sseChunks: string[] = [];
 let sseStatus = 200;
 let sseHold = false;
+let sseKill = false;
 let hang = false;
 let server: http.Server;
 let url: string;
@@ -48,6 +49,7 @@ before(async () => {
         if (sseStatus !== 200) return json(sseStatus, { error: 'too old' });
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         for (const c of sseChunks) res.write(c);
+        if (sseKill) return setTimeout(() => res.destroy(), 20);
         if (!sseHold) res.end();
         return;
       }
@@ -278,5 +280,25 @@ test('events: invalid events are skipped; a throwing handler destroys the stream
     );
   } finally {
     sseHold = false;
+  }
+});
+
+test('events: a broken stream rejects and is logged, not a silent clean end', async () => {
+  sseChunks = [
+    `data: ${JSON.stringify(ev(1))}
+
+`,
+  ];
+  sseKill = true;
+  const logs: unknown[][] = [];
+  try {
+    await assert.rejects(
+      client({ log: (...a) => logs.push(a) }).events(undefined, () => {}, new AbortController().signal),
+      (e: RunnerError) => e instanceof RunnerError && /event stream error/.test(e.message),
+    );
+    assert.equal(logs[0]![0], 'events stream error');
+    assert.ok(!JSON.stringify(logs).includes(TOKEN));
+  } finally {
+    sseKill = false;
   }
 });

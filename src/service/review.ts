@@ -63,7 +63,7 @@ export interface ReviewTarget {
 }
 
 const URL_RE =
-  /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/pull\/(\d+)|\/tree\/([^\s?#]+))?\/?(?=\s|$)/;
+  /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*)\/([A-Za-z0-9][A-Za-z0-9_.-]*?)(?:\.git)?(?:\/pull\/(\d+)|\/tree\/([^\s?#]+))?\/?(?=\s|$)/;
 
 export function parseReviewArg(arg: string): ReviewTarget | null {
   const s = String(arg).trim();
@@ -183,6 +183,7 @@ export async function checkout(
   if (!t || t.text) return { ok: false, error: 'not a GitHub pull request or repository URL' };
   if (t.branch && (!SAFE_BRANCH.test(t.branch) || t.branch.startsWith('-') || t.branch.includes('..')))
     return { ok: false, error: 'unsupported branch name' };
+  if (t.owner.startsWith('-') || t.repo.startsWith('-')) return { ok: false, error: 'unsupported repository name' }; // never reaches gh as an option
   const sh = o.run ?? run;
   const timeoutMs = o.timeoutMs ?? 300_000;
   const slug = `${t.owner}/${t.repo}`;
