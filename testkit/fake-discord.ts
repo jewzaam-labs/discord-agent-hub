@@ -116,8 +116,8 @@ export class FakeInteraction implements DInteraction {
   onUpdate?: (o: { components?: unknown[] }) => void; // lets the source message follow its updates, as Discord does
   customId: string;
   user: { id: string };
-  message: { components: unknown[] };
-  constructor(customId: string, user: { id: string }, message: { components: unknown[] }) {
+  message: { id?: string; components: unknown[] };
+  constructor(customId: string, user: { id: string }, message: { id?: string; components: unknown[] }) {
     this.customId = customId;
     this.user = user;
     this.message = message;
@@ -175,7 +175,7 @@ export class FakeDiscord extends EventEmitter implements DClient {
   }
   /** A button press on `msg` (default: from the owner). */
   press(msg: FakeMessage, customId: string, userId = this.userId): FakeInteraction {
-    const i = new FakeInteraction(customId, { id: userId }, { components: msg.components });
+    const i = new FakeInteraction(customId, { id: userId }, { id: msg.id, components: msg.components });
     i.onUpdate = (o) => {
       if (o.components) msg.opts.components = o.components;
     };

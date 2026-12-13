@@ -43,6 +43,8 @@ export class FakeRunner implements RunnerPort {
   healthy = true;
   /** true: send() is answered with assistant.text(final) + turn.finished, so dev mode is alive. */
   autoReply = false;
+  /** When set, send() waits for it after the session check (lets a test act during the await). */
+  sendGate?: Promise<void>;
   /** The `since` of the latest events() call (undefined = none given); `streams` counts calls. */
   connectedSince: number | undefined = undefined;
   streams = 0;
@@ -142,6 +144,7 @@ export class FakeRunner implements RunnerPort {
   async send(key: string, text: string, attachments?: string[]): Promise<void> {
     this.check('send');
     if (!this.sessions.has(key)) throw new RunnerError(404, 'no such session');
+    if (this.sendGate) await this.sendGate;
     this.sent.push({ key, text, ...(attachments?.length ? { attachments } : {}) });
     this.update(key, { state: 'running', live: true, lastUserMessageAt: new Date(this.now()).toISOString() });
     this.emit({ type: 'message.accepted', key });

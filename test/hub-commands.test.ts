@@ -411,3 +411,25 @@ test('command text and results are recorded in the board chat', async (t) => {
   assert.equal(main[0]!.role, 'user');
   assert.ok(fs.existsSync(h.settings.stateDir));
 });
+
+test('!resume removes only the messages it sent; one held during the send stays held and paused', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await say(h, id, '!pause');
+  await say(h, id, 'one');
+  let open!: () => void;
+  h.runner.sendGate = new Promise<void>((r) => (open = r));
+  const resume = say(h, id, '!resume');
+  await new Promise((r) => setImmediate(r));
+  await say(h, id, 'late'); // arrives while the send is awaiting
+  open();
+  assert.match(txt(await resume), /Sent 1 message; 1 message arrived meanwhile, still paused/);
+  assert.match(h.runner.sent[0]!.text, /one$/);
+  assert.ok(!h.runner.sent[0]!.text.includes('late'));
+  h.runner.sendGate = undefined;
+  assert.match(txt(await say(h, id, '!peek')), /late/);
+  assert.match(txt(await say(h, id, '!resume')), /Resumed, sent 1 message/);
+  assert.match(h.runner.sent[1]!.text, /late$/);
+  assert.equal(txt(await say(h, id, '!resume')), 'Not paused.');
+});

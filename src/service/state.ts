@@ -127,11 +127,35 @@ export class HubStore {
 
   load(): void {
     ensureOwnerOnlyDir(this.dir);
+    let raw: string;
     try {
-      this.state = normalizeState(readJson<unknown>(this.file)); // a corrupt file was set aside by readJson
+      raw = fs.readFileSync(this.file, 'utf8');
     } catch (e) {
-      this.log('state load failed', (e as Error).message);
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.state = emptyState(); // first run
+        return;
+      }
+      // Unreadable (permissions, I/O): fail safe. Starting empty would let the next save overwrite good state.
+      this.aside('unreadable');
+      this.log('state unreadable', (e as Error).message);
+      throw new Error(`cannot read ${this.file}: ${(e as Error).message}`);
+    }
+    try {
+      this.state = normalizeState(JSON.parse(raw.replace(/^﻿/, '')));
+    } catch (e) {
+      this.aside('bad', true); // corrupt: keep it for the user, start empty
+      this.log('state corrupt, set aside', (e as Error).message);
       this.state = emptyState();
+    }
+  }
+
+  private aside(kind: 'bad' | 'unreadable', move = false): void {
+    const to = `${this.file}.${kind}-${this.clock.now()}`;
+    try {
+      if (move) fs.renameSync(this.file, to);
+      else fs.copyFileSync(this.file, to);
+    } catch {
+      /* best effort */
     }
   }
 
