@@ -20,7 +20,7 @@ import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { Todos } from './todos.ts';
-import { RunnerError } from './types.ts';
+import { RunnerError, VoiceError } from './types.ts';
 import type {
   AuthPort,
   BoardSession,
@@ -297,12 +297,26 @@ export class Hub implements HubApi {
   }
 
   // ---------- lifecycle ----------
-  /** Removes upload directories (quarantineRoot/hub-upload-*) untouched for UPLOAD_MAX_AGE_MS. */
+  /** Deletes a review checkout, but only a direct child of quarantineRoot named hub-review-*; anything else is left alone. */
+  private rmReviewCheckout(cwd: string | undefined): void {
+    if (!cwd) return;
+    const p = path.resolve(cwd);
+    const root = path.resolve(this.settings.quarantineRoot);
+    const n = (x: string): string => (process.platform === 'win32' ? x.toLowerCase() : x);
+    if (n(path.dirname(p)) !== n(root) || !path.basename(p).startsWith('hub-review-')) return;
+    try {
+      fs.rmSync(p, { recursive: true, force: true });
+    } catch (e) {
+      this.log('review checkout cleanup', full(e));
+    }
+  }
+
+  /** Removes upload and review-checkout directories (quarantineRoot/hub-upload-*, hub-review-*) untouched for UPLOAD_MAX_AGE_MS. */
   private pruneUploads(): void {
     try {
       const root = this.settings.quarantineRoot;
       for (const d of fs.readdirSync(root)) {
-        if (!d.startsWith('hub-upload-')) continue;
+        if (!d.startsWith('hub-upload-') && !d.startsWith('hub-review-')) continue;
         const p = path.join(root, d);
         try {
           if (Date.now() - fs.statSync(p).mtimeMs > UPLOAD_MAX_AGE_MS) fs.rmSync(p, { recursive: true, force: true });
@@ -1292,10 +1306,12 @@ export class Hub implements HubApi {
       if (!gone) {
         const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
         if (!co.ok) return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
+        const prev = old.cwd;
         old.cwd = co.path;
         this.needPut.add(old.id);
         this.store.save();
         await this.startRun(old, r, co);
+        if (prev !== co.path) this.rmReviewCheckout(prev);
         return `<#${old.id}> is the review thread for ${key}; a new review run started there (head ${co.sha.slice(0, 7)}). Earlier findings zips stay in the thread. To verify fixes or ask questions, type in the thread.`;
       }
       this.forget(old);
@@ -1323,6 +1339,7 @@ export class Hub implements HubApi {
   // Ends a thread's bookkeeping (not the chat thread): used by !close and when a thread turns out to be deleted.
   private forget(meta: ThreadMeta): void {
     meta.closed = true;
+    this.rmReviewCheckout(meta.cwd);
     this.schedules.dropThread(meta.id);
     this.todos.dropThread(meta.id);
     this.folders.release(meta.id);
@@ -1646,12 +1663,13 @@ export class Hub implements HubApi {
     return done ? this.todos.complete(id) : this.todos.reopen(id);
   }
 
-  async voice(threadId: string, bytes: Uint8Array, _mime: string): Promise<void> {
-    if (!this.hasThread(threadId)) throw new Error('unknown thread');
-    if (!this.voiceLimit.take(threadId)) throw new Error('too many voice messages: try again in a few minutes');
-    if (bytes.length > media.MAX_AUDIO_BYTES) throw new Error('audio too large');
+  async voice(threadId: string, bytes: Uint8Array): Promise<void> {
+    if (!this.hasThread(threadId)) throw new VoiceError(404, 'unknown thread');
+    if (!this.voiceLimit.take(threadId))
+      throw new VoiceError(429, 'too many voice messages: try again in a few minutes');
+    if (bytes.length > media.MAX_AUDIO_BYTES) throw new VoiceError(413, 'audio too large');
     const kind = media.sniffAudio(bytes);
-    if (!kind) throw new Error('unsupported audio');
+    if (!kind) throw new VoiceError(415, 'unsupported audio');
     const saved = media.saveBytes(
       media.quarantineDir(this.settings.quarantineRoot, `voice-${threadId}`),
       `voice.${kind}`,

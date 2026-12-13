@@ -252,7 +252,7 @@ test('voice: pending bubble, transcript delivered as a mirrored web message, fil
   const id = await h.thread();
   const ev: HubEvent[] = [];
   h.hub.subscribe((e) => ev.push(e));
-  await h.hub.voice(id, webm(), 'audio/webm');
+  await h.hub.voice(id, webm());
   const first = ev.find((e) => e.type === 'chat');
   assert.ok(first?.type === 'chat' && first.message.role === 'voice' && first.message.pending === true);
   await h.settle();
@@ -270,7 +270,7 @@ test('voice: a text result from handle() is recorded once', async (t) => {
   t.after(h.cleanup);
   const id = await h.thread();
   h.runner.failNext('send', 500);
-  await h.hub.voice(id, webm(), 'audio/webm');
+  await h.hub.voice(id, webm());
   await h.settle();
   assert.equal(h.hub.history(id).filter((m) => m.role === 'system' && /could not reach/.test(m.text)).length, 1);
 });
@@ -287,7 +287,7 @@ test('voice: failure updates the bubble, deletes the file, delivers nothing', as
   });
   t.after(h.cleanup);
   const id = await h.thread();
-  await h.hub.voice(id, webm(), 'audio/webm');
+  await h.hub.voice(id, webm());
   await h.settle();
   const b = h.hub.history(id).find((m) => m.role === 'voice')!;
   assert.equal(b.pending, false);
@@ -301,18 +301,15 @@ test('voice limits: size, container sniffing, 6 per 10 minutes per thread, unkno
   const h = makeHub({ hub: { deps: { transcribe: async () => 'x' } } });
   t.after(h.cleanup);
   const id = await h.thread();
-  await assert.rejects(h.hub.voice(id, new Uint8Array(30 * 1024 * 1024), 'audio/webm'), /too large/);
-  await assert.rejects(
-    h.hub.voice(id, new TextEncoder().encode('MZ not audio at all'), 'audio/webm'),
-    /unsupported audio/,
-  );
-  await assert.rejects(h.hub.voice('999', webm(), 'audio/webm'), /unknown thread/);
+  await assert.rejects(h.hub.voice(id, new Uint8Array(30 * 1024 * 1024)), /too large/);
+  await assert.rejects(h.hub.voice(id, new TextEncoder().encode('MZ not audio at all')), /unsupported audio/);
+  await assert.rejects(h.hub.voice('999', webm()), /unknown thread/);
   const other = await h.thread('other');
-  for (let i = 0; i < 6 - 2; i++) await h.hub.voice(id, webm(), 'audio/webm'); // 2 rejected above counted against the limit
-  await assert.rejects(h.hub.voice(id, webm(), 'audio/webm'), /too many voice/);
-  await h.hub.voice(other, webm(), 'audio/webm'); // other thread has its own budget
+  for (let i = 0; i < 6 - 2; i++) await h.hub.voice(id, webm()); // 2 rejected above counted against the limit
+  await assert.rejects(h.hub.voice(id, webm()), /too many voice/);
+  await h.hub.voice(other, webm()); // other thread has its own budget
   h.clock.advance(11 * 60_000);
-  await h.hub.voice(id, webm(), 'audio/webm');
+  await h.hub.voice(id, webm());
   await h.settle();
 });
 

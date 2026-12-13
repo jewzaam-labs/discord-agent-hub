@@ -183,6 +183,15 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
     if (!Array.isArray(fr) || fr.some((x) => typeof x !== 'string' || !path.isAbsolute(x)))
       throw new Error('config.json: "fileRoots" must be an array of absolute paths');
     fileRoots = fr as string[];
+    for (const r of fileRoots)
+      for (const [what, p] of [
+        ['the home folder', home],
+        ['the source root', sourceRoot],
+      ] as const) {
+        const rel = path.relative(r.toLowerCase(), p.toLowerCase());
+        if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)))
+          console.warn(`config.json: fileRoots entry ${r} contains ${what} (${p}); secrets there can be attached`);
+      }
   }
   const quotaFile = optPath(root, 'quotaFile', 'quotaFile');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).

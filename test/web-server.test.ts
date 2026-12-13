@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Auth } from '../src/web/auth.ts';
 import { createServer } from '../src/web/server.ts';
 import { cookie } from '../src/web/http.ts';
+import { VoiceError } from '../src/service/types.ts';
 import type { BoardState, ChatMessage, HubApi, HubEvent, Incoming, SignInRequest } from '../src/service/types.ts';
 
 const state = { now: 1, main: { name: 'Main' }, sessions: [] } as unknown as BoardState;
@@ -29,7 +30,12 @@ const hub: HubApi = {
   cancelSchedule: (id) => (calls.push('cancel:' + id), id === 1),
   restoreSchedule: (id) => (calls.push('restore:' + id), true),
   setTodoDone: (id, d) => (calls.push(`todo:${id}:${d}`), true),
-  voice: async (t, b, mime) => void calls.push(`voice:${t}:${b.length}:${mime}`),
+  voice: async (t, b) => {
+    // the real hub sniffs and rate-limits; here a body starting with 'not' is rejected and the 7th call is limited
+    if (Buffer.from(b).toString().startsWith('not')) throw new VoiceError(415, 'unsupported audio');
+    if (calls.filter((c) => c.startsWith('voice:')).length >= 6) throw new VoiceError(429, 'too many voice messages');
+    calls.push(`voice:${t}:${b.length}`);
+  },
   saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
@@ -282,17 +288,12 @@ test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes 
   const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)]);
   const own = await signIn(); // fresh session so the limiter starts empty
   for (let i = 0; i < 10; i++) {
-    // rejected requests must not use the 6-request budget
     assert.equal((await post('/api/voice?threadId=nope', webm, own)).status, 404);
     assert.equal((await post('/api/voice?threadId=t1', Buffer.from('not audio'), own)).status, 415);
   }
-  const ok = await post('/api/voice?threadId=t1&mime=audio/ogg', webm, own); // wrong label on purpose
+  const ok = await post('/api/voice?threadId=t1&mime=audio/ogg', webm, own);
   assert.equal(ok.status, 200);
-  assert.equal(calls.at(-1), 'voice:t1:104:audio/webm');
-  assert.equal(
-    (await post('/api/voice?threadId=t1&mime=audio/webm', Buffer.from('MZ not audio at all'), own)).status,
-    415,
-  );
+  assert.equal(calls.at(-1), 'voice:t1:104');
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   const over = await post('/api/voice?threadId=t1', Buffer.alloc(25 * 1024 * 1024 + 1), own);
   assert.equal(over.status, 413);
@@ -301,7 +302,6 @@ test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes 
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 429); // 7th
-  assert.equal((await post('/api/voice?threadId=t1', webm, session)).status, 200); // other session unaffected
 });
 
 test('SSE: current state first, then hub events; cleans up on close', async () => {

@@ -161,3 +161,12 @@ test('loadSettings: external locations are optional, absolute paths', () => {
     assert.throws(() => loadSettings(dir, {}), /memoryScript.*absolute/),
   );
 });
+
+test('loadSettings: warns when a fileRoot contains the home folder or the source root', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  withDir({ fileRoots: [path.resolve(os.homedir(), '..')] }, (dir) => loadSettings(dir));
+  assert.ok(warn.mock.callCount() >= 1);
+  warn.mock.resetCalls();
+  withDir({ fileRoots: [abs] }, (dir) => loadSettings(dir));
+  assert.equal(warn.mock.callCount(), 0);
+});
