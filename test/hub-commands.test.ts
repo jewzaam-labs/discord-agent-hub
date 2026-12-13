@@ -62,6 +62,15 @@ test('!rule opens a thread whose first message is the curator prompt', async (t)
   assert.match(h.runner.sent[0]!.text, /never use emojis/);
 });
 
+test('!rule keeps the default folder and full text when the rule contains " in <existing folder>"', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  await say(h, 'main', '!rule keep logs in proj-a');
+  assert.equal(h.chat.threads[0]!.title, 'rule: keep logs in proj-a');
+  assert.match(h.runner.sent[0]!.text, /keep logs in proj-a/);
+  assert.notEqual(h.runner.puts[0]!.body.cwd, path.join(h.settings.sourceRoot, 'proj-a'));
+});
+
 test('!review: new thread with checkout, two messages, same URL reuses the thread, deleted thread is replaced', async (t) => {
   const seen: string[] = [];
   const h = makeHub({

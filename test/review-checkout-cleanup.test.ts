@@ -59,3 +59,34 @@ test('review checkouts: removed on !close and on re-run, never outside quarantin
   assert.ok(fs.existsSync(newDir));
   assert.ok(fs.existsSync(other));
 });
+
+test('!review re-run: a failing start keeps the previous checkout, a later success removes it', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const q = h.settings.quarantineRoot;
+  const dirs = ['hub-review-r-cccc0001', 'hub-review-r-cccc0002', 'hub-review-r-cccc0003'].map((n) => {
+    const p = path.join(q, n);
+    fs.mkdirSync(p, { recursive: true });
+    return p;
+  });
+  let n = 0;
+  const h2 = makeHub({
+    dir: h.dir,
+    hub: {
+      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40), base: 'main' }) },
+    },
+  });
+  t.after(h2.cleanup);
+  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  const threads = (h2.hub as unknown as { store: { state: { threads: Record<string, { cwd: string }> } } }).store.state
+    .threads;
+  h2.runner.failNext('putSession', 500);
+  const r = await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  assert.match(JSON.stringify(r), /could not be started/);
+  assert.equal(threads['101']!.cwd, dirs[0], 'previous cwd restored');
+  assert.ok(fs.existsSync(dirs[0]!), 'previous checkout kept');
+  assert.ok(!fs.existsSync(dirs[1]!), 'unused new checkout removed');
+  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  assert.equal(threads['101']!.cwd, dirs[2]);
+  assert.ok(!fs.existsSync(dirs[0]!), 'previous checkout removed after the switch');
+});

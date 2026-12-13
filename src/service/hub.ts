@@ -1120,7 +1120,11 @@ export class Hub implements HubApi {
       case 'rule':
         return text(
           (
-            await this.newThread(`rule: ${p.text.replace(/\s+/g, ' ')}`, rules.curatorPrompt(p.text, this.rulesCfg))
+            await this.newThread(
+              `rule: ${p.text.replace(/\s+/g, ' ')}`,
+              rules.curatorPrompt(p.text, this.rulesCfg),
+              false,
+            )
           ).replace(
             / Your first message there starts the session\./,
             ' The rules curator is working on it there and will ask you if anything is unclear.',
@@ -1202,11 +1206,11 @@ export class Hub implements HubApi {
     return NONE;
   }
 
-  private async newThread(arg: string, startText?: string): Promise<string> {
+  private async newThread(arg: string, startText?: string, parseFolder = true): Promise<string> {
     let title = arg;
     let cwd: string | undefined;
     let note = '';
-    const at = arg.lastIndexOf(' in ');
+    const at = parseFolder ? arg.lastIndexOf(' in ') : -1; // !rule text is prose: ' in x' is never a folder
     if (at > 0) {
       // only a folder that exists under the source root counts; otherwise ' in ...' stays in the title
       let root = path.resolve(this.settings.sourceRoot);
@@ -1308,10 +1312,20 @@ export class Hub implements HubApi {
         const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
         if (!co.ok) return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
         const prev = old.cwd;
+        const hadPut = this.needPut.has(old.id);
         old.cwd = co.path;
         this.needPut.add(old.id);
         this.store.save();
-        await this.startRun(old, r, co);
+        try {
+          await this.startRun(old, r, co);
+        } catch (e) {
+          this.log('review rerun', full(e));
+          old.cwd = prev; // the new run never started: the thread keeps its previous checkout
+          if (!hadPut) this.needPut.delete(old.id);
+          this.store.save();
+          if (prev !== co.path) this.rmReviewCheckout(co.path);
+          return `<#${old.id}> exists, but the new review run could not be started (${short(e).slice(0, 100)}). The earlier checkout is kept; try !review again.`;
+        }
         if (prev !== co.path) this.rmReviewCheckout(prev);
         return `<#${old.id}> is the review thread for ${key}; a new review run started there (head ${co.sha.slice(0, 7)}). Earlier findings zips stay in the thread. To verify fixes or ask questions, type in the thread.`;
       }
