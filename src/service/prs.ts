@@ -188,6 +188,11 @@ export class PrFeed {
     return this.list;
   }
 
+  /** Un-remembers a signal whose delivery failed, so the next poll fires it again. */
+  forget(key: string): void {
+    this.seen.delete(key);
+  }
+
   announced(): string[] {
     return [...this.seen];
   }

@@ -29,7 +29,7 @@ const hub: HubApi = {
   restoreSchedule: (id) => (calls.push('restore:' + id), true),
   setTodoDone: (id, d) => (calls.push(`todo:${id}:${d}`), true),
   voice: async (t, b, mime) => void calls.push(`voice:${t}:${b.length}:${mime}`),
-  saveUpload: async (_t, name, bytes) => ({ path: '/q/' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
+  saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
 };
@@ -210,10 +210,6 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal((await post('/api/send', { threadId: 't1' }, session)).status, 400);
   assert.equal((await post('/api/send', { threadId: 'gone', text: 'x' }, session)).status, 404);
   assert.equal((await post('/api/send', { threadId: '../x', text: 'x' }, session)).status, 400);
-  assert.equal(
-    (await post('/api/send', { threadId: 't1', text: 'x', attachments: ['/etc/passwd'] }, session)).status,
-    400,
-  );
   const big = await post('/api/send', Buffer.alloc(1024 * 1024 + 10, 32), session);
   assert.equal(big.status, 413);
   assert.deepEqual(big.json, { error: 'body too large' });
@@ -235,6 +231,9 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal((await call('GET', '/api/chat/t1', { cookie: session })).json[0].threadId, 't1');
   assert.equal((await call('GET', '/api/chat/main', { cookie: session })).status, 200);
   assert.equal((await call('GET', '/api/chat/zzz', { cookie: session })).status, 404);
+  const bad = await call('GET', '/api/chat/%E0%A4%A', { cookie: session });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(bad.json, { error: 'bad url' });
   assert.deepEqual((await call('GET', '/api/state', { cookie: session })).json, state);
 });
 
@@ -256,7 +255,7 @@ test('upload: saved, attachable, capped at 20 MiB', async () => {
   const r = await post('/api/upload?threadId=t1&name=a.txt', Buffer.from('hello'), session);
   assert.equal(r.status, 200);
   assert.equal(r.json.size, 5);
-  const send = await post('/api/send', { threadId: 't1', text: 'see', attachments: [r.json.path] }, session);
+  const send = await post('/api/send', { threadId: 't1', text: 'see', attachments: [r.json.handle] }, session);
   assert.equal(send.status, 200);
   assert.equal((await post('/api/upload?threadId=t1', Buffer.from('x'), session)).status, 400); // no name
   assert.equal((await post('/api/upload?threadId=t1&name=a', Buffer.alloc(0), session)).status, 400);

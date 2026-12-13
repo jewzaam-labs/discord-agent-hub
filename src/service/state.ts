@@ -6,6 +6,7 @@ import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts'
 import type { ChatMessage, ScheduleItem, TodoItem } from './types.ts';
 
 export const CHAT_RING = 200;
+export const STATE_VERSION = 1;
 
 export interface ThreadMeta {
   id: string;
@@ -78,10 +79,23 @@ export function normalizeState(raw: unknown): PersistedState {
   return s;
 }
 
+/** Version dispatch: the one place a future format change adds a `case` that upgrades an older file. A newer file is refused. */
+export function migrate(raw: unknown): PersistedState {
+  const v = isObj(raw) && typeof raw['version'] === 'number' ? raw['version'] : STATE_VERSION; // no version: hand-written, treat as current
+  switch (v) {
+    case 1:
+      return normalizeState(raw);
+    default:
+      throw new Error(
+        `hub.json is version ${v}, this build supports up to ${STATE_VERSION}: update the hub; the file is left untouched`,
+      );
+  }
+}
+
 /** The announced PR keys of a saved state, for constructing the PrFeed before the hub exists. */
 export function loadAnnounced(stateDir: string): string[] {
   try {
-    return normalizeState(readJson<unknown>(path.join(stateDir, 'hub.json'))).announcedPrs;
+    return migrate(readJson<unknown>(path.join(stateDir, 'hub.json'))).announcedPrs;
   } catch {
     return [];
   }
@@ -108,6 +122,7 @@ export class HubStore {
   private log: (...a: unknown[]) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
+  private locked = false; // set when hub.json is from a newer version: never written
   private chats = new Map<string, ChatMessage[]>();
   private dirtyChats = new Set<string>();
 
@@ -141,15 +156,22 @@ export class HubStore {
       throw new Error(`cannot read ${this.file}: ${(e as Error).message}`);
     }
     try {
-      this.state = normalizeState(JSON.parse(raw.replace(/^﻿/, '')));
+      this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')));
     } catch (e) {
+      if (e instanceof Error && e.message.startsWith('hub.json is version')) {
+        // written by a newer hub: keep a copy, refuse to start, never rewrite it
+        this.aside('newer');
+        this.locked = true;
+        this.log('state version unsupported', e.message);
+        throw e;
+      }
       this.aside('bad', true); // corrupt: keep it for the user, start empty
       this.log('state corrupt, set aside', (e as Error).message);
       this.state = emptyState();
     }
   }
 
-  private aside(kind: 'bad' | 'unreadable', move = false): void {
+  private aside(kind: 'bad' | 'unreadable' | 'newer', move = false): void {
     const to = `${this.file}.${kind}-${this.clock.now()}`;
     try {
       if (move) fs.renameSync(this.file, to);
@@ -178,7 +200,7 @@ export class HubStore {
     if (this.timer) this.clock.clearTimeout(this.timer);
     this.timer = null;
     try {
-      if (this.dirty) {
+      if (this.dirty && !this.locked) {
         ensureOwnerOnlyDir(this.dir);
         writeJsonAtomic(this.file, this.state);
         this.dirty = false; // a failed write stays dirty for the next flush

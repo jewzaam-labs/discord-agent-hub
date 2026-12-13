@@ -181,11 +181,12 @@ test('paused thread holds messages (and still moves the sort key); web text is s
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.incoming({ threadId: id, text: '!pause', origin: 'discord' });
-  await h.hub.incoming({ threadId: id, text: 'one', origin: 'web', attachments: ['/x/y.txt'] });
+  const up = await h.hub.saveUpload(id, 'y.txt', new Uint8Array(1));
+  await h.hub.incoming({ threadId: id, text: 'one', origin: 'web', attachments: [up.handle] });
   assert.equal(h.runner.sent.length, 0);
   assert.deepEqual(h.chat.texts(id), ['🌐 one']);
   const peek = await h.hub.incoming({ threadId: id, text: '!peek', origin: 'discord' });
-  assert.ok(peek.kind === 'text' && /1\. \[/.test(peek.text) && /attachment: \/x\/y.txt/.test(peek.text));
+  assert.ok(peek.kind === 'text' && /1\. \[/.test(peek.text) && /attachment: .*y\.txt/.test(peek.text));
 });
 
 test('answer: true on success, false when no such open question (409), other errors throw', async (t) => {
@@ -311,8 +312,10 @@ test('saveUpload stores under the quarantine folder; over 20 MiB is refused', as
   const id = await h.thread();
   const r = await h.hub.saveUpload(id, '../evil name?.txt', new TextEncoder().encode('data'));
   assert.equal(r.size, 4);
-  assert.ok(r.path.startsWith(path.join(h.settings.quarantineRoot, `hub-upload-${id}`)));
-  assert.equal(fs.readFileSync(r.path, 'utf8'), 'data');
+  await h.hub.incoming({ threadId: id, text: 'x', origin: 'web', attachments: [r.handle] });
+  const p = h.runner.sent.at(-1)!.attachments![0]!;
+  assert.ok(p.startsWith(path.join(h.settings.quarantineRoot, `hub-upload-${id}`)));
+  assert.equal(fs.readFileSync(p, 'utf8'), 'data');
   assert.equal(r.sha256.length, 64);
   await assert.rejects(h.hub.saveUpload(id, 'big.bin', new Uint8Array(MAX_UPLOAD_BYTES + 1)), /too large/);
   await assert.rejects(h.hub.saveUpload('999', 'a.txt', new Uint8Array(1)), /unknown thread/);

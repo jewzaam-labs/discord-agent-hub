@@ -628,7 +628,7 @@ async function addFile(tid, file) {
         raw: blob,
       });
       if (!r.ok) throw new Error(errText(r));
-      Object.assign(it, { kind: 'file', path: r.data.path, name: r.data.name });
+      Object.assign(it, { kind: 'file', handle: r.data.handle, name: r.data.name });
     } else {
       // shortcut: hashes the whole file in memory (crypto.subtle has no streaming digest); fine up to ~1 GB
       const sha256 = await sha256Hex(file);
@@ -677,7 +677,7 @@ async function doSend() {
   const list = chipsFor(tid);
   if (list.some((c) => c.kind === 'busy')) return;
   let text = ui.ta.value.trim();
-  const paths = list.filter((c) => c.kind === 'file').map((c) => c.path);
+  const paths = list.filter((c) => c.kind === 'file').map((c) => c.handle);
   for (const c of list.filter((x) => x.kind === 'drop')) {
     const ref = c.ref;
     text += (text ? '\n' : '') + '[file in drop] ' + c.name + ' (' + ref.size + ' bytes, sha256 ' + ref.sha256 + ')';
