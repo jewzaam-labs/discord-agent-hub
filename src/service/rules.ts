@@ -1,0 +1,129 @@
+// Global rules delivery. A session only reads the rules when its claude process starts, but threads live for days.
+// snapshot() fingerprints every rules file; the service remembers which fingerprint each thread last got and sends the
+// difference (a "bundle") to live sessions at once and to stopped ones with their next message.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export interface RulesConfig {
+  files: string[];
+  userRulesFile: string;
+  sourceRoot: string;
+}
+export interface RulesSnapshot {
+  hash: string;
+  map: Record<string, string>;
+}
+
+export function defaultRulesConfig(sourceRoot: string, homeDir: string): RulesConfig {
+  const userRulesFile = path.join(sourceRoot, '_claude', 'templates', 'USER-RULES.md');
+  return {
+    files: [
+      path.join(sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md'),
+      path.join(sourceRoot, '_claude', 'PROCESS.md'),
+      userRulesFile,
+      path.join(homeDir, '.claude', 'CLAUDE.md'),
+      path.join(sourceRoot, 'CLAUDE.md'),
+    ],
+    userRulesFile,
+    sourceRoot,
+  };
+}
+
+const read = (f: string): string => {
+  try {
+    return fs.readFileSync(f, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim();
+  } catch {
+    return ''; // a missing file is an empty file
+  }
+};
+
+export function snapshot(files: string[]): RulesSnapshot {
+  const map: Record<string, string> = {};
+  for (const f of files) map[f] = read(f);
+  const hash = crypto.createHash('sha256').update(JSON.stringify(map)).digest('hex').slice(0, 12);
+  return { hash, map };
+}
+
+const dir = (stateDir: string) => path.join(stateDir, 'rules');
+
+export function store(stateDir: string, snap: RulesSnapshot): void {
+  fs.mkdirSync(dir(stateDir), { recursive: true });
+  const f = path.join(dir(stateDir), `${snap.hash}.json`);
+  if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(snap.map), { encoding: 'utf8', mode: 0o600 });
+}
+
+export function load(stateDir: string, hash: string): Record<string, string> | null {
+  if (!/^[0-9a-f]{12}$/.test(hash)) return null; // the hash becomes a file name
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir(stateDir), `${hash}.json`), 'utf8')) as Record<string, string>;
+  } catch {
+    return null;
+  }
+}
+
+const lines = (t: string | undefined) =>
+  (t ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+const cap = (s: string, max: number) =>
+  s.length > max ? s.slice(0, max) + '\n... (truncated; read the files for the rest)' : s;
+const baseName = (f: string) => f.split(/[\\/]/).pop() ?? f; // rule files may come from either OS
+
+// Line-level difference per file: lines now present that were not there before (+), and lines gone (-).
+export function diff(oldMap: Record<string, string> | null, newMap: Record<string, string>, max = 6000): string {
+  const out: string[] = [];
+  for (const f of new Set([...Object.keys(oldMap ?? {}), ...Object.keys(newMap)])) {
+    const a = lines(oldMap?.[f]);
+    const b = lines(newMap[f]);
+    const sa = new Set(a);
+    const sb = new Set(b);
+    const add = b.filter((l) => !sa.has(l));
+    const del = a.filter((l) => !sb.has(l));
+    if (!add.length && !del.length) continue;
+    out.push(
+      `### ${baseName(f)}`,
+      ...del.map((l) => `- ${l.slice(0, 500)}`),
+      ...add.map((l) => `+ ${l.slice(0, 500)}`),
+    );
+  }
+  return cap(out.join('\n'), max);
+}
+
+// No earlier version to diff against: the two files that hold the rules, in full.
+export function full(map: Record<string, string>, max = 9000): string {
+  const s = Object.entries(map)
+    .filter(([f]) => /SESSION-BOOT|USER-RULES/.test(f))
+    .map(([f, t]) => `### ${baseName(f)} (complete)\n${t}`)
+    .join('\n\n');
+  return cap(s, max);
+}
+
+// ack: true = a message of its own (reply with one line); false = prefix of the user's next message.
+export function bundle(changes: string, o: { ack: boolean }): string {
+  const head =
+    '[Hub notice: the global rules changed after your session last read them. They are binding now and override anything earlier in this conversation. Changed lines (+ added, - removed):]';
+  return o.ack
+    ? `${head}\n${changes}\n\nThis is a background notice, not a new task. Do NOT stop or abandon what you are doing: if a turn is running, keep working on it and apply the new rules from now on, starting your next reply with ONE line "Rules updated: ..." saying what changes for your work here. If you are idle, reply with just that one line.`
+    : `${head}\n${changes}\n\n[End of rules notice. The user's message follows; start your reply with one line "Rules updated: ..." saying what changes for you.]\n`;
+}
+
+// First message of the thread !rule opens: the session curates the rule files; the hub then delivers the change to every session.
+export function curatorPrompt(text: string, cfg: RulesConfig): string {
+  const src = cfg.sourceRoot;
+  return [
+    'You are the rules curator. The user asserts this as a rule for ALL sessions, in their own words (it may be an addition, a change, or a removal such as "stop doing X"):',
+    '<rule>',
+    String(text).slice(0, 2000),
+    '</rule>',
+    `1. Read these files: ${cfg.files.join(', ')}. (Rules also live in claude-home: ${src}/_claude/claude-home/CLAUDE.md mirrors the home CLAUDE.md; keep the pair identical if you edit either.)`,
+    '2. Decide: ADD (new rule), MODIFY (an existing rule changes), or REMOVE (the user stops a previous rule; delete or rewrite the line that required it, in whichever file holds it). Find every existing rule it overlaps with, contradicts or makes obsolete.',
+    '3. If the intent is ambiguous, it contradicts an existing rule, or a removal could take out more than the user means, ask with the AskUserQuestion tool (recommend one option) BEFORE editing. Otherwise do not ask: just do it.',
+    `4. Edit minimally. New rules go in ${cfg.userRulesFile} (create it with a one-line header if missing) as one imperative line ending "(user, <date>)". Fix contradictions in place; leave no stale or duplicate rule behind. Keep each file's line endings. Never write secrets.`,
+    '5. Commit with the commit skill in the repo that owns each changed file (the _claude repo for templates, PROCESS and claude-home; the work repo if you touched its PROCESS) and push to main.',
+    '6. Do NOT message other sessions or restart anything. The hub fingerprints these files and, within about a minute of your file save, sends the changed lines to every live session (posted in each thread) and to stopped ones on their next message.',
+    'Final reply (short): ADD/MODIFY/REMOVE, then each changed line as before -> after, and the commit link.',
+  ].join('\n');
+}

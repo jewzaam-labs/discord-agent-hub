@@ -1,0 +1,506 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { classifyPr, PrFeed, ghFetch, toRawPr } from '../src/service/prs.ts';
+import type { RawPr, PrOptions } from '../src/service/prs.ts';
+import type { Run } from '../src/service/review.ts';
+
+const NOW = Date.parse('2026-12-12T12:00:00Z');
+const iso = (agoMs: number) => new Date(NOW - agoMs).toISOString();
+const MIN = 60_000;
+const O: PrOptions = { debounceMs: 180_000, githubUser: 'jewzaam', agentUser: 'thelenorith' };
+const SHA = 'a'.repeat(40);
+
+function pr(over: Partial<RawPr> = {}): RawPr {
+  return {
+    repo: 'jewzaam-labs/hub',
+    number: 7,
+    url: 'https://github.com/jewzaam-labs/hub/pull/7',
+    title: 't',
+    author: 'thelenorith',
+    isDraft: false,
+    headSha: SHA,
+    updatedAt: iso(10 * MIN),
+    pushedAt: iso(10 * MIN),
+    reviewRequestedFrom: ['jewzaam'],
+    checks: [{ name: 'automated-review', status: 'completed', conclusion: 'success' }],
+    agentReview: { sha: SHA, findings: 0 },
+    ...over,
+  };
+}
+const ok = (name = 'test') => ({ name, status: 'completed' as const, conclusion: 'success' });
+
+const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
+  ['draft is never shown', { isDraft: true }, null],
+  ['draft approved is never shown', { isDraft: true, reviewDecision: 'APPROVED' }, null],
+  ['ready: clean agent review, stable', {}, { state: 'ready', tag: 'agent clean', tone: 'g' }],
+  ['not requested from the user and not by the agent: hidden', { reviewRequestedFrom: [], author: 'someone' }, null],
+  ['requested, other author: still ready', { author: 'dependabot[bot]' }, { state: 'ready' }],
+  ['agent PR without a request, clean review: finished, hidden', { reviewRequestedFrom: [] }, null],
+  ['user login compared case-insensitively', { reviewRequestedFrom: ['JewZaam'] }, { state: 'ready' }],
+  [
+    'no review at head: pending queued',
+    { agentReview: null, checks: [] },
+    { state: 'pending', tag: 'queued', tone: 'b' },
+  ],
+  [
+    'review of an older sha: pending',
+    { agentReview: { sha: 'b'.repeat(40), findings: 0 } },
+    { state: 'pending', tag: 'queued' },
+  ],
+  [
+    'check queued even with review at head: pending',
+    { checks: [{ name: 'automated-review', status: 'queued', conclusion: null }] },
+    { state: 'pending', tag: 'queued' },
+  ],
+  [
+    'failed check, no review: pending',
+    { agentReview: null, checks: [{ name: 'automated-review', status: 'completed', conclusion: 'failure' }] },
+    { state: 'pending' },
+  ],
+  [
+    'conflict, no review: skipped',
+    { agentReview: null, mergeable: 'CONFLICTING' },
+    { state: 'pending', tag: 'conflict, skipped', tone: 'y' },
+  ],
+  [
+    'dirty merge state counts as conflict',
+    { agentReview: null, mergeStateStatus: 'DIRTY' },
+    { state: 'pending', tag: 'conflict, skipped' },
+  ],
+  [
+    'reviewing: check in progress',
+    {
+      agentReview: null,
+      checks: [{ name: 'automated-review', status: 'in_progress', conclusion: null, startedAt: iso(4 * MIN + 5000) }],
+    },
+    { state: 'reviewing', tag: 'running 4m', tone: 'b', detail: 'sha aaaaaaa' },
+  ],
+  [
+    'reviewing without startedAt falls back to the push time',
+    {
+      agentReview: null,
+      pushedAt: iso(9 * MIN),
+      checks: [{ name: 'automated-review', status: 'in_progress', conclusion: null }],
+    },
+    { state: 'reviewing', tag: 'running 9m' },
+  ],
+  [
+    'editing: findings at head',
+    { agentReview: { sha: SHA, findings: 3 }, author: 'thelenorith' },
+    { state: 'editing', tag: '3 important/critical', tone: 'y', detail: 'updated 10m' },
+  ],
+  [
+    'editing: sent back detail',
+    { agentReview: { sha: SHA, findings: 1 }, sentBackAt: iso(22 * MIN) },
+    { state: 'editing', detail: 'sent back 22m ago' },
+  ],
+  [
+    'approval dismissed by a new push: back to pending',
+    { reviewDecision: 'REVIEW_REQUIRED', agentReview: { sha: 'c'.repeat(40), findings: 0 } },
+    { state: 'pending' },
+  ],
+  [
+    'approved, green',
+    { reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', checks: [ok(), ok('lint')] },
+    { state: 'approved', tag: 'ready to merge', tone: 'pu', green: true, blocking: undefined },
+  ],
+  [
+    'approved, failing check',
+    {
+      reviewDecision: 'APPROVED',
+      mergeStateStatus: 'UNSTABLE',
+      checks: [ok(), { name: 'lint', status: 'completed', conclusion: 'failure' }],
+    },
+    { state: 'approved', tag: 'checks failing', blocking: 'checks failing', green: false },
+  ],
+  [
+    'approved, cancelled check counts as failing',
+    {
+      reviewDecision: 'APPROVED',
+      mergeStateStatus: 'CLEAN',
+      checks: [{ name: 'x', status: 'completed', conclusion: 'cancelled' }],
+    },
+    { blocking: 'checks failing', green: false },
+  ],
+  [
+    'approved, behind base',
+    { reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND', checks: [ok()] },
+    { blocking: 'behind base', green: false },
+  ],
+  [
+    'approved, conflict',
+    { reviewDecision: 'APPROVED', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', checks: [ok()] },
+    { blocking: 'conflict', green: false },
+  ],
+  [
+    'approved, checks pending',
+    {
+      reviewDecision: 'APPROVED',
+      mergeStateStatus: 'BLOCKED',
+      checks: [ok(), { name: 'build', status: 'in_progress', conclusion: null }],
+    },
+    { blocking: 'checks pending', green: false },
+  ],
+  [
+    'approved, no checks, clean: green',
+    { reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [] },
+    { green: true },
+  ],
+  [
+    'approved, skipped check passes',
+    {
+      reviewDecision: 'APPROVED',
+      mergeStateStatus: 'CLEAN',
+      checks: [{ name: 's', status: 'completed', conclusion: 'skipped' }],
+    },
+    { green: true },
+  ],
+  [
+    'approved, clean but unknown merge state: not green',
+    { reviewDecision: 'APPROVED', mergeStateStatus: 'UNKNOWN', checks: [ok()] },
+    { green: false },
+  ],
+  [
+    'approved PR is shown even without a review request',
+    { reviewDecision: 'APPROVED', reviewRequestedFrom: [], author: 'x', mergeStateStatus: 'CLEAN' },
+    { state: 'approved' },
+  ],
+];
+for (const [name, over, want] of cases)
+  test(`classifyPr: ${name}`, () => {
+    const got = classifyPr(pr(over), NOW, O);
+    if (want === null) return assert.equal(got, null);
+    assert.ok(got);
+    for (const [k, v] of Object.entries(want)) assert.deepEqual((got as unknown as Record<string, unknown>)[k], v, k);
+  });
+
+test('classifyPr: debounce boundary uses updatedAt and pushedAt, whichever is newer', () => {
+  const at = (u: number, p?: number) =>
+    classifyPr(pr({ updatedAt: iso(u), pushedAt: p === undefined ? undefined : iso(p) }), NOW, O);
+  assert.equal(at(180_000 - 1), null);
+  assert.equal(at(180_000)?.state, 'ready');
+  assert.equal(at(10 * MIN, 180_000 - 1), null, 'recent push, old update');
+  assert.equal(at(180_000 - 1, 10 * MIN), null, 'recent update, old push');
+  assert.equal(at(10 * MIN, 10 * MIN)?.state, 'ready');
+  assert.equal(at(10 * MIN, undefined)?.state, 'ready', 'no pushedAt');
+});
+
+test('classifyPr: debounce applies to ready only', () => {
+  const fresh = { updatedAt: iso(1000), pushedAt: iso(1000) };
+  assert.equal(classifyPr(pr({ ...fresh, agentReview: null }), NOW, O)?.state, 'pending');
+  assert.equal(classifyPr(pr({ ...fresh, agentReview: { sha: SHA, findings: 2 } }), NOW, O)?.state, 'editing');
+  assert.equal(classifyPr(pr({ ...fresh, reviewDecision: 'APPROVED' }), NOW, O)?.state, 'approved');
+});
+
+test('classifyPr: requiredChecks narrows what blocks', () => {
+  const base: Partial<RawPr> = {
+    reviewDecision: 'APPROVED',
+    mergeStateStatus: 'CLEAN',
+    checks: [ok('test'), { name: 'optional', status: 'completed', conclusion: 'failure' }],
+  };
+  assert.equal(classifyPr(pr(base), NOW, O)?.blocking, 'checks failing');
+  const c = classifyPr(pr(base), NOW, { ...O, requiredChecks: ['test'] });
+  assert.equal(c?.blocking, undefined);
+  assert.equal(c?.green, true);
+  assert.equal(classifyPr(pr(base), NOW, { ...O, requiredChecks: ['test', 'missing'] })?.blocking, 'checks pending');
+});
+
+test('PrFeed: orders states, then updatedAt desc; hides null', async () => {
+  const list = [
+    pr({ number: 1, updatedAt: iso(20 * MIN), reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] }),
+    pr({ number: 2, updatedAt: iso(30 * MIN) }),
+    pr({ number: 3, updatedAt: iso(40 * MIN), agentReview: null }),
+    pr({ number: 4, updatedAt: iso(15 * MIN) }),
+    pr({ number: 5, isDraft: true }),
+    pr({ number: 6, agentReview: { sha: SHA, findings: 1 } }),
+    pr({
+      number: 8,
+      agentReview: null,
+      checks: [{ name: 'automated-review', status: 'in_progress', conclusion: null }],
+    }),
+  ];
+  const f = new PrFeed({ ...O, fetch: async () => list, now: () => NOW });
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => [c.number, c.state]),
+    [
+      [4, 'ready'],
+      [2, 'ready'],
+      [3, 'pending'],
+      [8, 'reviewing'],
+      [6, 'editing'],
+      [1, 'approved'],
+    ],
+  );
+  assert.equal(f.cards()[0]?.key, 'jewzaam-labs/hub#4');
+  assert.equal(f.cards()[0]?.updatedAt, NOW - 15 * MIN);
+});
+
+test('PrFeed: approved+green signals once per head commit', async () => {
+  const sigs: string[] = [];
+  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
+  let changes = 0;
+  const f = new PrFeed({
+    ...O,
+    fetch: async () => [cur],
+    now: () => NOW,
+    onApprovedGreen: (p) => sigs.push(p.headSha),
+    onChange: () => changes++,
+  });
+  await f.poll();
+  await f.poll();
+  await f.poll();
+  assert.deepEqual(sigs, [SHA]);
+  assert.equal(changes, 1, 'unchanged polls do not notify');
+  cur = { ...cur, headSha: 'd'.repeat(40) };
+  await f.poll();
+  assert.deepEqual(sigs, [SHA, 'd'.repeat(40)]);
+  assert.deepEqual(f.announced(), [`jewzaam-labs/hub#7@${SHA}`, `jewzaam-labs/hub#7@${'d'.repeat(40)}`]);
+});
+
+test('PrFeed: blocked approved PR does not signal; turning green does', async () => {
+  const sigs: RawPr[] = [];
+  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND', checks: [ok()] });
+  const f = new PrFeed({ ...O, fetch: async () => [cur], now: () => NOW, onApprovedGreen: (p) => sigs.push(p) });
+  await f.poll();
+  assert.equal(sigs.length, 0);
+  assert.equal(f.cards()[0]?.tag, 'behind base');
+  cur = { ...cur, mergeStateStatus: 'CLEAN' };
+  await f.poll();
+  assert.equal(sigs.length, 1);
+});
+
+test('PrFeed: announced option suppresses a repeat after restart; a throwing callback is not retried', async () => {
+  const cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
+  const key = `jewzaam-labs/hub#7@${SHA}`;
+  const sigs: string[] = [];
+  const f = new PrFeed({
+    ...O,
+    fetch: async () => [cur],
+    now: () => NOW,
+    announced: [key],
+    onApprovedGreen: () => sigs.push('x'),
+  });
+  await f.poll();
+  assert.equal(sigs.length, 0);
+  assert.deepEqual(f.announced(), [key]);
+
+  let n = 0;
+  const g = new PrFeed({
+    ...O,
+    fetch: async () => [cur],
+    now: () => NOW,
+    onApprovedGreen: () => {
+      n++;
+      throw new Error('boom');
+    },
+  });
+  await g.poll();
+  await g.poll();
+  assert.equal(n, 1);
+});
+
+test('PrFeed: a dismissed approval followed by a new approval at a new head signals again', async () => {
+  const sigs: string[] = [];
+  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
+  const f = new PrFeed({
+    ...O,
+    fetch: async () => [cur],
+    now: () => NOW,
+    onApprovedGreen: (p) => sigs.push(p.headSha),
+  });
+  await f.poll();
+  cur = { ...cur, reviewDecision: 'REVIEW_REQUIRED', headSha: 'e'.repeat(40), agentReview: null, checks: [] };
+  await f.poll();
+  assert.equal(f.cards()[0]?.state, 'pending');
+  cur = { ...cur, reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] };
+  await f.poll();
+  assert.deepEqual(sigs, [SHA, 'e'.repeat(40)]);
+});
+
+test('PrFeed: fetch error keeps previous cards and sets lastError; recovery clears it', async () => {
+  let fail = false;
+  let changes = 0;
+  const f = new PrFeed({
+    ...O,
+    now: () => NOW,
+    onChange: () => changes++,
+    fetch: async () => {
+      if (fail) throw new Error('gh failed: rate limited');
+      return [pr()];
+    },
+  });
+  await f.poll();
+  assert.equal(f.cards().length, 1);
+  assert.equal(f.lastError, null);
+  fail = true;
+  await f.poll();
+  assert.equal(f.cards().length, 1);
+  assert.equal(f.lastError, 'gh failed: rate limited');
+  fail = false;
+  await f.poll();
+  assert.equal(f.lastError, null);
+  assert.equal(changes, 3);
+});
+
+// ---------- ghFetch / toRawPr ----------
+function gql(over: Record<string, unknown> = {}) {
+  return {
+    number: 7,
+    url: 'https://github.com/jewzaam-labs/hub/pull/7',
+    title: 'feat: x',
+    isDraft: false,
+    headRefOid: SHA,
+    baseRefName: 'main',
+    updatedAt: '2026-12-12T11:50:00Z',
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: 'APPROVED',
+    author: { login: 'thelenorith' },
+    repository: { nameWithOwner: 'jewzaam-labs/hub' },
+    reviewRequests: {
+      nodes: [
+        { requestedReviewer: { login: 'jewzaam' } },
+        { requestedReviewer: { slug: 'core' } },
+        null,
+        { requestedReviewer: null },
+      ],
+    },
+    commits: {
+      nodes: [
+        {
+          commit: {
+            committedDate: '2026-12-12T11:40:00Z',
+            statusCheckRollup: {
+              contexts: {
+                nodes: [
+                  {
+                    __typename: 'CheckRun',
+                    name: 'automated-review',
+                    status: 'COMPLETED',
+                    conclusion: 'SUCCESS',
+                    startedAt: '2026-12-12T11:41:00Z',
+                  },
+                  { __typename: 'CheckRun', name: 'build', status: 'IN_PROGRESS', conclusion: null, startedAt: null },
+                  { __typename: 'CheckRun', name: 'q', status: 'WAITING', conclusion: null, startedAt: null },
+                  { __typename: 'StatusContext', context: 'ci/old', state: 'FAILURE' },
+                  { __typename: 'StatusContext', context: 'ci/ok', state: 'SUCCESS' },
+                  { __typename: 'StatusContext', context: 'ci/p', state: 'PENDING' },
+                  null,
+                ],
+              },
+            },
+          },
+        },
+      ],
+    },
+    reviews: {
+      nodes: [
+        {
+          body: 'Automated review on behalf of jewzaam\n#### C0: old',
+          submittedAt: '2026-12-12T10:00:00Z',
+          commit: { oid: 'f'.repeat(40) },
+        },
+        { body: 'LGTM', submittedAt: '2026-12-12T11:59:00Z', commit: { oid: SHA } },
+        {
+          body: 'Review generated with jewzaam-reviews\n#### C0: a\n#### I1: b\n#### S2: nit\ntext #### I9: not a header',
+          submittedAt: '2026-12-12T11:45:00Z',
+          commit: { oid: SHA },
+        },
+      ],
+    },
+    reviewThreads: {
+      nodes: [
+        { isResolved: false, comments: { nodes: [{ body: '#### I3: inline finding' }] } },
+        { isResolved: true, comments: { nodes: [{ body: '#### I4: resolved' }] } },
+        { isResolved: false, comments: { nodes: [{ body: '#### S5: suggestion' }] } },
+        { isResolved: false, comments: { nodes: [{ body: 'human comment' }] } },
+      ],
+    },
+    ...over,
+  };
+}
+
+test('toRawPr: maps checks, requests and the latest automated review', () => {
+  const r = toRawPr(gql() as never);
+  assert.deepEqual(r.reviewRequestedFrom, ['jewzaam', 'core']);
+  assert.deepEqual(r.agentReview, { sha: SHA, findings: 3 }); // 2 body headers + 1 open inline finding
+  assert.deepEqual(
+    r.checks.map((c) => [c.name, c.status, c.conclusion]),
+    [
+      ['automated-review', 'completed', 'success'],
+      ['build', 'in_progress', null],
+      ['q', 'queued', null],
+      ['ci/old', 'completed', 'failure'],
+      ['ci/ok', 'completed', 'success'],
+      ['ci/p', 'in_progress', null],
+    ],
+  );
+  assert.equal(r.pushedAt, '2026-12-12T11:40:00Z');
+  assert.equal(r.repo, 'jewzaam-labs/hub');
+  assert.equal(r.baseRef, 'main');
+});
+
+test('toRawPr: no marked review gives agentReview null; empty rollup gives no checks', () => {
+  const r = toRawPr(
+    gql({
+      reviews: { nodes: [{ body: 'hi', submittedAt: null, commit: { oid: SHA } }] },
+      commits: { nodes: [] },
+      author: null,
+    }) as never,
+  );
+  assert.equal(r.agentReview, null);
+  assert.deepEqual(r.checks, []);
+  assert.equal(r.author, '');
+});
+
+test('ghFetch: one gh api graphql call, dedups, validates logins, surfaces errors', async () => {
+  const calls: { cmd: string; args: string[] }[] = [];
+  const dup = gql();
+  const other = gql({ number: 9, repository: { nameWithOwner: 'thelenorith/x' } });
+  const run: Run = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return {
+      code: 0,
+      stdout: JSON.stringify({ data: { r0: { nodes: [dup, null, {}] }, a0: { nodes: [dup, other] } } }),
+      stderr: '',
+      timedOut: false,
+    };
+  };
+  const out = await ghFetch({ githubUser: 'jewzaam', agentUser: 'thelenorith', run });
+  assert.deepEqual(out.map((p) => `${p.repo}#${p.number}`).sort(), ['jewzaam-labs/hub#7', 'thelenorith/x#9']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.cmd, 'gh');
+  const q = calls[0]?.args.at(-1) ?? '';
+  assert.deepEqual(calls[0]?.args.slice(0, 3), ['api', 'graphql', '-f']);
+  for (const frag of [
+    'review-requested:jewzaam',
+    'author:thelenorith',
+    'user:jewzaam-labs',
+    'reviewDecision',
+    'mergeStateStatus',
+    'statusCheckRollup',
+    'headRefOid',
+    'reviewRequests',
+    'committedDate',
+  ])
+    assert.ok(q.includes(frag), frag);
+
+  await assert.rejects(ghFetch({ githubUser: 'x" OR', agentUser: 'a', run }), /invalid login/);
+  const bad =
+    (over: Partial<Awaited<ReturnType<Run>>>): Run =>
+    async () => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...over });
+  await assert.rejects(
+    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ code: 1, stderr: 'auth required\nmore' }) }),
+    /gh failed: auth required/,
+  );
+  await assert.rejects(
+    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ timedOut: true, code: -1 }) }),
+    /timed out/,
+  );
+  await assert.rejects(ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ stdout: 'not json' }) }), /unreadable/);
+  await assert.rejects(
+    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ stdout: '{"data":null,"errors":[]}' }) }),
+    /no data/,
+  );
+});

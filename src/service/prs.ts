@@ -1,0 +1,323 @@
+// Pull request chips (design.md sections 2, 8, 12): classifies PRs into Ready / Pending / Reviewing / Editing / Approved.
+import type { PrCard, PrState } from './types.ts';
+import { run as realRun } from './review.ts';
+import type { Run } from './review.ts';
+
+export interface RawPr {
+  repo: string; // owner/name
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  isDraft: boolean;
+  headSha: string;
+  updatedAt: string;
+  pushedAt?: string;
+  baseRef?: string;
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  mergeStateStatus?: string;
+  reviewDecision?: string | null;
+  reviewRequestedFrom: string[];
+  // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
+  checks: {
+    name: string;
+    status: 'queued' | 'in_progress' | 'completed';
+    conclusion: string | null;
+    startedAt?: string | null;
+  }[];
+  agentReview?: { sha: string; findings: number } | null;
+  sentBackAt?: string | null;
+}
+
+export interface PrOptions {
+  debounceMs: number;
+  githubUser: string;
+  agentUser: string;
+  requiredChecks?: string[];
+}
+
+export interface Classified {
+  state: PrState;
+  tag: string;
+  tone: PrCard['tone'];
+  detail: string;
+  blocking?: string;
+  green?: boolean;
+}
+
+const REVIEW_CHECK = 'automated-review';
+const PASSING = new Set(['success', 'neutral', 'skipped']);
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const mins = (ms: number) => Math.max(0, Math.floor(ms / 60_000));
+const ago = (ms: number): string => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+};
+const ms = (iso: string | null | undefined): number => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? 0 : t;
+};
+
+function blockingReason(p: RawPr, o: PrOptions): string | undefined {
+  const req = o.requiredChecks?.length ? o.requiredChecks : null;
+  const checks = req ? p.checks.filter((c) => req.includes(c.name)) : p.checks;
+  if (checks.some((c) => c.status === 'completed' && !PASSING.has((c.conclusion ?? '').toLowerCase())))
+    return 'checks failing';
+  if (p.mergeStateStatus === 'BEHIND') return 'behind base';
+  if (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY') return 'conflict';
+  if (checks.some((c) => c.status !== 'completed') || (req && req.some((n) => !p.checks.some((c) => c.name === n))))
+    return 'checks pending';
+  return undefined;
+}
+
+export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
+  if (p.isDraft) return null;
+  const updated = ms(p.updatedAt);
+  const sha7 = p.headSha.slice(0, 7);
+
+  if (p.reviewDecision === 'APPROVED') {
+    const blocking = blockingReason(p, o);
+    const req = o.requiredChecks?.length ? o.requiredChecks : null;
+    const checks = req ? p.checks.filter((c) => req.includes(c.name)) : p.checks;
+    const green =
+      !blocking &&
+      p.mergeStateStatus === 'CLEAN' &&
+      checks.every((c) => c.status === 'completed' && PASSING.has((c.conclusion ?? '').toLowerCase()));
+    return { state: 'approved', tag: blocking ?? 'ready to merge', tone: 'pu', detail: `sha ${sha7}`, blocking, green };
+  }
+
+  const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
+  if (!requested && !same(p.author, o.agentUser)) return null;
+
+  const rc = p.checks.find((c) => c.name === REVIEW_CHECK);
+  const hasReview = p.agentReview?.sha === p.headSha;
+  if (rc?.status === 'in_progress') {
+    const started = ms(rc.startedAt) || ms(p.pushedAt) || updated;
+    return { state: 'reviewing', tag: `running ${mins(now - started)}m`, tone: 'b', detail: `sha ${sha7}` };
+  }
+  if (rc?.status === 'queued' || !hasReview) {
+    const conflict = p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY';
+    return conflict
+      ? { state: 'pending', tag: 'conflict, skipped', tone: 'y', detail: `updated ${ago(now - updated)}` }
+      : { state: 'pending', tag: 'queued', tone: 'b', detail: `updated ${ago(now - updated)}` };
+  }
+  const findings = p.agentReview?.findings ?? 0;
+  if (findings > 0) {
+    const sent = ms(p.sentBackAt);
+    return {
+      state: 'editing',
+      tag: `${findings} important/critical`,
+      tone: 'y',
+      detail: sent ? `sent back ${ago(now - sent)} ago` : `updated ${ago(now - updated)}`,
+    };
+  }
+  // Clean review: it needs the user, once the PR has been quiet for the debounce window (a fresh push resets it).
+  if (!requested || now - Math.max(updated, ms(p.pushedAt)) < o.debounceMs) return null;
+  return { state: 'ready', tag: 'agent clean', tone: 'g', detail: `updated ${ago(now - updated)}` };
+}
+
+const ORDER: PrState[] = ['ready', 'pending', 'reviewing', 'editing', 'approved'];
+
+export class PrFeed {
+  lastError: string | null = null;
+  private o: PrOptions & {
+    fetch: () => Promise<RawPr[]>;
+    now?: () => number;
+    onChange?: () => void;
+    onApprovedGreen?: (p: RawPr) => void;
+    announced?: string[];
+  };
+  private list: PrCard[] = [];
+  private seen: Set<string>;
+
+  constructor(o: PrFeed['o']) {
+    this.o = o;
+    this.seen = new Set(o.announced ?? []);
+  }
+
+  async poll(): Promise<void> {
+    const before = JSON.stringify([this.list, this.lastError]);
+    try {
+      const prs = await this.o.fetch();
+      const now = (this.o.now ?? Date.now)();
+      const cards: PrCard[] = [];
+      for (const p of prs) {
+        const c = classifyPr(p, now, this.o);
+        if (!c) continue;
+        cards.push({
+          key: `${p.repo}#${p.number}`,
+          url: p.url,
+          repo: p.repo,
+          number: p.number,
+          title: p.title,
+          state: c.state,
+          tag: c.tag,
+          tone: c.tone,
+          detail: c.detail,
+          updatedAt: ms(p.updatedAt),
+        });
+        if (c.green) this.signal(p);
+      }
+      cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
+      this.list = cards;
+      this.lastError = null;
+    } catch (e) {
+      this.lastError = String((e as Error).message ?? e).slice(0, 300);
+    }
+    if (JSON.stringify([this.list, this.lastError]) !== before) this.o.onChange?.();
+  }
+
+  // Once per head commit; remembered first so a throwing callback cannot make it fire again.
+  private signal(p: RawPr): void {
+    const key = `${p.repo}#${p.number}@${p.headSha}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string);
+    try {
+      this.o.onApprovedGreen?.(p);
+    } catch {
+      /* the consumer's problem; the signal is not repeated */
+    }
+  }
+
+  cards(): PrCard[] {
+    return this.list;
+  }
+
+  announced(): string[] {
+    return [...this.seen];
+  }
+}
+
+// ---------- GitHub (GraphQL; field names checked against GitHub's public schema, octokit/graphql-schema) ----------
+const OWNERS = ['jewzaam', 'jewzaam-labs', 'thelenorith'];
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
+
+const FIELDS = `number url title isDraft headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
+  author { login } repository { nameWithOwner }
+  reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
+    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }
+  reviews(last: 30) { nodes { body submittedAt commit { oid } } }
+  reviewThreads(first: 50) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
+
+interface GqlPr {
+  number: number;
+  url: string;
+  title: string;
+  isDraft: boolean;
+  headRefOid: string;
+  baseRefName: string;
+  updatedAt: string;
+  mergeable: RawPr['mergeable'];
+  mergeStateStatus: string;
+  reviewDecision: string | null;
+  author: { login: string } | null;
+  repository: { nameWithOwner: string };
+  reviewRequests: { nodes: ({ requestedReviewer: { login?: string; slug?: string } | null } | null)[] };
+  commits: {
+    nodes: ({
+      commit: { committedDate: string; statusCheckRollup: { contexts: { nodes: (GqlContext | null)[] } } | null };
+    } | null)[];
+  };
+  reviews: { nodes: ({ body: string; submittedAt: string | null; commit: { oid: string } | null } | null)[] };
+  reviewThreads: { nodes: ({ isResolved: boolean; comments: { nodes: ({ body: string } | null)[] } } | null)[] };
+}
+type GqlContext =
+  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt: string | null }
+  | { __typename: 'StatusContext'; context: string; state: string };
+
+const MARKER = /^(Automated review on behalf of|Review generated with) /;
+const FINDING = /^#### [CI][0-9]+:/m;
+
+const toStatus = (s: string): 'queued' | 'in_progress' | 'completed' =>
+  s === 'COMPLETED' ? 'completed' : s === 'IN_PROGRESS' ? 'in_progress' : 'queued';
+
+export function toRawPr(g: GqlPr): RawPr {
+  const commit = g.commits.nodes[0]?.commit;
+  const checks: RawPr['checks'] = [];
+  for (const c of commit?.statusCheckRollup?.contexts.nodes ?? []) {
+    if (!c) continue;
+    if (c.__typename === 'CheckRun')
+      checks.push({
+        name: c.name,
+        status: toStatus(c.status),
+        conclusion: c.conclusion?.toLowerCase() ?? null,
+        startedAt: c.startedAt,
+      });
+    else if (c.__typename === 'StatusContext')
+      checks.push({
+        name: c.context,
+        status: c.state === 'PENDING' || c.state === 'EXPECTED' ? 'in_progress' : 'completed',
+        conclusion:
+          c.state === 'SUCCESS' ? 'success' : c.state === 'PENDING' || c.state === 'EXPECTED' ? null : 'failure',
+      });
+  }
+  // Latest automated review; its findings are the "#### C0:"/"#### I1:" headers in the body plus open threads that start with one.
+  const marked = g.reviews.nodes.filter((r): r is NonNullable<typeof r> => !!r && MARKER.test(r.body) && !!r.commit);
+  marked.sort((a, b) => Date.parse(a.submittedAt ?? '') - Date.parse(b.submittedAt ?? '') || 0);
+  const last = marked.at(-1);
+  let agentReview: RawPr['agentReview'] = null;
+  if (last?.commit) {
+    const inBody = last.body.split('\n').filter((l) => /^#### [CI][0-9]+:/.test(l)).length;
+    const open = g.reviewThreads.nodes.filter(
+      (t) => t && !t.isResolved && FINDING.test(t.comments.nodes[0]?.body ?? ''),
+    ).length;
+    agentReview = { sha: last.commit.oid, findings: inBody + open };
+  }
+  return {
+    repo: g.repository.nameWithOwner,
+    number: g.number,
+    url: g.url,
+    title: g.title,
+    author: g.author?.login ?? '',
+    isDraft: g.isDraft,
+    headSha: g.headRefOid,
+    updatedAt: g.updatedAt,
+    pushedAt: commit?.committedDate, // shortcut: the commit date stands in for the push time (Commit.pushedDate was removed); upgrade with a pushed event
+    baseRef: g.baseRefName,
+    mergeable: g.mergeable,
+    mergeStateStatus: g.mergeStateStatus,
+    reviewDecision: g.reviewDecision,
+    reviewRequestedFrom: g.reviewRequests.nodes.flatMap((n) => {
+      const r = n?.requestedReviewer;
+      return r?.login ? [r.login] : r?.slug ? [r.slug] : [];
+    }),
+    checks,
+    agentReview,
+  };
+}
+
+// Open PRs that request githubUser's review or are authored by agentUser, in the three owners. Up to 50 per search (no paging: shortcut).
+export async function ghFetch(o: { githubUser: string; agentUser: string; run?: Run }): Promise<RawPr[]> {
+  for (const l of [o.githubUser, o.agentUser, ...OWNERS])
+    if (!LOGIN.test(l)) throw new Error('invalid login in configuration');
+  const searches: string[] = [];
+  for (const [i, owner] of OWNERS.entries()) {
+    searches.push(
+      `r${i}: search(query: "is:pr is:open user:${owner} review-requested:${o.githubUser}", type: ISSUE, first: 50) { ...S }`,
+    );
+    searches.push(
+      `a${i}: search(query: "is:pr is:open user:${owner} author:${o.agentUser}", type: ISSUE, first: 50) { ...S }`,
+    );
+  }
+  const query = `query { ${searches.join('\n')} }\nfragment S on SearchResultItemConnection { nodes { ... on PullRequest { ${FIELDS} } } }`;
+  const r = await (o.run ?? realRun)('gh', ['api', 'graphql', '-f', `query=${query}`], { timeoutMs: 60_000 });
+  if (r.timedOut) throw new Error('gh timed out');
+  if (r.code !== 0) throw new Error(`gh failed: ${r.stderr.trim().split('\n')[0]?.slice(0, 200) || `exit ${r.code}`}`);
+  let data: Record<string, { nodes: (GqlPr | null)[] }> | null;
+  try {
+    data = (JSON.parse(r.stdout) as { data: typeof data }).data;
+  } catch {
+    throw new Error('gh returned unreadable JSON');
+  }
+  if (!data) throw new Error('gh returned no data');
+  const byKey = new Map<string, RawPr>();
+  for (const conn of Object.values(data))
+    for (const g of conn.nodes) if (g?.number) byKey.set(`${g.repository.nameWithOwner}#${g.number}`, toRawPr(g));
+  return [...byKey.values()];
+}

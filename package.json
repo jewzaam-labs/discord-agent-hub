@@ -19,5 +19,8 @@
     "@types/node": "26.6.11",
     "prettier": "3.10.1",
     "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
   }
 }

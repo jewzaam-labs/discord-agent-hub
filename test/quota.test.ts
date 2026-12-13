@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readQuota } from '../src/service/quota.ts';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+const NOW = Date.parse('2026-12-12T12:00:00Z');
+
+function file(content: string, ageMs = 0, name = 'q.json') {
+  const f = path.join(tmp, name);
+  fs.writeFileSync(f, content);
+  fs.utimesSync(f, new Date(NOW - ageMs), new Date(NOW - ageMs));
+  return f;
+}
+
+test('quota: valid file', () => {
+  const f = file(JSON.stringify({ percentLeft: 42, resetsAt: '2026-12-15T00:00:00Z', label: '7-day' }));
+  assert.deepEqual(readQuota(f, NOW), {
+    percentLeft: 42,
+    resetsAt: Date.parse('2026-12-15T00:00:00Z'),
+    label: '7-day',
+  });
+});
+test('quota: defaults, clamping, BOM, numeric resets (seconds and ms)', () => {
+  assert.deepEqual(readQuota(file('﻿{"percentLeft":150}'), NOW), { percentLeft: 100, resetsAt: null, label: '7-day' });
+  assert.equal(readQuota(file('{"percentLeft":-5}'), NOW)?.percentLeft, 0);
+  assert.equal(readQuota(file('{"percentLeft":5,"resetsAt":1800000000}'), NOW)?.resetsAt, 1_800_000_000_000);
+  assert.equal(readQuota(file('{"percentLeft":5,"resetsAt":1800000000000}'), NOW)?.resetsAt, 1_800_000_000_000);
+  assert.equal(readQuota(file('{"percentLeft":5,"resetsAt":"garbage","label":"  "}'), NOW)?.resetsAt, null);
+  assert.equal(readQuota(file('{"percentLeft":5,"label":"5-hour"}'), NOW)?.label, '5-hour');
+});
+test('quota: null for missing, stale, invalid, unreadable', () => {
+  assert.equal(readQuota(undefined, NOW), null);
+  assert.equal(readQuota(path.join(tmp, 'nope.json'), NOW), null);
+  assert.equal(readQuota(file('{"percentLeft":5}', 15 * 60_000 + 1000), NOW), null);
+  assert.notEqual(readQuota(file('{"percentLeft":5}', 14 * 60_000), NOW), null);
+  assert.equal(readQuota(file('{"percentLeft":"5"}'), NOW), null);
+  assert.equal(readQuota(file('{"percentLeft":null}'), NOW), null);
+  assert.equal(readQuota(file('null'), NOW), null);
+  assert.equal(readQuota(file('{oops'), NOW), null);
+  assert.equal(readQuota(tmp, NOW), null);
+});

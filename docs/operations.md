@@ -1,0 +1,39 @@
+# Operations
+
+## Install
+
+Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Discord bot per [discord-bot.md](setup/discord-bot.md) (config in `%APPDATA%\discord-agent-hub\`: `config.json`, `secrets.env`).
+
+## Configuration
+
+`config.json` holds the four Discord ids plus optional keys (all validated at start):
+
+| Key                                                       | Default                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `board.host` / `board.port`                               | `127.0.0.1` / `8443`                                                                 |
+| `board.tlsCert`, `board.tlsKey`, `board.origin`           | none; cert and key are required unless dev mode; `origin` is checked on POSTs        |
+| `runner.url`, `runner.tokenFile`                          | `http://127.0.0.1:8420`, the runner's `token` file in its per-user config folder     |
+| `drop.url`, `drop.secretFile`                             | none (large files then fall back to gzip or a note)                                  |
+| `transcribeCommand`                                       | the laptop's `transcribe.ps1` (argv, `{file}` placeholder)                           |
+| `quarantineRoot`, `sourceRoot`, `fileRoots`, `stateDir`   | `C:\quarantine`, `~/source`, `[sourceRoot, tmp]`, `%LOCALAPPDATA%\discord-agent-hub` |
+| `maxLiveSessions`, `githubUser`, `agentUser`, `quotaFile` | 2, `jewzaam`, `thelenorith`, none (7-day quota hidden)                               |
+
+## Run the hub
+
+`node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a lockout, `!signout-all` ends all board sessions.
+
+## Run the drop endpoint (Pi)
+
+`node src/drop/main.ts [drop.json]` with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. Browser to Pi cookies need the board and the Pi on the same registrable domain (SameSite=Strict); verify in your setup.
+
+## Dev mode
+
+`node src/main.ts --dev-insecure-loopback --fake-runner --no-discord [--port N]` binds 127.0.0.1 over plain HTTP, uses the in-memory fake runner and no Discord. This is the only plain-HTTP mode. Never expose it.
+
+## Troubleshooting
+
+- 401 on the board: sign in again; sessions last 7 days, 12 hours idle.
+- Sign-in locked: send `!signin` in Discord.
+- Messages arrive empty in Discord: Message Content intent is off.
+- Runner offline chip: check the runner and `runner.url` / token file.
+- Run `npm run check:discord` to validate bot setup.

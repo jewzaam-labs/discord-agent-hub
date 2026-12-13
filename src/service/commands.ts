@@ -1,0 +1,154 @@
+// Hub commands (the `!` prefix; `/` text goes to Claude unchanged). parse() returns null for ordinary text.
+// fable is allowed for a thread's main session (user decision); the "never fable" rule is for sub-agents inside sessions.
+export const MODELS: string[] = ['sonnet', 'haiku', 'opus', 'fable'];
+
+export type Parsed =
+  | { name: 'new' | 'review' | 'rule' | 'in' | 'at' | 'remind' | 'cancel'; text: string }
+  | { name: 'todo'; text?: string; done?: boolean }
+  | { name: 'model'; model: string }
+  | { name: 'peek' | 'discard'; text?: string }
+  | {
+      name:
+        | 'stop'
+        | 'help'
+        | 'sessions'
+        | 'prs'
+        | 'close'
+        | 'dump'
+        | 'schedules'
+        | 'pause'
+        | 'resume'
+        | 'signin'
+        | 'signout-all';
+    }
+  | { name: 'error'; message: string };
+
+// The one command table: !help is generated from it and a test checks every entry parses.
+export const COMMANDS: [string, string, string][] = [
+  [
+    'new',
+    ' <title> [in <folder>]',
+    'create a thread with its own Claude session (working folder: the source root, or <folder> under it)',
+  ],
+  [
+    'review',
+    ' <PR or repo url> [text]',
+    'review a PR (posted to it) or a repo[/tree/<branch>] (reported in the thread) in its own thread; [text] guides it',
+  ],
+  ['rule', ' <text>', 'new thread curates a global rule (add/change/remove); asks if unclear'],
+  ['sessions', '', 'threads with live or resumable sessions: state, model, last activity'],
+  ['prs', '', 'PRs awaiting your review, plus all open agent PRs by state'],
+  ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
+  ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
+  ['close', '', 'thread: end the session and archive the thread'],
+  [
+    'dump',
+    '',
+    'thread: persist this thread context (dump skill, memory, NEXT.md, knowledgebase/standards PRs) so it can be closed',
+  ],
+  ['pause', '', 'thread: hold your messages instead of sending them; the title shows the pause'],
+  ['resume', '', 'thread: send all held messages as one prompt (alias !unpause)'],
+  ['peek', ' [n]', 'thread: list the held messages (alias !queue); !peek 2 shows message 2 in full'],
+  ['discard', ' [n]', 'thread: drop held messages, or only n; stays paused'],
+  ['in', ' <10m|2h|1h30m> <text>', "thread: send <text> to this thread's session after the delay"],
+  [
+    'at',
+    ' <10am|3:30pm|noon|midnight|YYYY-MM-DD [time]> <text>',
+    "thread: send <text> to this thread's session at that time (US Eastern; a date alone is 8am; am/pm required)",
+  ],
+  ['remind', ' <delay or time as above> <text>', 'a reminder posted here that mentions you; the session never sees it'],
+  ['schedules', '', 'pending !in/!at/!remind items here'],
+  ['cancel', ' <id>', 'cancel a pending item here'],
+  ['todo', ' [text|done]', 'your to-dos'],
+  ['signin', '', 'let the board sign-in start again (clears lockout and hourly counters)'],
+  ['signout-all', '', 'sign every browser out of the board (alias !signoutall)'],
+  ['help', '', 'this list. Anything starting with / (/clear, /compact, /context, ...) goes to Claude'],
+];
+
+const GROUPS: [string, string[]][] = [
+  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs']],
+  ['Session control', ['stop', 'model', 'close', 'dump']],
+  ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
+  ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
+  ['To-dos', ['todo']],
+  ['Board access', ['signin', 'signout-all']],
+  ['Other', ['help']],
+];
+
+const line = ([n, a, d]: [string, string, string]): string => `!${n}${a} - ${d}`;
+export const HELP: string = GROUPS.map(
+  ([title, names]) =>
+    `**${title}**\n${names.map((n) => line(COMMANDS.find((c) => c[0] === n) ?? [n, '', '?'])).join('\n')}`,
+).join('\n\n');
+
+const NUM = /^#?\d+$/;
+
+export function parse(text: string): Parsed | null {
+  const m = /^!([\w-]+)[ \t]*([\s\S]*)$/.exec(String(text).trim());
+  if (!m) return null;
+  const name = m[1]!.toLowerCase();
+  const arg = m[2]!.trim();
+  switch (name) {
+    case 'stop':
+    case 'help':
+    case 'sessions':
+    case 'prs':
+    case 'close':
+    case 'dump':
+    case 'schedules':
+    case 'pause':
+    case 'signin':
+      return { name };
+    case 'signout-all':
+    case 'signoutall':
+      return { name: 'signout-all' };
+    case 'in':
+    case 'at':
+    case 'remind':
+      return arg
+        ? { name, text: arg.slice(0, 2000) }
+        : { name: 'error', message: `!${name} needs a time and a message: !${name} <when> <text>` };
+    case 'todo':
+    case 'todos':
+      return /^(done|completed)$/i.test(arg) ? { name: 'todo', done: true } : { name: 'todo', text: arg.slice(0, 500) };
+    case 'resume':
+    case 'unpause':
+      return { name: 'resume' };
+    case 'peek':
+    case 'queue':
+    case 'discard': {
+      const n = name === 'discard' ? 'discard' : 'peek';
+      if (!arg) return { name: n };
+      return NUM.test(arg)
+        ? { name: n, text: arg.replace('#', '') }
+        : { name: 'error', message: `!${name} takes a message number from !peek, or nothing` };
+    }
+    case 'cancel':
+      return NUM.test(arg)
+        ? { name, text: arg.replace('#', '') }
+        : { name: 'error', message: '!cancel needs an id from !schedules: !cancel 3' };
+    case 'rule':
+      return arg
+        ? { name, text: arg.slice(0, 1500) }
+        : { name: 'error', message: '!rule needs the rule text: !rule <text>' };
+    case 'new':
+      return arg
+        ? { name, text: arg.slice(0, 2000) }
+        : { name: 'error', message: '!new needs a title: !new <title> [in <folder>]' };
+    case 'review':
+      return arg
+        ? { name, text: arg.slice(0, 2000) }
+        : {
+            name: 'error',
+            message:
+              '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]',
+          };
+    case 'model': {
+      const model = arg.toLowerCase();
+      if (!MODELS.includes(model)) return { name: 'error', message: `!model takes one of: ${MODELS.join(', ')}` };
+      return { name, model };
+    }
+    default:
+      return { name: 'error', message: `unknown command !${name}. Try !help` };
+  }
+}
