@@ -14,6 +14,7 @@ const calls: string[] = [];
 const listeners = new Set<(e: HubEvent) => void>();
 const hub: HubApi = {
   snapshot: () => state,
+  setDiscordUp: () => {},
   history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
   subscribe: (fn) => {
     listeners.add(fn);

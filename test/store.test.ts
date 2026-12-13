@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { store } from '../src/service/rules.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../src/util/store.ts';
 
 process.env['HUB_SKIP_ACL'] = '1';
@@ -80,6 +81,35 @@ test('readJson rethrows other read errors (path is a directory)', () => {
   const d = tmp();
   try {
     assert.throws(() => readJson(d));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test(
+  'ensureOwnerOnlyDir fails closed on Windows when icacls cannot run',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const d = tmp();
+    const skip = process.env['HUB_SKIP_ACL'];
+    const search = process.env['PATH'];
+    delete process.env['HUB_SKIP_ACL'];
+    process.env['PATH'] = ''; // icacls cannot be found
+    try {
+      assert.throws(() => ensureOwnerOnlyDir(path.join(d, 'x')), /owner-only/);
+    } finally {
+      process.env['PATH'] = search;
+      process.env['HUB_SKIP_ACL'] = skip;
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  },
+);
+
+test('rules snapshots are stored under the state dir', () => {
+  const d = tmp();
+  try {
+    store(d, { hash: 'abcdef123456', map: { f: 'x' } } as never);
+    assert.ok(fs.existsSync(path.join(d, 'rules', 'abcdef123456.json')));
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }

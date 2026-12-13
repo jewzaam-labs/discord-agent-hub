@@ -44,7 +44,7 @@ export interface SendOptions {
   flags?: number;
   components?: unknown[];
   poll?: unknown;
-  files?: { attachment: string; name: string }[];
+  files?: { attachment: string | Buffer; name: string }[];
   allowedMentions?: { users?: string[]; parse?: string[] };
 }
 export interface DMessage {
@@ -199,9 +199,16 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     c.on('messageUpdate', (_o: unknown, n: DMessage) => this.pollEnded(n));
     c.on('interactionCreate', (i: DInteraction) => this.interaction(i));
     c.on('error', (e: unknown) => this.log('discord client error', msgOf(e)));
-    c.on('shardDisconnect', (_e: unknown, id: unknown) => this.log('discord shard disconnect', id));
+    c.on('shardDisconnect', (_e: unknown, id: unknown) => {
+      this.log('discord shard disconnect', id);
+      this.hub?.setDiscordUp(false);
+    });
     c.on('shardReconnecting', (id: unknown) => this.log('discord shard reconnecting', id));
-    c.on('shardResume', (id: unknown) => this.log('discord shard resumed', id));
+    c.on('shardResume', (id: unknown) => {
+      this.log('discord shard resumed', id);
+      this.hub?.setDiscordUp(true);
+    });
+    c.on('clientReady', () => this.hub?.setDiscordUp(true));
   }
 
   /** Resolves when all queued work has finished (tests, shutdown). */
@@ -412,14 +419,23 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const ch = await this.channel(target);
     const uid = this.cfg.userId;
     const notes: string[] = [];
-    let attach: { path: string; name: string }[] = [];
+    let attach: { data: Buffer; name: string }[] = [];
     if (m.files?.length) {
       const v = validate(m.files, {
         roots: this.cfg.fileRoots,
         maxBytes: this.cfg.maxDiscordFileBytes,
         deny: this.cfg.deny,
       });
-      attach = v.ok;
+      // Read now so the checked path is never re-opened later (no check/use race).
+      for (const f of v.ok) {
+        try {
+          const data = fs.readFileSync(f.path);
+          if (data.length === 0 || data.length > this.cfg.maxDiscordFileBytes) throw new Error('size changed');
+          attach.push({ data, name: f.name });
+        } catch (e) {
+          v.rejected.push({ path: f.path, reason: `could not read: ${msgOf(e)}` });
+        }
+      }
       notes.push(...v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`));
     }
     const parts = chunk([m.text, ...notes].filter(Boolean).join('\n'));
@@ -433,7 +449,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const allowedMentions = m.mention ? { users: [uid] } : { parse: [] };
     for (const [i, content] of parts.entries()) {
       const o: SendOptions = { content, allowedMentions };
-      if (i === parts.length - 1 && attach.length) o.files = attach.map((f) => ({ attachment: f.path, name: f.name }));
+      if (i === parts.length - 1 && attach.length) o.files = attach.map((f) => ({ attachment: f.data, name: f.name }));
       try {
         await ch.send(o);
       } catch (e) {
@@ -545,13 +561,20 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const uid = this.cfg.userId;
     const allowedMentions = { users: [uid] };
     const cur: Cur = { q, sel: new Set(), msg: null, timer: undefined };
+    // post first: a failed send must leave no open question (and no timer) behind
+    try {
+      if (fitsPoll(q)) cur.msg = await ch.send({ content: `<@${uid}>`, poll: pollData(q), allowedMentions });
+      else await ch.send({ content: `<@${uid}> ${textQuestion(q)}`.slice(0, 2000), allowedMentions });
+    } catch (e) {
+      if (this.pq.get(tid) === pq) this.pq.delete(tid);
+      throw e;
+    }
+    if (this.pq.get(tid) !== pq) return void cur.msg?.poll?.end().catch(() => {}); // cancelled while posting
     pq.cur = cur;
     // nobody answering must not block the turn forever
     cur.timer = this.clock.setTimeout(() => {
       if (pq.cur === cur) void this.answer(tid, q.multiSelect && cur.sel.size ? [...cur.sel] : NO_ANSWER);
     }, this.cfg.questionMs);
-    if (fitsPoll(q)) cur.msg = await ch.send({ content: `<@${uid}>`, poll: pollData(q), allowedMentions });
-    else await ch.send({ content: `<@${uid}> ${textQuestion(q)}`.slice(0, 2000), allowedMentions });
   }
 
   // true = the value was taken as the answer (hub accepted it, or more questions follow)

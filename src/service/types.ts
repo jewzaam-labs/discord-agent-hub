@@ -189,6 +189,7 @@ export interface Incoming {
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */
 export interface HubApi {
+  setDiscordUp(up: boolean): void;
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];
   subscribe(fn: (e: HubEvent) => void): () => void;

@@ -265,6 +265,16 @@ test('voice: pending bubble, transcript delivered as a mirrored web message, fil
   assert.ok(h.chat.texts(id).includes('🌐 [voice message transcript] hello world'));
 });
 
+test('voice: a text result from handle() is recorded once', async (t) => {
+  const h = makeHub({ hub: { deps: { transcribe: async () => 'hi' } } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  h.runner.failNext('send', 500);
+  await h.hub.voice(id, webm(), 'audio/webm');
+  await h.settle();
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'system' && /could not reach/.test(m.text)).length, 1);
+});
+
 test('voice: failure updates the bubble, deletes the file, delivers nothing', async (t) => {
   const h = makeHub({
     hub: {

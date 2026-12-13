@@ -11,6 +11,7 @@ import {
   run,
   startMessage,
   stripAgentConfig,
+  AGENT_AUTOLOAD,
   threadTitle,
 } from '../src/service/review.ts';
 import type { Run } from '../src/service/review.ts';
@@ -231,4 +232,9 @@ test('checkout: an unsafe base branch from gh is refused', async () => {
     assert.equal(r.ok, false, base);
     assert.ok(!f.calls.some((c) => c.args.includes('clone')), base);
   }
+});
+
+test('AGENT_AUTOLOAD covers the files Claude Code auto-loads', () => {
+  for (const n of ['.claude', 'claude.md', 'claude.local.md', 'agents.md', '.mcp.json'])
+    assert.ok(AGENT_AUTOLOAD.has(n), n);
 });

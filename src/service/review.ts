@@ -131,8 +131,16 @@ export function postMessage(r: ReviewTarget, o: { scriptsDir: string; poster: st
     .join('\n');
 }
 
-// Files Claude Code loads from a working folder by itself; the review session runs with bypass permissions inside the checkout.
-const AUTOLOAD = new Set(['.claude', 'claude.md', 'claude.local.md', 'agents.md', '.mcp.json']);
+// Names (lowercase, matched case-insensitively at any depth) that Claude Code auto-loads from a working tree; the review session runs with bypass permissions inside the checkout.
+// Source: code.claude.com/docs/en/memory (CLAUDE.md, CLAUDE.local.md, AGENTS.md, .claude/CLAUDE.md, .claude/rules/), /settings (.claude/settings.json, settings.local.json) and /mcp (.mcp.json);
+// the whole .claude/ folder goes, which also covers commands, agents, skills and hooks.
+export const AGENT_AUTOLOAD: ReadonlySet<string> = new Set([
+  '.claude',
+  'claude.md',
+  'claude.local.md',
+  'agents.md',
+  '.mcp.json',
+]);
 
 /** Removes the auto-loaded agent config at any depth (never follows symlinks); returns what is still there afterwards. */
 export function stripAgentConfig(root: string): string[] {
@@ -146,7 +154,7 @@ export function stripAgentConfig(root: string): string[] {
     for (const e of ents) {
       const p = path.join(d, e.name);
       if (e.name === '.git' && d === root) continue;
-      if (AUTOLOAD.has(e.name.toLowerCase())) fs.rmSync(p, { recursive: true, force: true });
+      if (AGENT_AUTOLOAD.has(e.name.toLowerCase())) fs.rmSync(p, { recursive: true, force: true });
       else if (e.isDirectory()) walk(p);
     }
   };
@@ -156,7 +164,7 @@ export function stripAgentConfig(root: string): string[] {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.name === '.git' && d === root) continue;
-      if (AUTOLOAD.has(e.name.toLowerCase())) left.push(p);
+      if (AGENT_AUTOLOAD.has(e.name.toLowerCase())) left.push(p);
       else if (e.isDirectory()) scan(p);
     }
   };

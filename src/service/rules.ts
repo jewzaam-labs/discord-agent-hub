@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { ensureOwnerOnlyDir } from '../util/store.ts';
 
 export interface RulesConfig {
   files: string[];
@@ -48,7 +49,7 @@ export function snapshot(files: string[]): RulesSnapshot {
 const dir = (stateDir: string) => path.join(stateDir, 'rules');
 
 export function store(stateDir: string, snap: RulesSnapshot): void {
-  fs.mkdirSync(dir(stateDir), { recursive: true });
+  ensureOwnerOnlyDir(dir(stateDir));
   const f = path.join(dir(stateDir), `${snap.hash}.json`);
   if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(snap.map), { encoding: 'utf8', mode: 0o600 });
 }

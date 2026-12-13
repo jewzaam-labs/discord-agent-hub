@@ -11,7 +11,7 @@ import { parseConfig } from '../src/drop/config.ts';
 import { createDropServer } from '../src/drop/server.ts';
 import { RunnerClient } from '../src/runner/client.ts';
 import { DEFAULT_TRANSCRIBE } from '../src/service/media.ts';
-import { HubStore, loadAnnounced } from '../src/service/state.ts';
+import { HubStore, StateVersionError, loadAnnounced } from '../src/service/state.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from '../src/util/store.ts';
 import { loadSettings } from '../src/config.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -62,7 +62,7 @@ test('I3: DEFAULT_TRANSCRIBE has no control characters', () => {
   assert.ok(DEFAULT_TRANSCRIBE.includes('C:/Users/thele/source/_claude/tools/transcribe.ps1'));
 });
 
-test('C5: skipped owner-only step warns', { skip: process.platform !== 'win32' }, () => {
+test('C5: owner-only step no longer needs USERNAME (os.userInfo)', { skip: process.platform !== 'win32' }, () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
   const saved = { skip: process.env['HUB_SKIP_ACL'], user: process.env['USERNAME'] };
   const msgs: unknown[][] = [];
@@ -71,7 +71,7 @@ test('C5: skipped owner-only step warns', { skip: process.platform !== 'win32' }
     delete process.env['USERNAME'];
     setStoreWarn((...a) => msgs.push(a));
     ensureOwnerOnlyDir(path.join(d, 'x'));
-    assert.match(String(msgs[0]?.[0]), /USERNAME/);
+    assert.deepEqual(msgs, []);
   } finally {
     setStoreWarn(console.error);
     process.env['HUB_SKIP_ACL'] = saved.skip ?? '1';
@@ -241,7 +241,10 @@ test('C1: a hub.json from a newer version is refused, kept and never rewritten',
     const body = JSON.stringify({ version: 2, threads: {}, shiny: true });
     fs.writeFileSync(file, body);
     const store = new HubStore({ dir });
-    assert.throws(() => store.load(), /version 2/);
+    assert.throws(
+      () => store.load(),
+      (e) => e instanceof StateVersionError && /version 2/.test(e.message),
+    );
     store.save();
     store.flush();
     assert.equal(fs.readFileSync(file, 'utf8'), body);
