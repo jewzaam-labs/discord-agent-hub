@@ -25,6 +25,7 @@ export interface AuthOptions {
   store?: string;
   sessionMaxMs?: number;
   idleMs?: number;
+  log?: (...a: unknown[]) => void; // diagnostics sink; never receives codes or tokens
 }
 
 interface Req {
@@ -45,6 +46,7 @@ interface Session {
   last: number;
 }
 
+const msgOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 function same(a: string, b: string): boolean {
@@ -60,6 +62,7 @@ export class Auth implements AuthPort {
   private store?: string;
   private maxMs: number;
   private idleMs: number;
+  private log: (...a: unknown[]) => void;
   private reqs = new Map<string, Req>();
   private sessions = new Map<string, Session>(); // key: sha256 of the token
   private lockedUntil = 0;
@@ -75,6 +78,7 @@ export class Auth implements AuthPort {
     this.store = o.store;
     this.maxMs = o.sessionMaxMs ?? 7 * 24 * HOUR;
     this.idleMs = o.idleMs ?? 12 * HOUR;
+    this.log = o.log ?? (() => {});
     if (this.store) {
       const d = readJson<{ sessions?: { h: string; c: number; l: number }[] }>(this.store);
       for (const s of d?.sessions ?? []) {
@@ -117,7 +121,7 @@ export class Auth implements AuthPort {
     const ref = r.ref;
     if (ref === undefined) return;
     r.ref = undefined;
-    this.notifier.deleteRequest(ref).catch(() => {});
+    this.notifier.deleteRequest(ref).catch((e) => this.log('sign-in request message delete failed', r.id, msgOf(e)));
   }
 
   /** Expires requests and sessions; the server calls it on a timer, tests call it after moving the clock. */
@@ -146,7 +150,8 @@ export class Auth implements AuthPort {
     try {
       const sessions = [...this.sessions].map(([h, s]) => ({ h, c: s.created, l: s.last }));
       writeJsonAtomic(this.store, { sessions });
-    } catch {
+    } catch (e) {
+      this.log('board sessions save failed', msgOf(e));
       this.dirty = true; // retried on the next sweep; sessions stay valid in memory
     }
   }
@@ -193,7 +198,8 @@ export class Auth implements AuthPort {
       expiresAt: t + REQUEST_TTL,
     };
     this.reqs.set(r.id, r);
-    this.bySource.push({ source, t });
+    const entry = { source, t };
+    this.bySource.push(entry);
     try {
       const ref = await this.notifier.postRequest({
         id: r.id,
@@ -204,9 +210,11 @@ export class Auth implements AuthPort {
       });
       r.ref = ref;
       if (r.status !== 'pending') this.unpost(r); // resolved or ended while the post was in flight
-    } catch {
+    } catch (e) {
+      this.log('sign-in request post failed', r.id, msgOf(e));
       this.reqs.delete(r.id);
-      this.bySource.pop();
+      const i = this.bySource.indexOf(entry);
+      if (i >= 0) this.bySource.splice(i, 1);
       return this.refuse(503, 'could not reach the owner', 30);
     }
     return { ok: true, requestId: r.id, pairingCode: code, expiresAt: r.expiresAt, nonce };
@@ -248,10 +256,11 @@ export class Auth implements AuthPort {
       return;
     }
     this.lockedUntil = this.now() + HOUR;
+    this.log('sign-in locked after a wrong code', requestId, `until ${new Date(this.lockedUntil).toISOString()}`);
     for (const p of this.pending()) this.end(p, 'locked');
     await this.notifier
       .notify('Board sign-in: wrong code picked, sign-in is locked for one hour. Send !signin to unlock.')
-      .catch(() => {});
+      .catch((e) => this.log('sign-in lock notice failed', requestId, msgOf(e)));
   }
 
   ownerRecover(): void {

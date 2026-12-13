@@ -262,11 +262,18 @@ test('upload: saved, attachable, capped at 20 MiB', async () => {
   assert.equal((await post('/api/upload?threadId=t1&name=a', Buffer.alloc(0), session)).status, 400);
   const over = await post('/api/upload?threadId=t1&name=big', Buffer.alloc(20 * 1024 * 1024 + 1), session);
   assert.equal(over.status, 413);
+  for (let i = 0; i < 35; i++)
+    assert.equal((await post('/api/upload?threadId=t1&name=a', Buffer.alloc(0), session)).status, 400); // empty bodies are free
 });
 
 test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes per session', async () => {
   const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)]);
   const own = await signIn(); // fresh session so the limiter starts empty
+  for (let i = 0; i < 10; i++) {
+    // rejected requests must not use the 6-request budget
+    assert.equal((await post('/api/voice?threadId=nope', webm, own)).status, 404);
+    assert.equal((await post('/api/voice?threadId=t1', Buffer.from('not audio'), own)).status, 415);
+  }
   const ok = await post('/api/voice?threadId=t1&mime=audio/ogg', webm, own); // wrong label on purpose
   assert.equal(ok.status, 200);
   assert.equal(calls.at(-1), 'voice:t1:104:audio/webm');
@@ -277,6 +284,8 @@ test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes 
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   const over = await post('/api/voice?threadId=t1', Buffer.alloc(25 * 1024 * 1024 + 1), own);
   assert.equal(over.status, 413);
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 429); // 7th

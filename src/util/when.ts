@@ -46,6 +46,7 @@ export function fmtDue(t: number): string {
 const BARE = /^\d{1,2}(:\d{2})?$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DUR = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i;
+const MAX_DUR_MS = 366 * 86_400_000;
 const TIME_HELP = 'a time like 10am, 3:30pm, noon or midnight (am/pm is required)';
 
 function clock(tok: string): { h: number; mi: number } | { error: string } | null {
@@ -77,6 +78,7 @@ export function parseWhen(
   const first = m[1]!;
   const rest0 = m[2] ?? '';
   const dur = kind !== 'at' ? duration(first) : null;
+  if (dur && dur > MAX_DUR_MS) return { error: `!${kind}: a duration can be at most 366 days` };
   if (dur) return rest0.trim() ? { due: now + dur, text: rest0.trim() } : noText;
   if (kind === 'in') return { error: '!in takes a duration like 30s, 10m, 2h or 1h30m, then the message' };
 

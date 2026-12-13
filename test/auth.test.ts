@@ -9,7 +9,7 @@ import type { AuthNotifier, SignInRequest } from '../src/service/types.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-function setup(extra: { store?: string } = {}) {
+function setup(extra: { store?: string; log?: (...a: unknown[]) => void } = {}) {
   const posted: SignInRequest[] = [];
   const deleted: string[] = [];
   const notes: string[] = [];
@@ -203,4 +203,60 @@ test('persisted sessions hold only hashes and survive a restart', async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('wrong code logs the lockout with the request id and expiry, never the code', async () => {
+  const logs: unknown[][] = [];
+  const { auth, clock } = setup({ log: (...a) => logs.push(a) });
+  const r = await req(auth);
+  await auth.resolve(r.requestId, { code: r.pairingCode === '0000' ? '0001' : '0000' });
+  const l = logs.find((x) => /locked/.test(String(x[0])))!;
+  assert.equal(l[1], r.requestId);
+  assert.ok(String(l[2]).includes(new Date(clock.t + HOUR).toISOString()));
+  assert.ok(!JSON.stringify(logs).includes(r.pairingCode));
+});
+
+test('a failed sign-in post is logged with the request id and answers 503', async () => {
+  const logs: unknown[][] = [];
+  const posted: SignInRequest[] = [];
+  const notifier: AuthNotifier = {
+    postRequest: async (r) => {
+      posted.push(r);
+      throw new Error('discord down');
+    },
+    deleteRequest: async () => {},
+    notify: async () => {},
+  };
+  const auth = new Auth({ notifier, now: () => 1_000_000, log: (...a) => logs.push(a) });
+  const r = await auth.request('10.0.0.1', 'UA');
+  assert.ok(!r.ok && r.status === 503);
+  assert.deepEqual(logs, [['sign-in request post failed', posted[0]!.id, 'discord down']]);
+});
+
+test('a failed post removes only its own rate-limit entry when requests overlap', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((res) => (release = res));
+  let n = 0;
+  const notifier: AuthNotifier = {
+    postRequest: async (r) => {
+      if (++n === 1) {
+        await gate;
+        throw new Error('late failure');
+      }
+      return 'ref-' + r.id;
+    },
+    deleteRequest: async () => {},
+    notify: async () => {},
+  };
+  const auth = new Auth({ notifier, now: () => 1_000_000 });
+  const first = auth.request('a', 'UA'); // held in flight
+  const second = await auth.request('b', 'UA');
+  assert.ok(second.ok);
+  release();
+  assert.ok(!(await first).ok);
+  const by = auth['bySource'] as { source: string }[];
+  assert.deepEqual(
+    by.map((x) => x.source),
+    ['b'],
+  );
 });

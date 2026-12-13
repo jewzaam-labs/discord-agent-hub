@@ -45,8 +45,12 @@ export interface FileOptions {
   roots: string[];
   maxBytes: number; // per file
   maxTotalBytes?: number; // per message
-  deny?: string[];
+  deny?: string[]; // paths (files or folders) never attached; an entry '!<folder>' exempts that folder from the deny entries that contain it
+  gzDir?: string; // the one folder where a hub-generated .gz may be attached
 }
+// The hub's gzip copies of oversize files live here: inside the default file root, so they pass the root check.
+export const hubGzDir = (stateDir: string): string => path.join(stateDir, 'out', 'gz');
+
 export interface Validated {
   ok: { path: string; name: string; size: number }[];
   rejected: { path: string; reason: string }[];
@@ -72,6 +76,18 @@ export function validate(requested: string[], o: FileOptions): Validated {
       return r;
     }
   });
+  const realGz = o.gzDir ? realDeny(o.gzDir) : '';
+  const denied = (real: string): boolean => {
+    const entries = (o.deny ?? []).filter(Boolean);
+    const except = entries.filter((d) => d.startsWith('!')).map((d) => path.resolve(d.slice(1)));
+    return entries
+      .filter((d) => !d.startsWith('!'))
+      .some((d) => {
+        const dir = path.resolve(d);
+        const hit = norm(dir) === norm(real) || inside(dir, real);
+        return hit && !except.some((e) => inside(dir, e) && inside(e, real));
+      });
+  };
   for (const p of requested) {
     const no = (reason: string): number => rejected.push({ path: p, reason });
     if (ok.length >= MAX_FILES) {
@@ -93,13 +109,10 @@ export function validate(requested: string[], o: FileOptions): Validated {
     }
     const ext = path.extname(real).toLowerCase();
     if (!st.isFile()) no('not a file');
-    else if (!EXT.has(ext)) no(`type ${ext || '(none)'} not allowed`);
+    else if (!EXT.has(ext) && !(ext === '.gz' && realGz && inside(realGz, real)))
+      no(`type ${ext || '(none)'} not allowed`);
     else if (!realRoots.some((r) => inside(r, real))) no('outside the allowed folders');
-    else if (
-      DENY_DIR.test(real) ||
-      DENY_NAME.test(path.basename(real)) ||
-      (o.deny ?? []).some((d) => d && (norm(path.resolve(d)) === norm(real) || inside(path.resolve(d), real)))
-    )
+    else if (DENY_DIR.test(real) || DENY_NAME.test(path.basename(real)) || denied(real))
       no('looks like a secret or system file');
     else if (st.size > o.maxBytes) no(`larger than ${mb(o.maxBytes)} MB (goes to the drop)`);
     else if (st.size === 0) no('empty file');
@@ -124,21 +137,15 @@ export function realDeny(p: string): string {
   }
 }
 
-// Files that must never be attached: tokens, the bot's secrets.env, and the hub's own state (hub.json, chat/, rules/).
+// Files that must never be attached: tokens, the bot's secrets.env, and the whole hub state folder except its out/ folder (the default file root).
 export function denyList(s: {
   stateDir: string;
   tokenFile?: string;
   secretFile?: string;
   configDir?: string;
 }): string[] {
-  return [
-    s.tokenFile ?? '',
-    s.secretFile ?? '',
-    s.configDir ? path.join(s.configDir, 'secrets.env') : '',
-    path.join(s.stateDir, 'hub.json'),
-    path.join(s.stateDir, 'chat'),
-    path.join(s.stateDir, 'rules'),
-  ]
+  return [s.tokenFile ?? '', s.secretFile ?? '', s.configDir ? path.join(s.configDir, 'secrets.env') : '', s.stateDir]
     .filter(Boolean)
-    .map(realDeny);
+    .map(realDeny)
+    .concat('!' + realDeny(path.join(s.stateDir, 'out')));
 }

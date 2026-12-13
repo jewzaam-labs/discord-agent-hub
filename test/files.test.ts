@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { MAX_FILES, denyList, validate } from '../src/discord/files.ts';
+import { MAX_FILES, denyList, hubGzDir, validate } from '../src/discord/files.ts';
 import type { FileOptions } from '../src/discord/files.ts';
 
 describe('files.validate', () => {
@@ -117,12 +117,36 @@ describe('files.denyList', () => {
     }
     const cfg = path.join(base, 'custom-cfg');
     const d = denyList({ stateDir: link, configDir: cfg });
-    assert.ok(d.includes(path.join(realState, 'chat')));
+    assert.ok(d.includes(realState));
     assert.ok(d.includes(path.join(cfg, 'secrets.env')));
     const f = path.join(realState, 'chat', '1.json');
     fs.writeFileSync(f, 'x');
     const v = validate([f], { roots: [base], maxBytes: 100, deny: d });
     assert.equal(v.ok.length, 0);
     assert.match(v.rejected[0]!.reason, /secret/);
+  });
+});
+
+describe('files.denyList: whole state folder except out/', () => {
+  it('refuses files elsewhere in the state folder and allows out/; gz only in the gz folder', (t) => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'deny-')));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const state = path.join(base, 'state');
+    const w = (rel: string): string => {
+      const f = path.join(state, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, 'x');
+      return f;
+    };
+    const deny = denyList({ stateDir: state, configDir: path.join(base, 'cfg') });
+    const o = { roots: [base], maxBytes: 100, deny, gzDir: hubGzDir(state) };
+    const v = validate(
+      [w('notes.txt'), w('sub/dir/a.txt'), w('hub.json'), w('out/ok.txt'), w('out/gz/g-1/a.log.gz')],
+      o,
+    );
+    assert.deepEqual(v.ok.map((f) => f.name).sort(), ['a.log.gz', 'ok.txt']);
+    assert.equal(v.rejected.length, 3);
+    assert.match(validate([w('out/other.gz')], o).rejected[0]!.reason, /type .gz not allowed/);
+    assert.match(validate([w('out/gz/g-1/b.exe')], o).rejected[0]!.reason, /not allowed/);
   });
 });

@@ -87,3 +87,9 @@ test('at on a DST day lands on the right instant', () => {
   assert.deepEqual(parseWhen('at', '2026-03-08 2:30am x', now), { due: Date.UTC(2026, 2, 8, 7, 0), text: 'x' });
   assert.deepEqual(parseWhen('at', '2026-03-08 8am x', now), { due: Date.UTC(2026, 2, 8, 12, 0), text: 'x' }); // EDT
 });
+
+test('durations above 366 days are rejected', () => {
+  assert.match((parseWhen('in', '99999999h x', NOW) as { error: string }).error, /at most 366 days/);
+  assert.match((parseWhen('remind', '8784h1m x', NOW) as { error: string }).error, /at most 366 days/);
+  assert.deepEqual(parseWhen('in', '8784h x', NOW), { due: NOW + 8784 * 3_600_000, text: 'x' });
+});
