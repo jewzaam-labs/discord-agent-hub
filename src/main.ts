@@ -11,7 +11,7 @@ import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch } from './service/prs.ts';
 import { readQuota } from './service/quota.ts';
 import type { AuthNotifier, ChatPort, CommandResult, Question, RunnerPort, SessionState } from './service/types.ts';
-import { ensureOwnerOnlyDir } from './util/store.ts';
+import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
 import { Auth } from './web/auth.ts';
 import { createServer } from './web/server.ts';
 
@@ -98,7 +98,9 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
     );
   }
   if (dev) console.warn('DEV MODE: plain HTTP on 127.0.0.1 only, do not expose');
+  setStoreWarn(err);
   ensureOwnerOnlyDir(settings.stateDir);
+  ensureOwnerOnlyDir(path.join(settings.stateDir, 'out')); // default fileRoots
 
   let runner: RunnerPort;
   if (opts.fakeRunner) {

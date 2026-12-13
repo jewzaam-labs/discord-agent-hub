@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, validate } from '../discord/files.ts';
+import { configDir } from '../config.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
@@ -471,6 +472,25 @@ export class Hub implements HubApi {
     this.emit({ type: 'typing', threadId: id, on });
   }
 
+  // Files that must never be attached: tokens, the bot's secrets.env, and the hub's own state (hub.json, chat/, rules/).
+  private denyList(): string[] {
+    const s = this.settings;
+    let cfgDir = '';
+    try {
+      cfgDir = configDir();
+    } catch {
+      /* no config dir on this platform setup */
+    }
+    return [
+      s.runner.tokenFile ?? '',
+      s.drop?.secretFile ?? '',
+      cfgDir && path.join(cfgDir, 'secrets.env'),
+      path.join(s.stateDir, 'hub.json'),
+      path.join(s.stateDir, 'chat'),
+      path.join(s.stateDir, 'rules'),
+    ];
+  }
+
   // The final reply of a turn: recorded on the board, then posted once to the thread with a mention.
   private async postFinal(meta: ThreadMeta, raw: string): Promise<void> {
     const id = meta.id;
@@ -483,7 +503,7 @@ export class Hub implements HubApi {
       roots: this.settings.fileRoots,
       maxBytes: Number.MAX_SAFE_INTEGER,
       maxTotalBytes: Number.MAX_SAFE_INTEGER,
-      deny: [this.settings.runner.tokenFile ?? '', this.settings.drop?.secretFile ?? ''],
+      deny: this.denyList(),
     });
     const attach: { path: string; name: string; size: number }[] = [];
     const chatFiles: NonNullable<ChatMessage['files']> = [];
@@ -815,12 +835,12 @@ export class Hub implements HubApi {
   ): Promise<void> {
     await this.ensureSession(meta);
     let out = t;
+    let newHash: string | undefined; // stored only after the runner accepted the send
     if (!o.raw) {
       const snap = this.curRules();
       if (meta.rulesHash !== snap.hash) {
         const ch = this.rulesChange(meta, snap);
-        meta.rulesHash = snap.hash;
-        this.store.save();
+        newHash = snap.hash;
         if (ch) {
           out = rules.bundle(ch, { ack: false }) + t;
           const note = '📜 Global rules changed while this session was stopped (sent with your message).';
@@ -832,6 +852,10 @@ export class Hub implements HubApi {
     if (o.typing) this.setTyping(meta.id, true);
     try {
       await this.runner.send(meta.id, out, o.attachments?.length ? o.attachments : undefined);
+      if (newHash) {
+        meta.rulesHash = newHash;
+        this.store.save();
+      }
     } catch (e) {
       if (o.typing) this.setTyping(meta.id, false);
       throw e;
@@ -856,15 +880,18 @@ export class Hub implements HubApi {
       if (meta.closed || meta.rulesHash === snap.hash || !this.mirror.get(meta.id)?.live) continue; // stopped ones get it with their next message
       try {
         const ch = this.rulesChange(meta, snap);
-        meta.rulesHash = snap.hash;
         n++;
-        if (!ch) continue;
+        if (!ch) {
+          meta.rulesHash = snap.hash;
+          continue;
+        }
         this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
         this.ackPending.add(meta.id);
         await this.safe('rules note', () =>
           this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
         );
         await this.runner.send(meta.id, rules.bundle(ch, { ack: true }));
+        meta.rulesHash = snap.hash;
       } catch (e) {
         this.log('rules delivery', meta.id, short(e));
       }
@@ -1122,12 +1149,18 @@ export class Hub implements HubApi {
         return `⏸ Paused. Messages are held until !resume.${this.mirror.get(meta.id)?.state === 'running' ? ' The current turn will finish.' : ''}`;
       case 'resume': {
         if (!meta.paused) return 'Not paused.';
+        if (n) {
+          try {
+            await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
+          } catch (e) {
+            return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
+          }
+        }
         meta.paused = false;
         meta.held = [];
         this.store.save();
         this.syncStatus(meta.id);
         if (!n) return '▶ Resumed (nothing held).';
-        await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
         return `▶ Resumed, sent ${plural(n, 'message')} as one prompt.`;
       }
       case 'peek': {

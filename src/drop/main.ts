@@ -9,7 +9,12 @@ export function main(argv: string[]): void {
   const cfg = loadConfig(argv[0]);
   const secret = loadSecret(cfg.secretFile);
   for (const d of ['in', 'out']) fs.mkdirSync(path.join(cfg.root, d), { recursive: true });
-  const server = createDropServer({ config: cfg, secret });
+  const server = createDropServer({
+    config: cfg,
+    secret,
+    usedFile: path.join(cfg.root, 'used-tokens.json'),
+    log: console.error,
+  });
   server.listen(cfg.port, cfg.host, () => {
     const a = server.address();
     console.log(

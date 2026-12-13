@@ -84,7 +84,7 @@ test('loadSettings: defaults with no file or only the IDs', () => {
       assert.equal(s.githubUser, 'jewzaam');
       assert.equal(s.agentUser, 'thelenorith');
       assert.equal(s.quotaFile, undefined);
-      assert.deepEqual(s.fileRoots, [s.sourceRoot, os.tmpdir()]);
+      assert.deepEqual(s.fileRoots, [path.join(s.stateDir, 'out')]);
       assert.equal(s.sourceRoot, path.join(os.homedir(), 'source'));
       assert.equal(
         s.quarantineRoot,

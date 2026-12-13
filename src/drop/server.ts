@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import type { DropConfig } from './config.ts';
 import { signToken, verifyToken } from './tokens.ts';
 import type { TokenClaims } from './tokens.ts';
+import { readJson, writeJsonAtomic } from '../util/store.ts';
 import { isReservedName, sanitizeFileName } from '../util/folder-name.ts';
 
 export type Kind = 'in' | 'out';
@@ -23,6 +24,10 @@ export interface DropServerOptions {
   secret: Buffer | string;
   now?: () => number;
   statfs?: (p: string) => Promise<StatInfo>;
+  /** Where consumed upload-token ids are kept until they expire, so single-use survives a restart. */
+  usedFile?: string;
+  /** Unexpected (non-HttpError) failures; default no-op. */
+  log?: (...a: unknown[]) => void;
 }
 
 class HttpError extends Error {
@@ -33,6 +38,7 @@ class HttpError extends Error {
   }
 }
 
+const CLIENT_ABORT = new Set(['ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ECONNABORTED']);
 const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SESSION_COOKIE = 'drop_session';
 const eq = (a: string, b: string): boolean =>
@@ -59,7 +65,10 @@ export function createDropServer(o: DropServerOptions): http.Server {
   const statfs = o.statfs ?? ((p: string) => fs.promises.statfs(p));
   // Session cookies use a key derived from the secret so a cookie can never pass as a token.
   const sessionKey = crypto.createHmac('sha256', o.secret).update('drop-session').digest();
-  const used = new Map<string, number>(); // jti -> exp, single-use for upload/put
+  const log = o.log ?? (() => {});
+  const used = new Map<string, number>(
+    Object.entries((o.usedFile && readJson<Record<string, number>>(o.usedFile)) || {}),
+  ); // jti -> exp, single-use for upload/put
   const hits = new Map<string, number[]>();
 
   const consume = (c: TokenClaims): boolean => {
@@ -67,6 +76,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     for (const [j, e] of used) if (e <= t) used.delete(j);
     if (used.has(c.jti)) return false;
     used.set(c.jti, c.exp);
+    if (o.usedFile) writeJsonAtomic(o.usedFile, Object.fromEntries(used)); // fails closed: a throw means 500, the upload does not proceed
     return true;
   };
   const rateOk = (thread: string): boolean => {
@@ -139,15 +149,6 @@ export function createDropServer(o: DropServerOptions): http.Server {
     return dir;
   }
 
-  async function exists(p: string): Promise<boolean> {
-    try {
-      await fs.promises.lstat(p);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   async function checkFloor(size: number): Promise<void> {
     const s = await statfs(cfg.root);
     const bs = Number(s.bsize);
@@ -190,13 +191,26 @@ export function createDropServer(o: DropServerOptions): http.Server {
       const ext = path.extname(want);
       const stem = want.slice(0, want.length - ext.length);
       let name = want;
-      for (let i = 0; await exists(path.join(dir, name)); i++) name = `${stem}-${now()}${i ? `-${i}` : ''}${ext}`;
-      const final = path.join(dir, name);
-      await fs.promises.rename(tmp, final);
+      let final = path.join(dir, name);
+      // link() fails with EEXIST instead of overwriting, so the name is claimed atomically.
+      for (let i = 0; ; i++) {
+        try {
+          await fs.promises.link(tmp, final);
+          break;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+          name = `${stem}-${now()}${i ? `-${i}` : ''}${ext}`;
+          final = path.join(dir, name);
+        }
+      }
+      await fs.promises.rm(tmp, { force: true });
       return { path: final, size, sha256: sha256!.toLowerCase(), name };
     } catch (e) {
-      await cleanup();
-      throw e instanceof HttpError ? e : new HttpError(400, 'upload failed');
+      await cleanup().catch(() => {}); // a cleanup failure must not mask the original error
+      if (e instanceof HttpError) throw e;
+      // a client that hung up is a client fault; anything else (ENOSPC, EIO, EPERM) is ours and becomes a 500
+      if (CLIENT_ABORT.has((e as NodeJS.ErrnoException).code ?? '')) throw new HttpError(400, 'upload failed');
+      throw e;
     }
   }
 
@@ -359,6 +373,13 @@ export function createDropServer(o: DropServerOptions): http.Server {
   const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     route(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
+      if (!(e instanceof HttpError)) {
+        try {
+          log('drop: request failed', req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, e);
+        } catch {
+          /* logging must not break the reply */
+        }
+      }
       if (res.headersSent) return void res.destroy();
       const headers: http.OutgoingHttpHeaders = { ...cors(req) };
       if (status === 413 || status === 507 || status === 429) headers.Connection = 'close';

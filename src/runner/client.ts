@@ -5,6 +5,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { isLoopbackHost } from '../config.ts';
 import { RunnerError } from '../service/types.ts';
 import type { RunnerEvent, RunnerPort, RunnerSession } from '../service/types.ts';
 
@@ -73,6 +74,8 @@ export class RunnerClient implements RunnerPort {
     this.base = new URL(o.url);
     if (this.base.protocol !== 'http:' && this.base.protocol !== 'https:')
       throw new Error('runner url must be http(s)');
+    if (this.base.protocol === 'http:' && !isLoopbackHost(this.base.hostname))
+      throw new Error('runner url must be https unless it is 127.0.0.1, ::1 or localhost');
     this.lib = this.base.protocol === 'https:' ? https : http;
     this.token = o.token;
     this.tokenFile = o.tokenFile ?? defaultTokenFile();

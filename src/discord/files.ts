@@ -98,7 +98,7 @@ export function validate(requested: string[], o: FileOptions): Validated {
     else if (
       DENY_DIR.test(real) ||
       DENY_NAME.test(path.basename(real)) ||
-      (o.deny ?? []).some((d) => d && norm(path.resolve(d)) === norm(real))
+      (o.deny ?? []).some((d) => d && (norm(path.resolve(d)) === norm(real) || inside(path.resolve(d), real)))
     )
       no('looks like a secret or system file');
     else if (st.size > o.maxBytes) no(`larger than ${mb(o.maxBytes)} MB (goes to the drop)`);
