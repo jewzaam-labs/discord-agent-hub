@@ -341,3 +341,18 @@ test('I3: the board attaches by handle only; a raw path is refused', async (t) =
   await h.hub.incoming({ threadId: id, text: 'y', origin: 'discord', attachments: ['/a/b.txt'] });
   assert.deepEqual(h.runner.sent.at(-1)!.attachments, ['/a/b.txt']);
 });
+
+test('drop config rejects non-positive or non-finite rate and ttl values', () => {
+  const base = { root: 'r', secretFile: 's', devInsecureLoopback: true, port: 0, allowedOrigins: [ORIGIN] };
+  for (const bad of [
+    { uploadRate: { max: 0 } },
+    { uploadRate: { max: 1.5 } },
+    { uploadRate: { windowMs: -1 } },
+    { uploadRate: { windowMs: Infinity } },
+    { sessionTtlMs: 0 },
+    { sessionTtlMs: NaN },
+    { sessionTtlMs: '5' },
+  ])
+    assert.throws(() => parseConfig({ ...base, ...bad }), /drop config: /);
+  assert.equal(parseConfig({ ...base, sessionTtlMs: 5 }).sessionTtlMs, 5);
+});

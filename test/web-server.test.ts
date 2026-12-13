@@ -186,6 +186,10 @@ test('wrong pick locks sign-in (423); recover reopens', async () => {
   const r = await post('/auth/request', {});
   const wrong = r.json.pairingCode === '0000' ? '0001' : '0000';
   await auth.resolve(r.json.requestId, { code: wrong });
+  const nonce = String(r.headers['set-cookie']![0]).split(';')[0]!;
+  const st = await call('GET', `/auth/status?requestId=${r.json.requestId}`, { cookie: nonce });
+  assert.equal(st.json.status, 'locked');
+  assert.ok(st.json.retryAfterS > 0);
   const locked = await post('/auth/request', {});
   assert.equal(locked.status, 423);
   assert.equal(locked.json.locked, true);

@@ -596,6 +596,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       return await this.hub.answer(tid, pq.requestId, pq.answers);
     } catch (e) {
       this.log('answer', tid, msgOf(e));
+      await this.say(tid, { text: 'Could not deliver your answer, please reply again.' }).catch(() => {});
       return true;
     }
   }

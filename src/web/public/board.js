@@ -404,20 +404,25 @@ function select(id) {
   renderSide();
   renderTitle();
   renderChips();
+  if (chats.has(id)) renderMsgs();
+  else {
+    msgEls.clear();
+    ui.msgs.replaceChildren();
+  }
   loadChat(id);
 }
 
 async function loadChat(id) {
   if (!ui) return;
-  if (!chats.has(id)) {
-    msgEls.clear();
-    ui.msgs.replaceChildren();
-  }
   const buf = [];
   loading.set(id, buf);
   const r = await api('/api/chat/' + encodeURIComponent(id));
   loading.delete(id);
-  if (!r.ok || !Array.isArray(r.data)) return;
+  if (!r.ok || !Array.isArray(r.data)) {
+    if (sel === id && !chats.has(id))
+      ui.msgs.replaceChildren(h('div', 'muted', 'Could not load messages: ' + errText(r)));
+    return;
+  }
   const list = r.data.slice();
   for (const m of buf) upsert(list, m);
   const locals = (chats.get(id) || []).filter((m) => m.id.startsWith('local-'));
@@ -672,7 +677,9 @@ function resultText(r) {
     return r.items.length ? r.items.map((x) => (x.done ? '☑ ' : '☐ ') + x.text).join('\n') : 'No to-dos';
   return '';
 }
+let sending = false;
 async function doSend() {
+  if (sending) return;
   const tid = sel;
   const list = chipsFor(tid);
   if (list.some((c) => c.kind === 'busy')) return;
@@ -685,20 +692,24 @@ async function doSend() {
   }
   if (!text && paths.length) text = 'See the attached file' + (paths.length > 1 ? 's' : '') + '.';
   if (!text) return;
+  sending = true;
   ui.send.disabled = true;
   const body = { threadId: tid, text };
   if (paths.length) body.attachments = paths;
   const r = await post('/api/send', body);
+  sending = false;
   ui.send.disabled = false;
   if (!r.ok) {
     localMsg(tid, 'Send failed: ' + errText(r));
     return;
   }
   ui.ta.value = '';
-  files.set(
-    tid,
-    list.filter((c) => c.kind === 'err'),
-  );
+  const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');
+  const cur = chipsFor(tid);
+  for (const c of sent) {
+    const i = cur.indexOf(c);
+    if (i >= 0) cur.splice(i, 1);
+  }
   renderChips();
   const t = resultText(r.data && r.data.result);
   if (t) localMsg(tid, t);

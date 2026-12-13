@@ -546,6 +546,16 @@ describe('DiscordAdapter', () => {
       assert.equal(th.sent.length, 1);
     });
 
+    it('a throwing hub.answer tells the user to reply again', async () => {
+      hub.answer = async () => {
+        throw new Error('boom');
+      };
+      await a.ask(th.id, Q1());
+      d.say(th, 'Beta');
+      await a.idle();
+      assert.match(th.texts.at(-1)!, /Could not deliver your answer, please reply again/);
+    });
+
     it('a failed post leaves no open question, timer or poll vote target', async () => {
       th.failNextSend = new Error('down');
       await assert.rejects(a.ask(th.id, Q1()), /down/);
