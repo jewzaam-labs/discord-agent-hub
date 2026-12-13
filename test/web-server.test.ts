@@ -1,0 +1,329 @@
+import { test, after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { Auth } from '../src/web/auth.ts';
+import { createServer } from '../src/web/server.ts';
+import { cookie } from '../src/web/http.ts';
+import type { BoardState, ChatMessage, HubApi, HubEvent, Incoming, SignInRequest } from '../src/service/types.ts';
+
+const state = { now: 1, main: { name: 'Main' }, sessions: [] } as unknown as BoardState;
+const calls: string[] = [];
+const listeners = new Set<(e: HubEvent) => void>();
+const hub: HubApi = {
+  snapshot: () => state,
+  history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
+  subscribe: (fn) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+  incoming: async (i: Incoming) => {
+    calls.push('incoming:' + JSON.stringify(i));
+    return { kind: 'none' };
+  },
+  answer: async (t, r) => (calls.push(`answer:${t}:${r}`), true),
+  stop: async (t) => void calls.push('stop:' + t),
+  cancelSchedule: (id) => (calls.push('cancel:' + id), id === 1),
+  restoreSchedule: (id) => (calls.push('restore:' + id), true),
+  setTodoDone: (id, d) => (calls.push(`todo:${id}:${d}`), true),
+  voice: async (t, b, mime) => void calls.push(`voice:${t}:${b.length}:${mime}`),
+  saveUpload: async (_t, name, bytes) => ({ path: '/q/' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
+  dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
+  hasThread: (t) => t === 't1',
+};
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
+fs.writeFileSync(path.join(dir, 'board.js'), 'x');
+fs.writeFileSync(path.join(dir, 'secret.txt'), 'secret');
+const posted: SignInRequest[] = [];
+const auth = new Auth({
+  notifier: { postRequest: async (r) => (posted.push(r), r.id), deleteRequest: async () => {}, notify: async () => {} },
+});
+const srv = createServer({
+  hub,
+  auth,
+  settings: { host: '0.0.0.0', port: 0 },
+  devInsecureLoopback: true,
+  publicDir: dir,
+  dropOrigin: 'https://drop.example',
+});
+let base = 0;
+let origin = '';
+before(async () => {
+  base = (await srv.listen()).port;
+  origin = `http://127.0.0.1:${base}`;
+});
+after(async () => {
+  await srv.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+interface R {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: string;
+  json: any;
+}
+function call(
+  method: string,
+  p: string,
+  o: { cookie?: string; origin?: string | null; body?: Buffer | string } = {},
+): Promise<R> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = {};
+    if (o.cookie) headers.cookie = o.cookie;
+    const org = o.origin === undefined ? origin : o.origin;
+    if (org) headers.origin = org;
+    const rq = http.request({ host: '127.0.0.1', port: base, method, path: p, headers }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => {
+        const body = Buffer.concat(parts).toString();
+        let json: unknown;
+        try {
+          json = JSON.parse(body);
+        } catch {}
+        resolve({ status: res.statusCode!, headers: res.headers, body, json });
+      });
+    });
+    rq.on('error', reject);
+    rq.end(o.body);
+  });
+}
+const post = (p: string, body: unknown, cookie?: string, org?: string | null) =>
+  call('POST', p, {
+    cookie,
+    origin: org,
+    body: typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body),
+  });
+
+let session = '';
+async function signIn(): Promise<string> {
+  const r = await post('/auth/request', {});
+  assert.equal(r.status, 200);
+  const nonce = String(r.headers['set-cookie']![0]).split(';')[0]!;
+  const id = r.json.requestId as string;
+  await auth.resolve(id, { code: r.json.pairingCode });
+  const s = await call('GET', `/auth/status?requestId=${id}`, { cookie: nonce });
+  assert.equal(s.json.status, 'approved');
+  return (s.headers['set-cookie'] as string[]).map((c) => c.split(';')[0]).find((c) => c!.startsWith('hub_session='))!;
+}
+
+test('non-dev server without TLS refuses to start', () => {
+  assert.throws(() => createServer({ hub, auth, settings: { host: '0.0.0.0', port: 0 } }), /HTTPS is required/);
+  assert.throws(
+    () => createServer({ hub, auth, settings: { host: '0.0.0.0', port: 0, tlsCert: 'x' } }),
+    /HTTPS is required/,
+  );
+});
+
+test('cookie helper: Secure only when asked, always HttpOnly SameSite=Strict', () => {
+  assert.match(cookie('a', 'b', { path: '/', maxAge: 1, secure: true }), /; HttpOnly; SameSite=Strict; Secure$/);
+  assert.doesNotMatch(cookie('a', 'b', { path: '/', maxAge: 1, secure: false }), /Secure/);
+});
+
+test('static allow-list, security headers, healthz, traversal and unknown paths', async () => {
+  const r = await call('GET', '/');
+  assert.equal(r.status, 200);
+  assert.match(String(r.headers['content-type']), /text\/html/);
+  const csp = String(r.headers['content-security-policy']);
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /connect-src 'self' https:\/\/drop\.example/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+  assert.equal(r.headers['x-content-type-options'], 'nosniff');
+  assert.equal(r.headers['referrer-policy'], 'no-referrer');
+  assert.match(String((await call('GET', '/board.js')).headers['content-type']), /javascript/);
+  assert.equal((await call('GET', '/board.css')).status, 404); // allowed name, file absent
+  for (const p of ['/secret.txt', '/../secret.txt', '/%2e%2e/secret.txt', '/index.html/../secret.txt', '/nothing']) {
+    assert.equal((await call('GET', p)).status, 404, p);
+  }
+  const h = await call('GET', '/healthz');
+  assert.deepEqual(h.json, { ok: true });
+});
+
+test('api needs a session; api responses are no-store', async () => {
+  const r = await call('GET', '/api/me');
+  assert.equal(r.status, 401);
+  assert.deepEqual(r.json, { error: 'signin' });
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.equal((await call('GET', '/api/state', { cookie: 'hub_session=bogus' })).status, 401);
+  assert.equal((await post('/api/stop', { threadId: 't1' })).status, 401);
+});
+
+test('sign-in lifecycle: nonce cookie flags, binding, session cookie flags', async () => {
+  const r = await post('/auth/request', {});
+  const nonceCookie = String(r.headers['set-cookie']![0]);
+  assert.match(nonceCookie, /^hub_nonce=.+; Path=\/auth; .*HttpOnly; SameSite=Strict/);
+  assert.doesNotMatch(nonceCookie, /Secure/); // dev exception
+  assert.equal(posted.at(-1)!.id, r.json.requestId);
+  assert.equal(Object.keys(r.json).sort().join(), 'expiresAt,pairingCode,requestId');
+  const nonce = nonceCookie.split(';')[0]!;
+  const pending = await call('GET', `/auth/status?requestId=${r.json.requestId}`, { cookie: nonce });
+  assert.deepEqual(pending.json, { status: 'pending' });
+  await auth.resolve(r.json.requestId, { code: r.json.pairingCode });
+  // another browser cannot claim it
+  const other = await call('GET', `/auth/status?requestId=${r.json.requestId}`);
+  assert.deepEqual(other.json, { status: 'expired' });
+  const ok = await call('GET', `/auth/status?requestId=${r.json.requestId}`, { cookie: nonce });
+  assert.deepEqual(ok.json, { status: 'approved' });
+  const sc = ok.headers['set-cookie'] as string[];
+  const sess = sc.find((c) => c.startsWith('hub_session='))!;
+  assert.match(sess, /; Path=\/; .*HttpOnly; SameSite=Strict/);
+  assert.match(
+    sc.find((c) => c.startsWith('hub_nonce='))!,
+    /Max-Age=0/,
+  );
+  session = sess.split(';')[0]!;
+  assert.deepEqual((await call('GET', '/api/me', { cookie: session })).json, { ok: true });
+});
+
+test('wrong pick locks sign-in (423); recover reopens', async () => {
+  const r = await post('/auth/request', {});
+  const wrong = r.json.pairingCode === '0000' ? '0001' : '0000';
+  await auth.resolve(r.json.requestId, { code: wrong });
+  const locked = await post('/auth/request', {});
+  assert.equal(locked.status, 423);
+  assert.equal(locked.json.locked, true);
+  assert.ok(locked.json.retryAfterS > 0);
+  assert.ok(locked.headers['retry-after']);
+  auth.ownerRecover();
+  const again = await post('/auth/request', {});
+  assert.equal(again.status, 200);
+  await auth.resolve(again.json.requestId, { deny: true }); // free the source's single slot
+});
+
+test('Origin is enforced on every POST', async () => {
+  for (const org of ['http://evil.example', null, `http://127.0.0.1:${base + 1}`]) {
+    assert.equal((await post('/api/stop', { threadId: 't1' }, session, org)).status, 403);
+    assert.equal((await post('/auth/request', {}, undefined, org)).status, 403);
+  }
+  assert.equal((await post('/api/stop', { threadId: 't1' }, session, `http://localhost:${base}`)).status, 200);
+});
+
+test('json routes: validation, errors, hub calls', async () => {
+  assert.equal((await post('/api/send', '{nope', session)).status, 400);
+  assert.equal((await post('/api/send', '[1]', session)).status, 400);
+  assert.equal((await post('/api/send', { threadId: 't1' }, session)).status, 400);
+  assert.equal((await post('/api/send', { threadId: 'gone', text: 'x' }, session)).status, 404);
+  assert.equal((await post('/api/send', { threadId: '../x', text: 'x' }, session)).status, 400);
+  assert.equal(
+    (await post('/api/send', { threadId: 't1', text: 'x', attachments: ['/etc/passwd'] }, session)).status,
+    400,
+  );
+  const big = await post('/api/send', Buffer.alloc(1024 * 1024 + 10, 32), session);
+  assert.equal(big.status, 413);
+  assert.deepEqual(big.json, { error: 'body too large' });
+  const ok = await post('/api/send', { threadId: 'main', text: 'hello' }, session);
+  assert.deepEqual(ok.json, { ok: true, result: { kind: 'none' } });
+  assert.match(calls.at(-1)!, /"origin":"web"/);
+  assert.deepEqual((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: { q: 'a' } }, session)).json, {
+    ok: true,
+  });
+  assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: 5 }, session)).status, 400);
+  assert.deepEqual((await post('/api/schedule/1/cancel', {}, session)).json, { ok: true });
+  assert.deepEqual((await post('/api/schedule/2/cancel', {}, session)).json, { ok: false });
+  assert.deepEqual((await post('/api/schedule/2/restore', {}, session)).json, { ok: true });
+  assert.deepEqual((await post('/api/todo/3/done', { done: true }, session)).json, { ok: true });
+  assert.equal((await post('/api/todo/3/done', { done: 'yes' }, session)).status, 400);
+  assert.ok(calls.includes('todo:3:true'));
+  assert.equal((await post('/api/nothing', {}, session)).status, 404);
+  assert.equal((await call('GET', '/api/nothing', { cookie: session })).status, 404);
+  assert.equal((await call('GET', '/api/chat/t1', { cookie: session })).json[0].threadId, 't1');
+  assert.equal((await call('GET', '/api/chat/main', { cookie: session })).status, 200);
+  assert.equal((await call('GET', '/api/chat/zzz', { cookie: session })).status, 404);
+  assert.deepEqual((await call('GET', '/api/state', { cookie: session })).json, state);
+});
+
+test('drop token', async () => {
+  const f = { name: 'a.bin', size: 5, sha256: 'a'.repeat(64) };
+  const ok = await post('/api/drop-token', { threadId: 't1', op: 'upload', file: f }, session);
+  assert.deepEqual(ok.json, { url: 'https://drop', token: 'tok', folder: 'f' });
+  const none = await post('/api/drop-token', { threadId: 't1', op: 'read' }, session);
+  assert.equal(none.status, 404);
+  assert.deepEqual(none.json, { error: 'no drop configured' });
+  assert.equal((await post('/api/drop-token', { threadId: 't1', op: 'x' }, session)).status, 400);
+  assert.equal(
+    (await post('/api/drop-token', { threadId: 't1', op: 'upload', file: { ...f, sha256: 'zz' } }, session)).status,
+    400,
+  );
+});
+
+test('upload: saved, attachable, capped at 20 MiB', async () => {
+  const r = await post('/api/upload?threadId=t1&name=a.txt', Buffer.from('hello'), session);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.size, 5);
+  const send = await post('/api/send', { threadId: 't1', text: 'see', attachments: [r.json.path] }, session);
+  assert.equal(send.status, 200);
+  assert.equal((await post('/api/upload?threadId=t1', Buffer.from('x'), session)).status, 400); // no name
+  assert.equal((await post('/api/upload?threadId=t1&name=a', Buffer.alloc(0), session)).status, 400);
+  const over = await post('/api/upload?threadId=t1&name=big', Buffer.alloc(20 * 1024 * 1024 + 1), session);
+  assert.equal(over.status, 413);
+});
+
+test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes per session', async () => {
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)]);
+  const own = await signIn(); // fresh session so the limiter starts empty
+  const ok = await post('/api/voice?threadId=t1&mime=audio/ogg', webm, own); // wrong label on purpose
+  assert.equal(ok.status, 200);
+  assert.equal(calls.at(-1), 'voice:t1:104:audio/webm');
+  assert.equal(
+    (await post('/api/voice?threadId=t1&mime=audio/webm', Buffer.from('MZ not audio at all'), own)).status,
+    415,
+  );
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
+  const over = await post('/api/voice?threadId=t1', Buffer.alloc(25 * 1024 * 1024 + 1), own);
+  assert.equal(over.status, 413);
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
+  assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 429); // 7th
+  assert.equal((await post('/api/voice?threadId=t1', webm, session)).status, 200); // other session unaffected
+});
+
+test('SSE: current state first, then hub events; cleans up on close', async () => {
+  const got: string[] = [];
+  const res = await new Promise<http.IncomingMessage>((resolve) => {
+    http.request({ host: '127.0.0.1', port: base, path: '/api/events', headers: { cookie: session } }, resolve).end();
+  });
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers['content-type']), /text\/event-stream/);
+  res.setEncoding('utf8');
+  let buf = '';
+  const waitFor = (re: RegExp) =>
+    new Promise<void>((resolve) => {
+      const check = () => re.test(buf) && resolve();
+      res.on('data', (c: string) => {
+        buf += c;
+        got.push(c);
+        check();
+      });
+      check();
+    });
+  await waitFor(/event: state\ndata: .*\n\n/);
+  const msg: ChatMessage = { id: 'm', threadId: 't1', role: 'assistant', text: 'yo', t: 2 };
+  for (const l of listeners) {
+    l({ type: 'chat', message: msg });
+    l({ type: 'typing', threadId: 't1', on: true });
+  }
+  await waitFor(/event: typing\ndata: {"threadId":"t1","on":true}\n\n/);
+  assert.match(buf, /event: chat\ndata: {"id":"m"/);
+  const before = listeners.size;
+  res.destroy();
+  for (let i = 0; i < 50 && listeners.size >= before; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(listeners.size, before - 1);
+});
+
+test('sign-out and sign-out-all end sessions', async () => {
+  const a = await signIn();
+  const b = await signIn();
+  const out = await post('/auth/signout', {}, a);
+  assert.equal(out.status, 200);
+  assert.match(String(out.headers['set-cookie']), /hub_session=; .*Max-Age=0/);
+  assert.equal((await call('GET', '/api/me', { cookie: a })).status, 401);
+  assert.equal((await call('GET', '/api/me', { cookie: b })).status, 200);
+  assert.ok(auth.signOutAll() >= 1);
+  assert.equal((await call('GET', '/api/me', { cookie: b })).status, 401);
+});

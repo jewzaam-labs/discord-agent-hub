@@ -1,0 +1,260 @@
+// HTTP client for the runner (contract: discord-agent-runner docs/architecture/api.md). Never logs or exposes the token.
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { RunnerError } from '../service/types.ts';
+import type { RunnerEvent, RunnerPort, RunnerSession } from '../service/types.ts';
+
+/** %APPDATA%\discord-agent-runner\token on Windows, ~/.config/discord-agent-runner/token elsewhere. */
+export function defaultTokenFile(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  if (platform === 'win32') {
+    const base = env.APPDATA || path.win32.join(home, 'AppData', 'Roaming');
+    return path.win32.join(base, 'discord-agent-runner', 'token');
+  }
+  return path.posix.join(home, '.config', 'discord-agent-runner', 'token');
+}
+
+export interface RunnerClientOptions {
+  url: string;
+  /** Literal token (tests); otherwise read from tokenFile. */
+  token?: string;
+  tokenFile?: string;
+  timeoutMs?: number; // per command, default 15 s
+  sseIdleMs?: number; // silence on the event stream before it is dropped, default 90 s
+}
+
+/** Incremental Server-Sent Events parser: feed text in any chunking, get one callback per dispatched event. */
+export function sseParser(onData: (data: string, id: string | undefined) => void): (chunk: string) => void {
+  let buf = '';
+  let data: string[] = [];
+  let id: string | undefined;
+  const line = (l: string) => {
+    if (l === '') {
+      if (data.length) onData(data.join('\n'), id);
+      data = [];
+      return;
+    }
+    if (l.startsWith(':')) return;
+    const i = l.indexOf(':');
+    const field = i < 0 ? l : l.slice(0, i);
+    let value = i < 0 ? '' : l.slice(i + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'data') data.push(value);
+    else if (field === 'id') id = value;
+  };
+  return (chunk) => {
+    buf += chunk;
+    for (;;) {
+      const m = /\r\n|\n|\r/.exec(buf);
+      // a trailing \r may be the first half of \r\n
+      if (!m || (m[0] === '\r' && m.index === buf.length - 1)) return;
+      line(buf.slice(0, m.index));
+      buf = buf.slice(m.index + m[0].length);
+    }
+  };
+}
+
+export class RunnerClient implements RunnerPort {
+  private base: URL;
+  private lib: typeof http | typeof https;
+  private token?: string;
+  private tokenFile: string;
+  private timeoutMs: number;
+  private sseIdleMs: number;
+
+  constructor(o: RunnerClientOptions) {
+    this.base = new URL(o.url);
+    if (this.base.protocol !== 'http:' && this.base.protocol !== 'https:')
+      throw new Error('runner url must be http(s)');
+    this.lib = this.base.protocol === 'https:' ? https : http;
+    this.token = o.token;
+    this.tokenFile = o.tokenFile ?? defaultTokenFile();
+    this.timeoutMs = o.timeoutMs ?? 15_000;
+    this.sseIdleMs = o.sseIdleMs ?? 90_000;
+  }
+
+  private bearer(): string {
+    if (!this.token) {
+      try {
+        this.token = fs.readFileSync(this.tokenFile, 'utf8').trim();
+      } catch {
+        throw new RunnerError(0, `cannot read runner token file ${this.tokenFile}`);
+      }
+      if (!this.token) throw new RunnerError(0, `runner token file ${this.tokenFile} is empty`);
+    }
+    return this.token;
+  }
+
+  private opts(method: string, p: string, auth: boolean, body?: string): http.RequestOptions {
+    const headers: Record<string, string | number> = { Accept: 'application/json' };
+    if (auth) headers.Authorization = `Bearer ${this.bearer()}`;
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(body);
+    }
+    return {
+      method,
+      hostname: this.base.hostname.replace(/^\[|\]$/g, ''),
+      port: this.base.port,
+      path: p,
+      headers,
+      timeout: this.timeoutMs,
+    };
+  }
+
+  private errorFrom(status: number, text: string): RunnerError {
+    let msg = '';
+    try {
+      msg = String((JSON.parse(text) as { error?: unknown }).error ?? '');
+    } catch {
+      /* not JSON */
+    }
+    return new RunnerError(status, (msg || `HTTP ${status}`).slice(0, 300));
+  }
+
+  private async call(
+    method: string,
+    p: string,
+    body?: unknown,
+    auth = true,
+  ): Promise<{ status: number; json: unknown }> {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const opts = this.opts(method, p, auth, payload);
+    return new Promise((resolve, reject) => {
+      const req = this.lib.request(opts, (res) => {
+        const parts: Buffer[] = [];
+        let size = 0;
+        res.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > 16 * 1024 * 1024) req.destroy(new RunnerError(0, 'runner response too large'));
+          else parts.push(c);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(parts).toString('utf8');
+          const status = res.statusCode ?? 0;
+          if (status >= 400) return reject(this.errorFrom(status, text));
+          let json: unknown = null;
+          if (text) {
+            try {
+              json = JSON.parse(text);
+            } catch {
+              return reject(new RunnerError(status, 'runner returned invalid JSON'));
+            }
+          }
+          resolve({ status, json });
+        });
+        res.on('error', (e) => reject(new RunnerError(0, e.message)));
+      });
+      req.on('timeout', () => req.destroy(new RunnerError(0, `runner request timed out after ${this.timeoutMs} ms`)));
+      req.on('error', (e) => reject(e instanceof RunnerError ? e : new RunnerError(0, e.message)));
+      req.end(payload);
+    });
+  }
+
+  async health(): Promise<boolean> {
+    try {
+      const r = await this.call('GET', '/v1/health', undefined, false);
+      return (r.json as { ok?: unknown } | null)?.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async listSessions(): Promise<RunnerSession[]> {
+    const r = await this.call('GET', '/v1/sessions');
+    if (!Array.isArray(r.json)) throw new RunnerError(r.status, 'runner returned an unexpected session list');
+    return r.json as RunnerSession[];
+  }
+
+  async putSession(
+    key: string,
+    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string },
+  ): Promise<RunnerSession> {
+    return (await this.call('PUT', `/v1/sessions/${encodeURIComponent(key)}`, body)).json as RunnerSession;
+  }
+
+  async send(key: string, text: string, attachments?: string[]): Promise<void> {
+    await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/messages`, { text, attachments });
+  }
+
+  async answer(key: string, requestId: string, answers: Record<string, string>): Promise<void> {
+    await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/answer`, { requestId, answers });
+  }
+
+  async interrupt(key: string): Promise<void> {
+    await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/interrupt`, {});
+  }
+
+  async stop(key: string): Promise<void> {
+    await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/stop`, {});
+  }
+
+  async remove(key: string): Promise<void> {
+    await this.call('DELETE', `/v1/sessions/${encodeURIComponent(key)}`);
+  }
+
+  events(since: number | undefined, onEvent: (e: RunnerEvent) => void, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    const q = since === undefined ? '' : `?since=${encodeURIComponent(String(since))}`;
+    let opts: http.RequestOptions;
+    try {
+      opts = this.opts('GET', `/v1/events${q}`, true);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    (opts.headers as Record<string, string>).Accept = 'text/event-stream';
+    return new Promise((resolve, reject) => {
+      let done = false;
+      let connected = false;
+      const finish = (err?: Error) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener('abort', onAbort);
+        req.destroy();
+        if (err) reject(err);
+        else resolve();
+      };
+      const onAbort = () => finish();
+      const req = this.lib.request(opts, (res) => {
+        const status = res.statusCode ?? 0;
+        connected = true;
+        if (status >= 400) {
+          const parts: Buffer[] = [];
+          res.on('data', (c: Buffer) => parts.length < 64 && parts.push(c));
+          res.on('end', () => finish(this.errorFrom(status, Buffer.concat(parts).toString('utf8'))));
+          res.on('error', () => finish(this.errorFrom(status, '')));
+          return;
+        }
+        req.setTimeout(this.sseIdleMs); // keeps the idle timer for the open stream
+        const dec = new StringDecoder('utf8');
+        const feed = sseParser((data) => {
+          let e: RunnerEvent;
+          try {
+            e = JSON.parse(data) as RunnerEvent;
+          } catch {
+            return; // malformed event: skip it, keep the stream
+          }
+          if (!done) onEvent(e);
+        });
+        res.on('data', (c: Buffer) => feed(dec.write(c)));
+        res.on('end', () => finish());
+        res.on('close', () => finish());
+        res.on('error', () => finish());
+      });
+      // idle stream: drop it and resolve, the caller reconnects with the last seq
+      req.on('timeout', () =>
+        finish(connected ? undefined : new RunnerError(0, `runner request timed out after ${this.timeoutMs} ms`)),
+      );
+      req.on('error', (e) => finish(e instanceof RunnerError ? e : new RunnerError(0, e.message)));
+      signal.addEventListener('abort', onAbort, { once: true });
+      req.end();
+    });
+  }
+}

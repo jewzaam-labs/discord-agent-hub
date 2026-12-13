@@ -3,7 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { configDir, loadConfig, loadToken, parseConfig, parseToken } from '../src/config.ts';
+import {
+  configDir,
+  loadConfig,
+  loadSettings,
+  loadToken,
+  parseConfig,
+  parseToken,
+  stateDirDefault,
+} from '../src/config.ts';
+import { DEFAULT_TRANSCRIBE } from '../src/service/media.ts';
 
 const ids = {
   applicationId: '1'.repeat(18),
@@ -49,4 +58,89 @@ test('loadConfig and loadToken read the folder and report missing files', () => 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const withDir = (cfg: unknown, fn: (dir: string) => void) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-cfg-'));
+  try {
+    if (cfg !== undefined)
+      fs.writeFileSync(path.join(dir, 'config.json'), typeof cfg === 'string' ? cfg : JSON.stringify(cfg));
+    fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
+const abs = path.resolve(os.tmpdir(), 'x');
+
+test('loadSettings: defaults with no file or only the IDs', () => {
+  for (const cfg of [undefined, ids]) {
+    withDir(cfg, (dir) => {
+      const s = loadSettings(dir, { LOCALAPPDATA: 'C:\\L', XDG_STATE_HOME: '/st' });
+      assert.deepEqual(s.board, { host: '127.0.0.1', port: 8443 });
+      assert.deepEqual(s.runner, { url: 'http://127.0.0.1:8420' });
+      assert.equal(s.drop, undefined);
+      assert.deepEqual(s.transcribeCommand, DEFAULT_TRANSCRIBE);
+      assert.equal(s.maxLiveSessions, 2);
+      assert.equal(s.githubUser, 'jewzaam');
+      assert.equal(s.agentUser, 'thelenorith');
+      assert.equal(s.quotaFile, undefined);
+      assert.deepEqual(s.fileRoots, [s.sourceRoot, os.tmpdir()]);
+      assert.equal(s.sourceRoot, path.join(os.homedir(), 'source'));
+      assert.equal(
+        s.quarantineRoot,
+        process.platform === 'win32' ? 'C:\\quarantine' : path.join(os.homedir(), 'quarantine'),
+      );
+    });
+  }
+});
+
+test('stateDirDefault per platform', () => {
+  assert.equal(stateDirDefault({ LOCALAPPDATA: 'C:\\L' }, 'win32', 'C:\\h'), 'C:\\L\\discord-agent-hub');
+  assert.equal(stateDirDefault({ XDG_STATE_HOME: '/st' }, 'linux', '/h'), '/st/discord-agent-hub');
+  assert.equal(stateDirDefault({}, 'linux', '/h'), '/h/.local/state/discord-agent-hub');
+});
+
+test('loadSettings: every key is read', () => {
+  const board = { host: '0.0.0.0', port: 9443, tlsCert: abs, tlsKey: abs, origin: 'https://hub.home:9443' };
+  const runner = { url: 'http://127.0.0.1:1234', tokenFile: abs };
+  const drop = { url: 'https://drop.home', secretFile: abs, folderRoot: abs };
+  const rest = {
+    transcribeCommand: ['t', '{file}'],
+    quarantineRoot: abs,
+    sourceRoot: abs,
+    fileRoots: [abs],
+    stateDir: abs,
+    maxLiveSessions: 4,
+    githubUser: 'a',
+    agentUser: 'b',
+    quotaFile: abs,
+  };
+  withDir({ ...ids, board, runner, drop, ...rest }, (dir) => {
+    const s = loadSettings(dir);
+    assert.deepEqual(s, { board, runner, drop, ...rest });
+  });
+});
+
+test('loadSettings rejects bad values naming the key', () => {
+  const bad: [unknown, RegExp][] = [
+    [{ board: { port: 0 } }, /board\.port/],
+    [{ board: { port: 70000 } }, /board\.port/],
+    [{ board: { port: '80' } }, /board\.port/],
+    [{ board: 5 }, /"board" must be an object/],
+    [{ board: { tlsCert: 'rel/cert.pem' } }, /board\.tlsCert.*absolute/],
+    [{ board: { host: '' } }, /board\.host/],
+    [{ runner: { url: 'ftp://x' } }, /runner\.url/],
+    [{ runner: { url: 'nope' } }, /runner\.url/],
+    [{ drop: { url: 'https://d' } }, /"drop" needs/],
+    [{ transcribeCommand: [] }, /transcribeCommand/],
+    [{ transcribeCommand: [1] }, /transcribeCommand/],
+    [{ fileRoots: ['rel'] }, /fileRoots/],
+    [{ fileRoots: 'x' }, /fileRoots/],
+    [{ stateDir: 'rel' }, /stateDir/],
+    [{ maxLiveSessions: 0 }, /maxLiveSessions/],
+    [{ githubUser: 3 }, /githubUser/],
+    [[], /JSON object/],
+  ];
+  for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));
+  withDir('{not json', (dir) => assert.throws(() => loadSettings(dir)));
 });

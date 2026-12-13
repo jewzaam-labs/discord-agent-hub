@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { MAX_FILES, validate } from '../src/discord/files.ts';
+import type { FileOptions } from '../src/discord/files.ts';
+
+describe('files.validate', () => {
+  let root: string;
+  let outside: string;
+  const opt = (): FileOptions => ({ roots: [root], maxBytes: 100 });
+  const mk = (rel: string, size = 5): string => {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, 'x'.repeat(size));
+    return p;
+  };
+  const why = (p: string, o = opt()): string | undefined => validate([p], o).rejected[0]?.reason;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+    outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('accepts an allowed file inside a root', () => {
+    const p = mk('a/shot.PNG');
+    const v = validate([p], opt());
+    assert.deepEqual(v.rejected, []);
+    assert.equal(v.ok[0]!.name, 'shot.PNG');
+    assert.equal(v.ok[0]!.size, 5);
+  });
+
+  it('refuses relative, missing, directory, wrong extension and extensionless paths', () => {
+    mk('d.png/inner.txt');
+    assert.equal(why('rel.png'), 'path must be absolute');
+    assert.equal(why(path.join(root, 'none.png')), 'file not found');
+    assert.equal(why(path.join(root, 'd.png')), 'not a file');
+    assert.equal(why(mk('run.exe')), 'type .exe not allowed');
+    assert.equal(why(mk('noext')), 'type (none) not allowed');
+  });
+
+  it('refuses files outside the roots, including via ..', () => {
+    const o = path.join(outside, 'x.txt');
+    fs.writeFileSync(o, 'x');
+    assert.equal(why(o), 'outside the allowed folders');
+    assert.equal(why(path.join(root, '..', path.basename(outside), 'x.txt')), 'outside the allowed folders');
+  });
+
+  it('refuses a symlink that leads out of the root', (t) => {
+    const o = path.join(outside, 'x.txt');
+    fs.writeFileSync(o, 'x');
+    const link = path.join(root, 'link.txt');
+    try {
+      fs.symlinkSync(o, link);
+    } catch {
+      return t.skip('symlinks not permitted here');
+    }
+    assert.equal(why(link), 'outside the allowed folders');
+  });
+
+  it('refuses names and folders that look sensitive', () => {
+    const bad = [
+      '.ssh/notes.txt',
+      '.git/x.txt',
+      '.claude/a.md',
+      'node_modules/a.json',
+      'my-secrets.txt',
+      'api-token.txt',
+      'passwords.csv',
+      'config.json',
+      'a.env.txt',
+    ];
+    for (const rel of bad) assert.equal(why(mk(rel)), 'looks like a secret or system file', rel);
+    assert.equal(validate([mk('notes.txt')], opt()).ok.length, 1);
+  });
+
+  it('refuses the explicitly denied file', () => {
+    const p = mk('ok.txt');
+    assert.equal(why(p, { ...opt(), deny: [p] }), 'looks like a secret or system file');
+  });
+
+  it('caps per file, empty files, total size and the file count', () => {
+    assert.match(why(mk('big.txt', 101))!, /^larger than .* MB \(goes to the drop\)$/);
+    assert.equal(why(mk('empty.txt', 0)), 'empty file');
+    const v = validate([mk('a.txt', 60), mk('b.txt', 60)], { ...opt(), maxTotalBytes: 100 });
+    assert.equal(v.ok.length, 1);
+    assert.match(v.rejected[0]!.reason, /message total over/);
+    const many = Array.from({ length: MAX_FILES + 2 }, (_, i) => mk(`f${i}.txt`));
+    const r = validate(many, { roots: [root], maxBytes: 100, maxTotalBytes: 1e6 });
+    assert.equal(r.ok.length, MAX_FILES);
+    assert.equal(r.rejected.length, 2);
+    assert.match(r.rejected[0]!.reason, /more than 10 files/);
+  });
+
+  it('a root that does not exist accepts nothing', () => {
+    const p = mk('a.txt');
+    assert.equal(why(p, { roots: [path.join(root, 'nope')], maxBytes: 100 }), 'outside the allowed folders');
+  });
+});

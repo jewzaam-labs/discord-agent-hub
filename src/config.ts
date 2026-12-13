@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_TRANSCRIBE } from './service/media.ts';
+import type { HubSettings } from './service/types.ts';
 
 export interface HubConfig {
   applicationId: string;
@@ -65,4 +67,132 @@ export function loadToken(dir: string = configDir()): string {
   const token = parseToken(text);
   if (!token) throw new Error(`no DISCORD_BOT_TOKEN in ${path.join(dir, 'secrets.env')}`);
   return token;
+}
+
+// ---------- settings (optional keys in the same config.json) ----------
+export type LoadedSettings = HubSettings & { quotaFile?: string };
+
+type Obj = Record<string, unknown>;
+
+function section(root: Obj, key: string): Obj | undefined {
+  const v = root[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'object' || v === null || Array.isArray(v))
+    throw new Error(`config.json: "${key}" must be an object`);
+  return v as Obj;
+}
+
+function optStr(o: Obj | undefined, key: string, label: string): string | undefined {
+  const v = o?.[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !v.trim()) throw new Error(`config.json: "${label}" must be a non-empty string`);
+  return v;
+}
+
+function optPath(o: Obj | undefined, key: string, label: string): string | undefined {
+  const v = optStr(o, key, label);
+  if (v !== undefined && !path.isAbsolute(v)) throw new Error(`config.json: "${label}" must be an absolute path`);
+  return v;
+}
+
+function optInt(o: Obj | undefined, key: string, label: string, min: number, max: number): number | undefined {
+  const v = o?.[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max)
+    throw new Error(`config.json: "${label}" must be an integer ${min}..${max}`);
+  return v;
+}
+
+function optUrl(o: Obj | undefined, key: string, label: string): string | undefined {
+  const v = optStr(o, key, label);
+  if (v === undefined) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error(`config.json: "${label}" must be a URL`);
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`config.json: "${label}" must be http(s)`);
+  return v;
+}
+
+/** Default folder of the runner repo: its config port is 8420. */
+export const DEFAULT_RUNNER_URL = 'http://127.0.0.1:8420';
+
+export function stateDirDefault(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  if (platform === 'win32')
+    return path.win32.join(env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local'), 'discord-agent-hub');
+  return path.posix.join(env.XDG_STATE_HOME || path.posix.join(home, '.local', 'state'), 'discord-agent-hub');
+}
+
+/** Reads the optional settings from config.json (missing file or keys: defaults); throws a named error on a bad value. */
+export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv = process.env): LoadedSettings {
+  let root: Obj = {};
+  try {
+    const raw: unknown = JSON.parse(stripBom(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')));
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+      throw new Error('config.json must be a JSON object');
+    root = raw as Obj;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  const board = section(root, 'board');
+  const runner = section(root, 'runner');
+  const drop = section(root, 'drop');
+  const win = process.platform === 'win32';
+  const home = os.homedir();
+
+  const tlsCert = optPath(board, 'tlsCert', 'board.tlsCert');
+  const tlsKey = optPath(board, 'tlsKey', 'board.tlsKey');
+  const origin = optUrl(board, 'origin', 'board.origin');
+  const tokenFile = optPath(runner, 'tokenFile', 'runner.tokenFile');
+
+  let dropOut: HubSettings['drop'];
+  if (drop) {
+    const url = optUrl(drop, 'url', 'drop.url');
+    const secretFile = optPath(drop, 'secretFile', 'drop.secretFile');
+    if (!url || !secretFile) throw new Error('config.json: "drop" needs "url" and "secretFile"');
+    const folderRoot = optPath(drop, 'folderRoot', 'drop.folderRoot');
+    dropOut = { url, secretFile, ...(folderRoot ? { folderRoot } : {}) };
+  }
+
+  const tc = root.transcribeCommand;
+  if (tc !== undefined && (!Array.isArray(tc) || !tc.length || tc.some((x) => typeof x !== 'string')))
+    throw new Error('config.json: "transcribeCommand" must be a non-empty array of strings');
+
+  const sourceRoot = optPath(root, 'sourceRoot', 'sourceRoot') ?? path.join(home, 'source');
+  let fileRoots = [sourceRoot, os.tmpdir()];
+  const fr = root.fileRoots;
+  if (fr !== undefined) {
+    if (!Array.isArray(fr) || fr.some((x) => typeof x !== 'string' || !path.isAbsolute(x)))
+      throw new Error('config.json: "fileRoots" must be an array of absolute paths');
+    fileRoots = fr as string[];
+  }
+  const quotaFile = optPath(root, 'quotaFile', 'quotaFile');
+
+  return {
+    board: {
+      host: optStr(board, 'host', 'board.host') ?? '127.0.0.1',
+      port: optInt(board, 'port', 'board.port', 1, 65535) ?? 8443,
+      ...(tlsCert ? { tlsCert } : {}),
+      ...(tlsKey ? { tlsKey } : {}),
+      ...(origin ? { origin } : {}),
+    },
+    runner: { url: optUrl(runner, 'url', 'runner.url') ?? DEFAULT_RUNNER_URL, ...(tokenFile ? { tokenFile } : {}) },
+    ...(dropOut ? { drop: dropOut } : {}),
+    transcribeCommand: (tc as string[] | undefined) ?? DEFAULT_TRANSCRIBE,
+    quarantineRoot:
+      optPath(root, 'quarantineRoot', 'quarantineRoot') ?? (win ? 'C:\\quarantine' : path.join(home, 'quarantine')),
+    sourceRoot,
+    fileRoots,
+    stateDir: optPath(root, 'stateDir', 'stateDir') ?? stateDirDefault(env),
+    maxLiveSessions: optInt(root, 'maxLiveSessions', 'maxLiveSessions', 1, 1000) ?? 2,
+    githubUser: optStr(root, 'githubUser', 'githubUser') ?? 'jewzaam',
+    agentUser: optStr(root, 'agentUser', 'agentUser') ?? 'thelenorith',
+    ...(quotaFile ? { quotaFile } : {}),
+  };
 }

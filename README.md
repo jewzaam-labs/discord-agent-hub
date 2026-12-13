@@ -8,13 +8,11 @@ The hub for Claude Code agent sessions: a browser board, a state and command ser
 ## Documentation
 
 - **[Discord bot setup](docs/setup/discord-bot.md)** — create the bot, invite it, store the token, check the setup
+- **[Operations](docs/operations.md)** — install, configure, run the hub and the drop endpoint, dev mode, troubleshooting
 
 ## Overview
 
-Early baseline. What exists today:
-
-- Configuration loading (`config.json` and `secrets.env` in the per-user config folder)
-- `npm run check:discord`: a read-only check that the bot, server, main channel and permissions are set up correctly
+v1: Discord adapter (threads, polls, voice, files), command and state service (sessions, schedules, to-dos, PR chips, rules delivery), browser board served over HTTPS with Discord-approved sign-in, and a separate drop endpoint for large files.
 
 The session runtime lives in [discord-agent-runner](https://github.com/jewzaam-labs/discord-agent-runner).
 
@@ -32,6 +30,9 @@ Then follow [Discord bot setup](docs/setup/discord-bot.md).
 
 ```bash
 npm run check:discord
+node src/main.ts --dev-insecure-loopback --fake-runner --no-discord   # board on http://127.0.0.1:8443, development only
+node src/main.ts                                                       # production: needs board.tlsCert/tlsKey
+node src/drop/main.ts [drop.json]                                      # drop endpoint (Pi)
 ```
 
 ## Development

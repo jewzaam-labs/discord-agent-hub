@@ -1,0 +1,113 @@
+// Outgoing file attachments. Paths come from the service (model output, steerable by untrusted content), so every path is checked again here:
+// allowlisted roots, extension allowlist, secret-looking names and folders denied, size and count caps, symlinks resolved first.
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const EXT = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.txt',
+  '.md',
+  '.log',
+  '.csv',
+  '.json',
+  '.pdf',
+  '.zip',
+  '.mp4',
+]);
+const DENY_DIR = /(^|[\\/])(\.ssh|\.gnupg|\.git|\.claude|channels|node_modules)([\\/]|$)/i;
+const DENY_NAME = new RegExp(
+  [
+    'secret',
+    'token',
+    'passw',
+    'credential',
+    'id_rsa',
+    'id_ed25519',
+    'rustdesk',
+    '\\.env\\b',
+    '\\.pem$',
+    '\\.key$',
+    '\\.pfx$',
+    '\\.npmrc$',
+    '\\.netrc$',
+    'config\\.json$',
+  ].join('|'),
+  'i',
+);
+export const MAX_FILES = 10;
+export const MAX_REQUEST_BYTES = 25 * 1024 * 1024; // Discord's request cap for bots
+
+export interface FileOptions {
+  roots: string[];
+  maxBytes: number; // per file
+  maxTotalBytes?: number; // per message
+  deny?: string[];
+}
+export interface Validated {
+  ok: { path: string; name: string; size: number }[];
+  rejected: { path: string; reason: string }[];
+}
+
+const win = process.platform === 'win32';
+const norm = (p: string): string => (win ? p.toLowerCase() : p);
+const inside = (root: string, p: string): boolean => {
+  const r = path.relative(norm(root), norm(p));
+  return !!r && !r.startsWith('..') && !path.isAbsolute(r);
+};
+const mb = (n: number): string => (n / 1048576).toFixed(n % 1048576 ? 1 : 0);
+
+export function validate(requested: string[], o: FileOptions): Validated {
+  const ok: Validated['ok'] = [];
+  const rejected: Validated['rejected'] = [];
+  const total = o.maxTotalBytes ?? MAX_REQUEST_BYTES;
+  let sum = 0;
+  const realRoots = o.roots.map((r) => {
+    try {
+      return fs.realpathSync(r);
+    } catch {
+      return r;
+    }
+  });
+  for (const p of requested) {
+    const no = (reason: string): number => rejected.push({ path: p, reason });
+    if (ok.length >= MAX_FILES) {
+      no(`more than ${MAX_FILES} files`);
+      continue;
+    }
+    if (!path.isAbsolute(p)) {
+      no('path must be absolute');
+      continue;
+    }
+    let real: string;
+    let st: fs.Stats;
+    try {
+      real = fs.realpathSync(p);
+      st = fs.statSync(real);
+    } catch {
+      no('file not found');
+      continue;
+    }
+    const ext = path.extname(real).toLowerCase();
+    if (!st.isFile()) no('not a file');
+    else if (!EXT.has(ext)) no(`type ${ext || '(none)'} not allowed`);
+    else if (!realRoots.some((r) => inside(r, real))) no('outside the allowed folders');
+    else if (
+      DENY_DIR.test(real) ||
+      DENY_NAME.test(path.basename(real)) ||
+      (o.deny ?? []).some((d) => d && norm(path.resolve(d)) === norm(real))
+    )
+      no('looks like a secret or system file');
+    else if (st.size > o.maxBytes) no(`larger than ${mb(o.maxBytes)} MB (goes to the drop)`);
+    else if (st.size === 0) no('empty file');
+    else if (sum + st.size > total) no(`message total over ${mb(total)} MB: send in a later message`);
+    else {
+      sum += st.size;
+      ok.push({ path: real, name: path.basename(real), size: st.size });
+    }
+  }
+  return { ok, rejected };
+}
