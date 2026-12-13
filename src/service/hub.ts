@@ -266,6 +266,7 @@ export class Hub implements HubApi {
       fire: (it, late) => this.fireScheduled(it, late),
       ready: (it) => (it.kind === 'remind' ? this.discordUp : this.runnerUp),
       onGiveUp: (it) => this.scheduleFailed(it),
+      log: (...a) => this.log(...a),
       onChange: () => this.publish(),
       save: (d) => {
         st.schedules = d;
@@ -1543,6 +1544,7 @@ export class Hub implements HubApi {
       await this.safe('schedule note', () => this.chat.say(tid, { text: note.slice(0, 1900) })); // context for the user; the session got the bare text
     } catch (e) {
       if (goneError(e)) return 'drop';
+      this.log('scheduled delivery failed', it.id, full(e));
       throw e;
     }
   }

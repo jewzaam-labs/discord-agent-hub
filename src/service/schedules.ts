@@ -13,6 +13,7 @@ export interface SchedulesOptions {
   fire: (it: ScheduleItem, late: boolean) => Promise<void | 'drop'>;
   /** false = the port this item needs is down: it waits (no retry is spent) and is looked at again later. */
   ready?: (it: ScheduleItem) => boolean;
+  log?: (...a: unknown[]) => void;
   onGiveUp?: (it: ScheduleItem) => Promise<void>;
   onChange?: (threadId: string) => void;
   save?: (data: { nextId: number; items: ScheduleItem[] }) => void;
@@ -164,8 +165,13 @@ export class Schedules {
           }
           try {
             await this.o.onGiveUp?.(it);
-          } catch {
-            /* the notice is best effort */
+          } catch (e) {
+            // the notice is best effort
+            this.o.log?.(
+              'schedule give-up notice failed',
+              it.id,
+              e instanceof Error ? (e.stack ?? e.message) : String(e),
+            );
           }
           it.status = 'failed';
           it.closedAt = this.clock.now();

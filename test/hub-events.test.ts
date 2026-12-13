@@ -521,6 +521,7 @@ test('schedules: a deleted thread drops the item; failures retry, then give up w
   h.clock.advance(60_000);
   await h.settle();
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'failed', 'kept visible, not deleted');
+  assert.ok(h.logs.some((l) => l[0] === 'scheduled delivery failed' && l[1] === 2 && /network/.test(String(l[2]))));
   assert.deepEqual(h.chat.said.at(-1), { target: id, text: '⚠ could not deliver scheduled #2 (flaky)', mention: true });
   const list = await say(h, id, '!schedules');
   assert.ok(list.kind === 'schedules' && list.items.length === 1);

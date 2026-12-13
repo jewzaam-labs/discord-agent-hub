@@ -175,6 +175,28 @@ test('a failing onGiveUp does not break the tick', async () => {
   assert.equal(s.all()[0]!.status, 'failed');
 });
 
+test('a failing onGiveUp is logged with the item id', async () => {
+  const logs: unknown[][] = [];
+  const { s, st } = make(
+    async () => {
+      throw new Error('x');
+    },
+    {
+      log: (...a: unknown[]) => void logs.push(a),
+      onGiveUp: async () => {
+        throw new Error('notice failed');
+      },
+    },
+  );
+  const id = s.add({ kind: 'session', threadId: 't', due: st.t, text: 'x' });
+  for (let i = 0; i < 3; i++) {
+    await s.tick();
+    st.t += 100_000;
+  }
+  assert.equal(logs[0]![1], id);
+  assert.match(String(logs[0]![2]), /notice failed/);
+});
+
 test('cancel keeps the item as cancelled, scoped by thread; restore reopens', () => {
   const { s, st } = make(ok);
   const id = s.add({ kind: 'remind', threadId: 't1', due: st.t + 60_000, text: 'x' });

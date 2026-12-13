@@ -45,6 +45,7 @@ export function sseParser(onData: (data: string, id: string | undefined) => void
     if (l === '') {
       if (data.length) onData(data.join('\n'), id);
       data = [];
+      size = 0; // the cap is per event
       return;
     }
     if (l.startsWith(':')) return;
