@@ -165,6 +165,7 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
     const url = optUrl(drop, 'url', 'drop.url', true);
     const secretFile = optPath(drop, 'secretFile', 'drop.secretFile');
     if (!url || !secretFile) throw new Error('config.json: "drop" needs "url" and "secretFile"');
+    if (!origin) throw new Error('config.json: "drop" needs "board.origin" (upload tokens carry an origin claim)');
     const folderRoot = optPath(drop, 'folderRoot', 'drop.folderRoot');
     dropOut = { url, secretFile, ...(folderRoot ? { folderRoot } : {}) };
   }

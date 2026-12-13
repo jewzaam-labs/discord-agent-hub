@@ -74,6 +74,7 @@ function tok(
     thread: o.thread ?? '111',
     folder: o.folder ?? 'My Thread',
     file: { name: o.name ?? 'log.txt', size: o.size ?? b.length, sha256: o.sha ?? sha(b) },
+    origin: ORIGIN,
     now: clock,
   }).token;
 }
@@ -219,7 +220,7 @@ test('hash mismatch deletes the file', async () => {
 });
 
 test('token lacking size or hash is refused', async () => {
-  const t = signToken({ op: 'upload', thread: '1', folder: 'F', exp: clock + 1000, jti: 'q' }, secret);
+  const t = signToken({ op: 'upload', thread: '1', folder: 'F', exp: clock + 1000, jti: 'q', origin: ORIGIN }, secret);
   assert.equal((await upload(t, 'x')).status, 401);
 });
 
@@ -470,4 +471,28 @@ test('a read token mints one session cookie; replay is refused', async () => {
   const go = (): Promise<Response> => fetch(`${base}/session`, { method: 'POST', body, headers: { Origin: ORIGIN } });
   assert.equal((await go()).status, 200);
   assert.equal((await go()).status, 401);
+});
+
+test('an upload token without an origin claim is refused', async () => {
+  const body = 'x';
+  const t = issueDropToken({
+    secret,
+    url: base,
+    op: 'upload',
+    thread: '1',
+    folder: 'F',
+    file: { name: 'a', size: 1, sha256: sha(body) },
+    now: clock,
+  }).token;
+  assert.equal((await upload(t, body)).status, 403);
+});
+
+test('rate limit counts only requests that pass validation', async () => {
+  await stop();
+  mkRoot();
+  rate = { max: 1, windowMs: 60_000 };
+  await start();
+  assert.equal((await upload(tok('x'), 'xx')).status, 413); // size mismatch is refused before it counts
+  assert.equal((await upload(tok('x'), 'x')).status, 200); // the failed attempt did not use the slot
+  assert.equal((await upload(tok('x'), 'x')).status, 429);
 });

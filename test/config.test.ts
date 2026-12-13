@@ -133,6 +133,7 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ runner: { url: 'ftp://x' } }, /runner\.url/],
     [{ runner: { url: 'nope' } }, /runner\.url/],
     [{ drop: { url: 'https://d' } }, /"drop" needs/],
+    [{ drop: { url: 'https://d', secretFile: abs } }, /board\.origin/],
     [{ drop: { url: 'http://remote-host', secretFile: abs } }, /drop\.url.*https/],
     [{ board: { origin: 'http://remote-host' } }, /board\.origin.*https/],
     [{ transcribeCommand: [] }, /transcribeCommand/],

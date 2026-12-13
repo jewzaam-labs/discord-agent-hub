@@ -6,6 +6,7 @@ import type { ScheduleItem, TodoItem } from '../service/types.ts';
 export const V2 = 32768; // MessageFlags.IsComponentsV2: such a message carries no plain `content`
 export const LIMIT = 40; // Discord's cap on components per message, nested ones included
 export const SCHED_PREFIX = 'sched-cancel:';
+export const SCHED_RETRY_PREFIX = 'sched-retry:';
 export const TODO_PREFIX = 'todo-done:';
 
 export interface Comp {

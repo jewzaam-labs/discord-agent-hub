@@ -258,7 +258,7 @@ export class FakeClock {
 /** Records everything the hub does to Discord. */
 export class FakeChat implements ChatPort {
   threads: { id: string; title: string }[] = [];
-  said: { target: string; text: string; files?: string[]; mention?: boolean }[] = [];
+  said: { target: string; text: string; files?: string[]; mention?: boolean; skip?: number }[] = [];
   statuses: { threadId: string; name: string; state: SessionState; asking: boolean }[] = [];
   archived: string[] = [];
   asks: { threadId: string; q: Question }[] = [];
@@ -270,6 +270,8 @@ export class FakeChat implements ChatPort {
   failSayFiles: Error | null = null;
   /** Every say() rejects with this until cleared. */
   failSayAll: Error | null = null;
+  /** The next say() delivers this many chunks, then rejects with `sent` set (once). */
+  failSayAfter: number | null = null;
   failCreate: Error | null = null;
   /** The next setThreadStatus() rejects with this (once). */
   failStatus: Error | null = null;
@@ -291,8 +293,13 @@ export class FakeChat implements ChatPort {
   async archiveThread(threadId: string): Promise<void> {
     this.archived.push(threadId);
   }
-  async say(target: string, msg: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
+  async say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
     if (this.failSayAll) throw this.failSayAll;
+    if (this.failSayAfter !== null) {
+      const sent = this.failSayAfter;
+      this.failSayAfter = null;
+      throw Object.assign(new Error('partial'), { sent });
+    }
     if (this.failSay) {
       const e = this.failSay;
       this.failSay = null;

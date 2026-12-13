@@ -128,7 +128,32 @@ test('throwing retries with 30s*tries backoff, gives up after 3 tries', async ()
   await s.tick();
   assert.equal(calls, 3);
   assert.deepEqual(st.gaveUp, [id]);
-  assert.equal(s.all().length, 0);
+  assert.equal(s.all()[0]!.status, 'failed', 'kept visible, not deleted');
+  assert.equal(s.open().length, 0);
+  assert.equal(s.restore(id), true);
+  assert.equal(s.open()[0]!.tries, undefined);
+});
+
+test('an item whose port is down waits and spends no retry', async () => {
+  let up = false;
+  let calls = 0;
+  const { s, st } = make(
+    async () => {
+      calls++;
+    },
+    { ready: () => up },
+  );
+  s.add({ kind: 'remind', threadId: 't', due: st.t, text: 'x' });
+  for (let i = 0; i < 5; i++) {
+    await s.tick();
+    st.t += 100_000;
+  }
+  assert.equal(calls, 0);
+  assert.equal(s.open()[0]!.tries, undefined);
+  up = true;
+  await s.tick();
+  assert.equal(calls, 1);
+  assert.equal(s.all()[0]!.status, 'fired');
 });
 
 test('a failing onGiveUp does not break the tick', async () => {
@@ -147,7 +172,7 @@ test('a failing onGiveUp does not break the tick', async () => {
     await s.tick();
     st.t += 100_000;
   }
-  assert.equal(s.all().length, 0);
+  assert.equal(s.all()[0]!.status, 'failed');
 });
 
 test('cancel keeps the item as cancelled, scoped by thread; restore reopens', () => {

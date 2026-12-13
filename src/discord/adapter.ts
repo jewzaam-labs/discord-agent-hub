@@ -23,6 +23,7 @@ import {
   pruneList,
   scheduleSection,
   SCHED_PREFIX,
+  SCHED_RETRY_PREFIX,
   textBlock,
   TODO_PREFIX,
   todoSection,
@@ -419,18 +420,31 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     return th.id;
   }
 
-  // The rename is queued, not awaited: Discord limits thread renames and the service must not wait for the limit. Errors are logged;
-  // the next status change retries because it compares against the thread's current name.
+  // Renames to one thread are coalesced: while one waits in the queue (Discord limits renames), later calls update its wanted name and
+  // share its promise. A failure rejects every caller, so the hub does not record a name that never reached Discord.
+  private renames = new Map<string, { want: string; promise: Promise<void> }>();
   setThreadStatus(threadId: string, s: { name: string; state: SessionState; asking: boolean }): Promise<void> {
     const want = ((s.asking ? '⏳ ' : '') + STATE_ICON[s.state] + ' ' + s.name.replace(PREFIX_RE, '')).slice(0, 100);
-    this.chain('r' + threadId, async () => {
-      const ch = await this.channel(threadId);
-      if (ch.archived) return; // a rename must not un-archive a closed thread
-      if (ch.name !== want) await ch.setName?.(want);
-    }).catch((e) => {
-      if (!isGone(e)) this.log('rename', threadId, msgOf(e));
+    const queued = this.renames.get(threadId);
+    if (queued) {
+      queued.want = want;
+      return queued.promise;
+    }
+    const q = { want, promise: Promise.resolve() };
+    q.promise = this.chain('r' + threadId, async () => {
+      this.renames.delete(threadId);
+      try {
+        const ch = await this.channel(threadId);
+        if (ch.archived) return; // a rename must not un-archive a closed thread
+        if (ch.name !== q.want) await ch.setName?.(q.want);
+      } catch (e) {
+        if (isGone(e)) return;
+        this.log('rename', threadId, msgOf(e));
+        throw e;
+      }
     });
-    return Promise.resolve();
+    this.renames.set(threadId, q);
+    return q.promise;
   }
 
   async archiveThread(threadId: string): Promise<void> {
@@ -444,11 +458,15 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.drop(threadId);
   }
 
-  say(target: string, msg: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
+  say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
     return this.chain('o' + target, () => this.post(target, msg));
   }
 
-  private async post(target: string, m: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
+  // m.skip: chunks a failed earlier attempt already delivered. A failure carries `sent` (chunks delivered so far, skipped ones included).
+  private async post(
+    target: string,
+    m: { text: string; files?: string[]; mention?: boolean; skip?: number },
+  ): Promise<void> {
     const ch = await this.channel(target);
     const uid = this.cfg.userId;
     const notes: string[] = [];
@@ -482,17 +500,23 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     if (!parts.length && attach.length) parts.push('​');
     const allowedMentions = m.mention ? { users: [uid] } : { parse: [] };
     for (const [i, content] of parts.entries()) {
+      if (i < (m.skip ?? 0)) continue;
       const o: SendOptions = { content, allowedMentions };
       if (i === parts.length - 1 && attach.length) o.files = attach.map((f) => ({ attachment: f.data, name: f.name }));
       try {
-        await ch.send(o);
+        try {
+          await ch.send(o);
+        } catch (e) {
+          if (!o.files) throw e;
+          this.log('attach failed', msgOf(e)); // Discord refused the upload: still deliver the text
+          await ch.send({
+            content: `${content}
+(files could not be uploaded: ${msgOf(e).slice(0, 200)})`.slice(0, 2000),
+            allowedMentions,
+          });
+        }
       } catch (e) {
-        if (!o.files) throw e;
-        this.log('attach failed', msgOf(e)); // Discord refused the upload: still deliver the text
-        await ch.send({
-          content: `${content}\n(files could not be uploaded: ${msgOf(e).slice(0, 200)})`.slice(0, 2000),
-          allowedMentions,
-        });
+        throw Object.assign(e instanceof Error ? e : new Error(msgOf(e)), { sent: i });
       }
     }
   }
@@ -517,7 +541,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         const now = this.clock.now();
         msgs = listMessages(
           groupBy(
-            r.items.filter((i) => i.status === 'open'),
+            r.items.filter((i) => i.status === 'open' || i.status === 'failed'),
             r.byThread,
           ),
           (it) => scheduleSection(it, now),
@@ -707,12 +731,17 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         await i.deferUpdate();
         await this.auth?.resolve(rest.slice(0, k), { code: rest.slice(k + 1) });
       });
-    } else if (hub && (id.startsWith(SCHED_PREFIX) || id.startsWith(TODO_PREFIX))) {
-      const sched = id.startsWith(SCHED_PREFIX);
-      const n = Number(id.slice((sched ? SCHED_PREFIX : TODO_PREFIX).length));
+    } else if (
+      hub &&
+      (id.startsWith(SCHED_PREFIX) || id.startsWith(SCHED_RETRY_PREFIX) || id.startsWith(TODO_PREFIX))
+    ) {
+      const retry = id.startsWith(SCHED_RETRY_PREFIX);
+      const sched = retry || id.startsWith(SCHED_PREFIX);
+      const n = Number(id.slice((retry ? SCHED_RETRY_PREFIX : sched ? SCHED_PREFIX : TODO_PREFIX).length));
       if (!Number.isInteger(n)) return;
       run(async () => {
-        if (sched) hub.cancelSchedule(n);
+        if (retry) hub.restoreSchedule(n);
+        else if (sched) hub.cancelSchedule(n);
         else hub.setTodoDone(n, true);
         // the message is rebuilt without the pressed item (and any header left empty)
         const comps = (i.message?.components ?? []).map(

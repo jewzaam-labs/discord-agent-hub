@@ -93,7 +93,7 @@ export interface ScheduleItem {
   threadId: string; // a thread id, or 'main'
   due: number; // ms epoch
   text: string;
-  status: 'open' | 'fired' | 'cancelled';
+  status: 'open' | 'fired' | 'cancelled' | 'failed'; // failed: out of retries, kept until restored or cancelled
   closedAt?: number; // ms epoch; set when fired or cancelled (kept one hour for the "Show last hour" list)
   tries?: number;
 }
@@ -170,7 +170,8 @@ export interface ChatPort {
   setThreadStatus(threadId: string, s: { name: string; state: SessionState; asking: boolean }): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
   /** Posts to a thread or to 'main'. mention: ping the owner. files: absolute paths to attach. */
-  say(target: string, msg: { text: string; files?: string[]; mention?: boolean }): Promise<void>;
+  /** `skip`: leading chunks a failed attempt already delivered. A rejection may carry `sent`, the chunks delivered so far. */
+  say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void>;
   /** Shows an open question (poll or buttons). The user's answer arrives through service.answer(). */
   ask(threadId: string, q: Question): Promise<void>;
   cancelAsk(threadId: string): Promise<void>;

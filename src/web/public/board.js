@@ -242,19 +242,21 @@ function popBody(title, items, row) {
 }
 function schedPop() {
   const items = state.schedules
-    .filter((x) => x.status === 'open' || hist)
+    .filter((x) => x.status === 'open' || x.status === 'failed' || hist)
     .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || a.due - b.due);
   return popBody('Schedules', items, (it) => {
     const open = it.status === 'open';
     const row = h('div', 'sch' + (open ? '' : ' dim'));
     let actEl;
     if (open) actEl = on(h('span', 'x', '✕ Cancel'), 'click', () => act('/api/schedule/' + it.id + '/cancel'));
-    else if (it.status === 'cancelled')
-      actEl = on(h('span', 'rs', '↺ Restore'), 'click', () => act('/api/schedule/' + it.id + '/restore'));
+    else if (it.status === 'cancelled' || it.status === 'failed')
+      actEl = on(h('span', 'rs', it.status === 'failed' ? '↺ Retry' : '↺ Restore'), 'click', () =>
+        act('/api/schedule/' + it.id + '/restore'),
+      );
     else actEl = h('span', 'x invis', '·');
     const tm = h('span', open ? 'tm' : 'tm dim');
-    const icon = h('span', '', open ? '⏰' : it.status === 'fired' ? '✅' : '✕');
-    if (it.status === 'cancelled') icon.className = 'redx';
+    const icon = h('span', '', open ? '⏰' : it.status === 'fired' ? '✅' : it.status === 'failed' ? '⚠' : '✕');
+    if (it.status === 'cancelled' || it.status === 'failed') icon.className = 'redx';
     tm.append(icon, h('i'), h('i'));
     if (open) tm.dataset.due = String(it.due);
     else tm.dataset.since = String(it.closedAt || it.due);

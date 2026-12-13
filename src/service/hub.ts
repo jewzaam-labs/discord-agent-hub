@@ -206,7 +206,7 @@ export class Hub implements HubApi {
   private bg = new Set<Promise<unknown>>();
   private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
-  private pendingFinals = new Map<string, { text: string; mention: boolean }[]>(); // final replies Discord refused
+  private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
@@ -264,6 +264,7 @@ export class Hub implements HubApi {
       items: st.schedules.items,
       nextId: st.schedules.nextId,
       fire: (it, late) => this.fireScheduled(it, late),
+      ready: (it) => (it.kind === 'remind' ? this.discordUp : this.runnerUp),
       onGiveUp: (it) => this.scheduleFailed(it),
       onChange: () => this.publish(),
       save: (d) => {
@@ -291,6 +292,7 @@ export class Hub implements HubApi {
     if (this.discordUp === up) return;
     this.discordUp = up;
     if (up && this.pendingFinals.size) this.track(this.repostFinals());
+    if (up) this.track(this.schedules.tick()); // items that waited for Discord
     this.publish();
   }
 
@@ -459,6 +461,7 @@ export class Hub implements HubApi {
   private setRunnerUp(up: boolean): void {
     if (this.runnerUp === up) return;
     this.runnerUp = up;
+    if (up) this.track(this.schedules.tick()); // items that waited for the runner
     this.publish();
   }
 
@@ -635,14 +638,23 @@ export class Hub implements HubApi {
     const quiet = this.ackPending.has(id) && /^\s*Rules updated/i.test(body); // the one-line acknowledgement of a rules notice does not need a ping
     const out = [body, ...lines].filter(Boolean).join('\n') || (attach.length ? '📎' : '(empty reply)');
     this.addChat({ threadId: id, role: 'assistant', text: out, ...(chatFiles.length ? { files: chatFiles } : {}) });
+    let sent = 0; // chunks already delivered: a retry resumes after them instead of repeating them
     try {
+      const say = async (m: { text: string; files?: string[]; mention: boolean }): Promise<void> => {
+        try {
+          await this.chat.say(id, { ...m, ...(sent ? { skip: sent } : {}) });
+        } catch (e) {
+          sent = Math.max(sent, (e as { sent?: number }).sent ?? 0);
+          throw e;
+        }
+      };
       const post = async (): Promise<void> => {
         try {
-          await this.chat.say(id, { text: out, files: attach.map((f) => f.path), mention: !quiet });
+          await say({ text: out, files: attach.map((f) => f.path), mention: !quiet });
         } catch (e) {
           if (!attach.length) throw e;
           this.log('attach failed', full(e)); // Discord refused the upload: still deliver the text
-          await this.chat.say(id, {
+          await say({
             text: `${out}
 (files could not be uploaded)`,
             mention: !quiet,
@@ -670,6 +682,7 @@ export class Hub implements HubApi {
 (files could not be uploaded)`
           : out,
         mention: !quiet,
+        ...(sent ? { skip: sent } : {}),
       });
       this.pendingFinals.set(id, q);
     } finally {
@@ -686,6 +699,8 @@ export class Hub implements HubApi {
         }
         this.pendingFinals.delete(id);
       } catch (e) {
+        const n = (e as { sent?: number }).sent;
+        if (n && q[0]) q[0].skip = Math.max(q[0].skip ?? 0, n);
         this.log('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
       }
     }
@@ -1405,7 +1420,7 @@ export class Hub implements HubApi {
   private scheduleCmd(tid: string, name: 'in' | 'at' | 'remind' | 'schedules' | 'cancel', arg: string): CommandResult {
     const main = tid === 'main';
     if (name === 'schedules') {
-      const items = this.schedules.open(main ? undefined : tid);
+      const items = [...this.schedules.open(main ? undefined : tid), ...this.schedules.failed(main ? undefined : tid)];
       if (!items.length) return text(main ? 'Nothing scheduled.' : 'Nothing scheduled here.');
       return { kind: 'schedules', scope: tid, items, byThread: main };
     }
