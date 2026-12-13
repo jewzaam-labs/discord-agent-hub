@@ -311,3 +311,14 @@ test('sseParser: oversize line or event throws', () => {
     for (let i = 0; i < 5; i++) feed(big);
   });
 });
+
+test('sseParser: the size cap is per event, not cumulative', () => {
+  const out: string[] = [];
+  const feed = sseParser((d) => out.push(d));
+  const ev = `data: ${'z'.repeat(1000)}\n\n`;
+  for (let i = 0; i < 5000; i++) feed(ev); // 5 MB total, over SSE_MAX
+  assert.equal(out.length, 5000);
+  assert.throws(() => {
+    for (let i = 0; i < 5; i++) feed(`data: ${'y'.repeat(1024 * 1024)}\n`);
+  });
+});

@@ -269,9 +269,19 @@ describe('DiscordAdapter', () => {
       assert.notEqual(i.attachments![0], i.attachments![1]); // same name never overwrites
       assert.match(
         i.text,
-        /^look\n\[attachment: evil name\.txt, text\/plain, 4 bytes, saved UNOPENED to .*hub-\d+\/evil name\.txt/,
+        /^look\n\[attachment: \.\.\/\.\.\/evil name\.txt, text\/plain, 4 bytes, saved UNOPENED to .*hub-\d+\/evil name\.txt/,
       );
       assert.ok(fs.existsSync(i.attachments![0]!));
+    });
+
+    it('escapes markup in the attachment name shown to the agent', async () => {
+      d.say(th, '', {
+        attachments: [{ name: 'x](http://evil) [y.txt', url: 'https://cdn/a', contentType: 'text/plain', size: 4 }],
+      });
+      await a.idle();
+      assert.ok(
+        hub.got[0]!.text.startsWith('[attachment: x  http:/ /evil   y.txt, text/plain, 4 bytes, saved UNOPENED'),
+      );
     });
 
     it('a failed download is reported and described as not saved', async () => {
@@ -1000,6 +1010,11 @@ describe('DiscordAdapter', () => {
       d.emit('shardResume', 0);
       d.emit('clientReady');
       assert.deepEqual(hub.up, [false, true, true]);
+    });
+
+    it('shardReady marks Discord up', () => {
+      d.emit('shardReady', 0);
+      assert.deepEqual(hub.up, [true]);
     });
 
     it('logs disconnects and errors only', () => {

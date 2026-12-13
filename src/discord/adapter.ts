@@ -238,6 +238,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       this.hub?.setDiscordUp(true);
     });
     c.on('clientReady', () => this.hub?.setDiscordUp(true));
+    c.on('shardReady', () => this.hub?.setDiscordUp(true));
   }
 
   /** Resolves when all queued work has finished (tests, shutdown). */
@@ -364,7 +365,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         continue;
       }
       const type = plain(a.contentType || 'unknown type', 60);
-      const info = `${name}, ${type}, ${a.size} bytes`;
+      const info = `${plain(a.name || 'file', 120)}, ${type}, ${a.size} bytes`;
       try {
         if (a.size > MAX_ATTACH) throw new Error('file too large');
         const dir = media.quarantineDir(this.cfg.quarantineRoot, msg.id);
