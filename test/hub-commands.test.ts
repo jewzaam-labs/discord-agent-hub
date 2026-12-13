@@ -284,15 +284,18 @@ test('!close keeps the thread when the runner remove fails', async (t) => {
   assert.ok(h.logs.some((l) => l[0] === 'remove'));
 });
 
-test('!dump sends the router prompt unchanged and does not touch the sort key', async (t) => {
+test('!dump sends the router prompt with the configured paths and reviewer and does not touch the sort key', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
   const k = h.hub.snapshot().sessions[0]!.lastUserMessageAt;
   h.clock.advance(1000);
   assert.deepEqual(await say(h, id, '!dump'), { kind: 'none' });
-  assert.equal(h.runner.sent[0]!.text, DUMP_PROMPT);
-  assert.match(DUMP_PROMPT, /^The owner sent !dump: persist all context/);
+  const sent = h.runner.sent[0]!.text;
+  assert.match(sent, /^The owner sent !dump: persist all context/);
+  assert.doesNotMatch(sent, /{(memory|registry|source|reviewer)}/, 'every placeholder is filled');
+  assert.match(sent, /gh pr create --reviewer owner./);
+  assert.match(DUMP_PROMPT, /{memory}/);
   assert.equal(h.hub.snapshot().sessions[0]!.lastUserMessageAt, k);
 });
 

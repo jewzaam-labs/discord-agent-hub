@@ -88,32 +88,28 @@ const WEB_COMMANDS = new Set([
 const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 
-// Ported unchanged from the router's dump.js.
+// Ported from the router's dump.js; machine paths and accounts are filled in from the settings by dumpPrompt().
 export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
 1. Run the dump skill.
-2. Record non-obvious facts, decisions and gotchas in the shared memory repo: C:/Users/thele/source/memory/scripts/memory.ps1 add "<title>" "<body>" -Kind <fact|decision|gotcha|preference>, then run C:/Users/thele/source/memory/scripts/memory.ps1 sync (commits all notes and pushes them to the memory remote; report if it says FAILED).
+2. Record non-obvious facts, decisions and gotchas in the shared memory repo: {memory} add "<title>" "<body>" -Kind <fact|decision|gotcha|preference>, then run {memory} sync (commits all notes and pushes them to the memory remote; report if it says FAILED).
 3. Update .agent/NEXT.md and STATUS.md of every project you touched so a fresh session can resume.
-4. If knowledgebase or standards (C:/Users/thele/source/knowledgebase, .../standards) gained changes: check _claude/tools/registry.ps1 list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (Conventional Commits, Assisted-by footer), push to remote fork (thelenorith), and open a PR against the upstream default branch with: gh pr create --reviewer jewzaam. If the reviewer request is refused, say so. Never push to the upstream origin.
+4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (Conventional Commits, Assisted-by footer), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
 
 /**
- * The dump prompt with script locations: an explicit memoryScript/registryScript wins, else
- * <sourceRoot>/memory/scripts/memory.ps1 and <sourceRoot>/_claude/tools/registry.ps1 when those files exist,
- * else the ported text (C:/Users/thele/source/...). Backslashes become slashes.
+ * The dump prompt for these settings: an explicit memoryScript/registryScript wins, else the conventional
+ * <sourceRoot>/memory/scripts/memory.ps1 and <sourceRoot>/_claude/tools/registry.ps1. githubUser becomes the PR reviewer.
+ * Backslashes become slashes.
  */
-export function dumpPrompt(o: { memoryScript?: string; registryScript?: string; sourceRoot?: string } = {}): string {
+export function dumpPrompt(
+  o: { memoryScript?: string; registryScript?: string; sourceRoot?: string; githubUser?: string } = {},
+): string {
   const fwd = (p: string): string => p.replaceAll('\\', '/');
-  const found = (rel: string): string | undefined => {
-    if (!o.sourceRoot) return undefined;
-    const f = path.join(o.sourceRoot, rel);
-    return fs.existsSync(f) ? f : undefined;
-  };
-  const mem = o.memoryScript ?? found('memory/scripts/memory.ps1');
-  const reg = o.registryScript ?? found('_claude/tools/registry.ps1');
-  let p = DUMP_PROMPT;
-  if (mem) p = p.replaceAll('C:/Users/thele/source/memory/scripts/memory.ps1', fwd(mem));
-  if (reg) p = p.replaceAll('_claude/tools/registry.ps1', fwd(reg));
-  return p;
+  const src = fwd(o.sourceRoot ?? path.join(os.homedir(), 'source'));
+  return DUMP_PROMPT.replaceAll('{memory}', fwd(o.memoryScript ?? `${src}/memory/scripts/memory.ps1`))
+    .replaceAll('{registry}', fwd(o.registryScript ?? `${src}/_claude/tools/registry.ps1`))
+    .replaceAll('{source}', src)
+    .replaceAll('{reviewer}', o.githubUser ? ` --reviewer ${o.githubUser}` : '');
 }
 
 const fileHint = (roots: string[]): string =>
@@ -1382,9 +1378,18 @@ export class Hub implements HubApi {
     const scriptsDir = this.reviewScriptsDir().replace(/\\/g, '/');
     // raw: the skill invocation must be the first characters of the message
     await this.toSession(meta, review.startMessage(r, co.base), { raw: true, typing: true });
-    await this.toSession(meta, review.postMessage(r, { scriptsDir, poster: this.posterPath(), sha: co.sha }), {
-      raw: true,
-    });
+    await this.toSession(
+      meta,
+      review.postMessage(r, {
+        scriptsDir,
+        poster: this.posterPath(),
+        sha: co.sha,
+        onBehalfOf: this.settings.githubUser,
+      }),
+      {
+        raw: true,
+      },
+    );
   }
 
   private async reviewCmd(arg: string): Promise<string> {
@@ -1696,10 +1701,11 @@ export class Hub implements HubApi {
 
   private async approvedGreen(p: RawPr): Promise<void> {
     // Only the agent account's PRs are merged by a session; anyone else's PR is the user's call.
-    if (String(p.author ?? '').toLowerCase() !== this.settings.agentUser.toLowerCase()) {
+    const agent = this.settings.agentUser ?? ''; // the feed only runs when it is set
+    if (!agent || String(p.author ?? '').toLowerCase() !== agent.toLowerCase()) {
       await this.notify(
         'main',
-        `PR ${p.url} is approved and all required checks are green, but it is not authored by ${this.settings.agentUser}. Merge it yourself.`,
+        `PR ${p.url} is approved and all required checks are green, but it is not authored by ${agent || 'the agent account'}. Merge it yourself.`,
         true,
       );
       return;

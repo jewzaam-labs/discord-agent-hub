@@ -474,9 +474,26 @@ test('ghFetch: one gh api graphql call, dedups, validates logins, surfaces error
       timedOut: false,
     };
   };
-  const out = await ghFetch({ githubUser: 'jewzaam', agentUser: 'thelenorith', run });
+  const out = await ghFetch({
+    githubUser: 'jewzaam',
+    agentUser: 'thelenorith',
+    owners: ['jewzaam', 'jewzaam-labs', 'thelenorith'],
+    run,
+  });
   assert.deepEqual(out.map((p) => `${p.repo}#${p.number}`).sort(), ['jewzaam-labs/hub#7', 'thelenorith/x#9']);
   assert.equal(calls.length, 1);
+  // without owners only the two identities are searched
+  calls.length = 0;
+  await ghFetch({ githubUser: 'u', agentUser: 'a', run });
+  assert.ok(!(calls[0]?.args.at(-1) ?? '').includes('user:jewzaam'));
+  assert.ok((calls[0]?.args.at(-1) ?? '').includes('user:u ') && (calls[0]?.args.at(-1) ?? '').includes('user:a '));
+  calls.length = 0;
+  await ghFetch({
+    githubUser: 'jewzaam',
+    agentUser: 'thelenorith',
+    owners: ['jewzaam', 'jewzaam-labs', 'thelenorith'],
+    run,
+  });
   assert.equal(calls[0]?.cmd, 'gh');
   const q = calls[0]?.args.at(-1) ?? '';
   assert.deepEqual(calls[0]?.args.slice(0, 3), ['api', 'graphql', '-f']);

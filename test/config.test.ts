@@ -13,7 +13,7 @@ import {
   parseToken,
   stateDirDefault,
 } from '../src/config.ts';
-import { DEFAULT_TRANSCRIBE } from '../src/service/media.ts';
+import { transcribeDefault } from '../src/service/media.ts';
 
 const ids = {
   applicationId: '1'.repeat(18),
@@ -80,10 +80,13 @@ test('loadSettings: defaults with no file or only the IDs', () => {
       assert.deepEqual(s.board, { host: '127.0.0.1', port: 8443 });
       assert.deepEqual(s.runner, { url: 'http://127.0.0.1:8420' });
       assert.equal(s.drop, undefined);
-      assert.deepEqual(s.transcribeCommand, DEFAULT_TRANSCRIBE);
+      assert.deepEqual(s.transcribeCommand, transcribeDefault(s.sourceRoot));
+      assert.ok(!s.transcribeCommand.some((a) => a.includes('{source}')));
       assert.equal(s.maxLiveSessions, 2);
-      assert.equal(s.githubUser, 'jewzaam');
-      assert.equal(s.agentUser, 'thelenorith');
+      // no personal defaults: without both identities the PR feed is off
+      assert.equal(s.githubUser, undefined);
+      assert.equal(s.agentUser, undefined);
+      assert.deepEqual(s.prOwners, []);
       assert.equal(s.quotaFile, undefined);
       assert.deepEqual(s.fileRoots, [path.join(s.stateDir, 'out')]);
       assert.equal(s.sourceRoot, path.join(os.homedir(), 'source'));
@@ -114,12 +117,20 @@ test('loadSettings: every key is read', () => {
     maxLiveSessions: 4,
     githubUser: 'a',
     agentUser: 'b',
+    prOwners: ['a', 'b-org'],
     quotaFile: abs,
   };
   withDir({ ...ids, board, runner, drop, ...rest }, (dir) => {
     const s = loadSettings(dir);
     assert.deepEqual(s, { board, runner, drop, ...rest });
   });
+});
+
+test('loadSettings: prOwners defaults to the configured identities', () => {
+  withDir({ ...ids, githubUser: 'u', agentUser: 'a' }, (dir) =>
+    assert.deepEqual(loadSettings(dir).prOwners, ['u', 'a']),
+  );
+  withDir({ ...ids, githubUser: 'u' }, (dir) => assert.deepEqual(loadSettings(dir).prOwners, ['u']));
 });
 
 test('loadSettings rejects bad values naming the key', () => {
@@ -143,6 +154,8 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ stateDir: 'rel' }, /stateDir/],
     [{ maxLiveSessions: 0 }, /maxLiveSessions/],
     [{ githubUser: 3 }, /githubUser/],
+    [{ prOwners: 'a' }, /prOwners/],
+    [{ prOwners: ['x" OR'] }, /prOwners/],
     [[], /JSON object/],
   ];
   for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));

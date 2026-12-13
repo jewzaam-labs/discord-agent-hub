@@ -361,6 +361,7 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     maxLiveSessions: 3,
     githubUser: 'owner',
     agentUser: 'agent',
+    prOwners: ['owner', 'agent'],
     ...o.settings,
   };
   const runner = new FakeRunner();

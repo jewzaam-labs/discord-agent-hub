@@ -10,7 +10,7 @@ import { issueDropToken } from '../src/drop/client.ts';
 import { parseConfig } from '../src/drop/config.ts';
 import { createDropServer } from '../src/drop/server.ts';
 import { RunnerClient } from '../src/runner/client.ts';
-import { DEFAULT_TRANSCRIBE } from '../src/service/media.ts';
+import { DEFAULT_TRANSCRIBE, transcribeDefault } from '../src/service/media.ts';
 import { HubStore, StateVersionError, loadAnnounced } from '../src/service/state.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from '../src/util/store.ts';
 import { loadSettings } from '../src/config.ts';
@@ -59,7 +59,8 @@ test('C3: plain http runner url only on loopback (config and client)', () => {
 
 test('I3: DEFAULT_TRANSCRIBE has no control characters', () => {
   assert.ok(DEFAULT_TRANSCRIBE.every((a) => !/[\u0000-\u001f]/.test(a)));
-  assert.ok(DEFAULT_TRANSCRIBE.includes('C:/Users/thele/source/_claude/tools/transcribe.ps1'));
+  // no machine path baked in: the script sits under the configured source root
+  assert.ok(transcribeDefault('C:\\src').includes('C:/src/_claude/tools/transcribe.ps1'));
 });
 
 test('C5: owner-only step no longer needs USERNAME (os.userInfo)', { skip: process.platform !== 'win32' }, () => {

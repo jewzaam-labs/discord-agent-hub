@@ -105,7 +105,10 @@ export const startMessage = (r: ReviewTarget, base: string): string =>
     : `/jewzaam-reviews:review${r.text ? ' ' + r.text : ''}`;
 
 // Second message: how to deliver. The session reads it while (or after) the review runs.
-export function postMessage(r: ReviewTarget, o: { scriptsDir: string; poster: string; sha?: string }): string {
+export function postMessage(
+  r: ReviewTarget,
+  o: { scriptsDir: string; poster: string; sha?: string; onBehalfOf?: string | undefined },
+): string {
   const label = reviewKey(r).replace(/\//g, '-');
   const pack = [
     `Then package the findings for the thread: run powershell -NoProfile -NonInteractive -File ${o.scriptsDir}/pack-findings.ps1 -Dir . -Label ${label}`,
@@ -122,7 +125,7 @@ export function postMessage(r: ReviewTarget, o: { scriptsDir: string; poster: st
       .join('\n');
   return [
     `Delivery for ${r.url}. When the review has finished, post its findings to the PR with:`,
-    `python "${o.poster}" --pr ${r.url}${o.sha ? ` --commit ${o.sha}` : ''} --on-behalf-of jewzaam --submit`,
+    `python "${o.poster}" --pr ${r.url}${o.sha ? ` --commit ${o.sha}` : ''}${o.onBehalfOf ? ` --on-behalf-of ${o.onBehalfOf}` : ''} --submit`,
     'Defaults: inline comments on the finding lines for critical and important findings; the review is always a plain comment and never requests changes. Suggestions are never posted. With no critical or important findings it still posts a review saying so (a clean result is information). Add `--min critical` to post critical only, `--dry-run` to preview. Run it once, from this folder, and report the PR review link.',
     pack,
     r.text

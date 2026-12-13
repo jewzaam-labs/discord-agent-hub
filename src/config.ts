@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_TRANSCRIBE } from './service/media.ts';
+import { transcribeDefault } from './service/media.ts';
 import type { HubSettings } from './service/types.ts';
 import { parseJsonFile } from './util/store.ts';
 
@@ -30,6 +30,7 @@ export function configDir(
 }
 
 // Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
+const GH_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
 /** Parses config.json. IDs must be strings of digits (they exceed JavaScript's safe integer range). */
@@ -195,6 +196,12 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
       }
   }
   const quotaFile = optPath(root, 'quotaFile', 'quotaFile');
+  const githubUser = optStr(root, 'githubUser', 'githubUser');
+  const agentUser = optStr(root, 'agentUser', 'agentUser');
+  const po = root.prOwners;
+  if (po !== undefined && (!Array.isArray(po) || po.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
+    throw new Error('config.json: "prOwners" must be an array of GitHub user or organization names');
+  const prOwners = (po as string[] | undefined) ?? [githubUser, agentUser].filter((x): x is string => !!x);
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
     (['reviewScriptsDir', 'claudePluginsFile', 'memoryScript', 'registryScript'] as const)
@@ -215,15 +222,16 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
       ...(tokenFile ? { tokenFile } : {}),
     },
     ...(dropOut ? { drop: dropOut } : {}),
-    transcribeCommand: (tc as string[] | undefined) ?? DEFAULT_TRANSCRIBE,
+    transcribeCommand: (tc as string[] | undefined) ?? transcribeDefault(sourceRoot),
     quarantineRoot:
       optPath(root, 'quarantineRoot', 'quarantineRoot') ?? (win ? 'C:\\quarantine' : path.join(home, 'quarantine')),
     sourceRoot,
     fileRoots,
     stateDir,
     maxLiveSessions: optInt(root, 'maxLiveSessions', 'maxLiveSessions', 1, 1000) ?? 2,
-    githubUser: optStr(root, 'githubUser', 'githubUser') ?? 'jewzaam',
-    agentUser: optStr(root, 'agentUser', 'agentUser') ?? 'thelenorith',
+    ...(githubUser ? { githubUser } : {}),
+    ...(agentUser ? { agentUser } : {}),
+    prOwners,
     ...ext,
     ...(quotaFile ? { quotaFile } : {}),
   };

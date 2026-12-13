@@ -67,7 +67,7 @@ test('reviewKey, threadTitle, startMessage', () => {
 test('postMessage: PR variant posts with the poster; repo variant posts nothing', () => {
   const o = { scriptsDir: 'C:/s', poster: 'C:/p/post-review.py' };
   const pr = parseReviewArg('https://github.com/o/r/pull/3 narrow to critical')!;
-  const m = postMessage(pr, { ...o, sha: SHA });
+  const m = postMessage(pr, { ...o, sha: SHA, onBehalfOf: 'jewzaam' });
   assert.ok(
     m.includes(
       `python "C:/p/post-review.py" --pr https://github.com/o/r/pull/3 --commit ${SHA} --on-behalf-of jewzaam --submit`,
@@ -76,6 +76,10 @@ test('postMessage: PR variant posts with the poster; repo variant posts nothing'
   assert.ok(m.includes('-Label o-r-pull-3') && m.includes('pack-findings.ps1') && m.includes('[[file:<path>]]'));
   assert.ok(m.includes('narrow to critical'));
   assert.ok(!postMessage(pr, o).includes('--commit'));
+  assert.ok(
+    !postMessage(pr, o).includes('--on-behalf-of'),
+    'no githubUser configured: posted as the gh account itself',
+  );
   const repo = postMessage(parseReviewArg('https://github.com/o/r')!, o);
   assert.ok(repo.includes('whole-repo review') && !repo.includes('post-review.py') && repo.includes('-Label o-r'));
 });

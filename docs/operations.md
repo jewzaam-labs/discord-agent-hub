@@ -8,19 +8,21 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 `config.json` holds the four Discord ids plus optional keys (all validated at start):
 
-| Key                                                       | Default                                                                                                                                                           |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `board.host` / `board.port`                               | `127.0.0.1` / `8443`                                                                                                                                              |
-| `board.tlsCert`, `board.tlsKey`, `board.origin`           | none; cert and key are required unless dev mode; `origin` is required unless dev mode and is the only Origin accepted on POSTs                                    |
-| `runner.url`, `runner.tokenFile`                          | `http://127.0.0.1:8420`, the runner's `token` file in its per-user config folder                                                                                  |
-| `drop.url`, `drop.secretFile`                             | none (large files then fall back to gzip or a note)                                                                                                               |
-| `transcribeCommand`                                       | the laptop's `transcribe.ps1` (argv, `{file}` placeholder)                                                                                                        |
-| `quarantineRoot`, `sourceRoot`, `stateDir`                | `C:\quarantine`, `~/source`, `%LOCALAPPDATA%\discord-agent-hub`                                                                                                   |
-| `fileRoots`                                               | `[<stateDir>/out]` only. `sourceRoot` and the temp folder are not included: list them explicitly to make their files attachable.                                  |
-| `maxLiveSessions`, `githubUser`, `agentUser`, `quotaFile` | 2, `jewzaam`, `thelenorith`, none (7-day quota hidden)                                                                                                            |
-| `reviewScriptsDir`                                        | the vendored `scripts/` folder (holds `pack-findings.ps1`; `!review` fails with a clear error if it is missing)                                                   |
-| `claudePluginsFile`                                       | `~/.claude/plugins/installed_plugins.json` (finds the review poster; missing: falls back to `<sourceRoot>/jewzaam-reviews`)                                       |
-| `memoryScript`, `registryScript`                          | `<sourceRoot>/memory/scripts/memory.ps1`, `<sourceRoot>/_claude/tools/registry.ps1` (named in the `!dump` prompt; when set here, `!dump` first checks they exist) |
+| Key                                             | Default                                                                                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `board.host` / `board.port`                     | `127.0.0.1` / `8443`                                                                                                                                                               |
+| `board.tlsCert`, `board.tlsKey`, `board.origin` | none; cert and key are required unless dev mode; `origin` is required unless dev mode and is the only Origin accepted on POSTs                                                     |
+| `runner.url`, `runner.tokenFile`                | `http://127.0.0.1:8420`, the runner's `token` file in its per-user config folder                                                                                                   |
+| `drop.url`, `drop.secretFile`                   | none (large files then fall back to gzip or a note)                                                                                                                                |
+| `transcribeCommand`                             | `powershell -File <sourceRoot>/_claude/tools/transcribe.ps1 -Path {file}` (argv, `{file}` placeholder)                                                                             |
+| `quarantineRoot`, `sourceRoot`, `stateDir`      | `C:quarantine` on Windows (the machine's download quarantine), `~/quarantine` elsewhere; `~/source`; `%LOCALAPPDATA%discord-agent-hub`                                             |
+| `fileRoots`                                     | `[<stateDir>/out]` only. `sourceRoot` and the temp folder are not included: list them explicitly to make their files attachable.                                                   |
+| `maxLiveSessions`, `quotaFile`                  | 2, none (7-day quota hidden)                                                                                                                                                       |
+| `githubUser`, `agentUser`                       | none. The PR feed runs only when both are set (startup prints a warning otherwise); `githubUser` is also the `--on-behalf-of` account for review posts and the `!dump` PR reviewer |
+| `prOwners`                                      | `[githubUser, agentUser]`: users or organizations searched for PRs (add organizations such as `jewzaam-labs` here)                                                                 |
+| `reviewScriptsDir`                              | the vendored `scripts/` folder (holds `pack-findings.ps1`; `!review` fails with a clear error if it is missing)                                                                    |
+| `claudePluginsFile`                             | `~/.claude/plugins/installed_plugins.json` (finds the review poster; missing: falls back to `<sourceRoot>/jewzaam-reviews`)                                                        |
+| `memoryScript`, `registryScript`                | `<sourceRoot>/memory/scripts/memory.ps1`, `<sourceRoot>/_claude/tools/registry.ps1` (named in the `!dump` prompt; when set here, `!dump` first checks they exist)                  |
 
 ## Run the hub
 

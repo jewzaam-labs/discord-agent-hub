@@ -50,9 +50,10 @@ const err = (...a: unknown[]) => console.error(...a);
 
 /** The PR feed with its remembered announcements and the late-bound merge signal. */
 export function makePrFeed(
-  settings: ReturnType<typeof loadSettings>,
+  settings: ReturnType<typeof loadSettings> & { githubUser: string; agentUser: string },
   hub: () => { onApprovedGreen(p: RawPr): void } | null,
-  fetch: () => Promise<RawPr[]> = () => ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser }),
+  fetch: () => Promise<RawPr[]> = () =>
+    ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners }),
   log: (what: string, detail: string) => void = () => {},
 ): PrFeed {
   return new PrFeed({
@@ -133,7 +134,13 @@ export async function start(
     const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
-    const prFeed = dev ? null : makePrFeed(settings, () => hubRef, undefined, err);
+    const { githubUser, agentUser } = settings;
+    if (!dev && !(githubUser && agentUser))
+      console.warn('PR feed off: set githubUser and agentUser in config.json to enable it');
+    const prFeed =
+      dev || !githubUser || !agentUser
+        ? null
+        : makePrFeed({ ...settings, githubUser, agentUser }, () => hubRef, undefined, err);
     const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
     const hub = new Hub({
       runner,

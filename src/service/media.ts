@@ -8,15 +8,18 @@ import type { Run } from './review.ts';
 
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
+// Default transcriber: the conventional script under the source root ({source} is filled by transcribeDefault).
 export const DEFAULT_TRANSCRIBE: string[] = [
   'powershell',
   '-NoProfile',
   '-NonInteractive',
   '-File',
-  'C:/Users/thele/source/_claude/tools/transcribe.ps1',
+  '{source}/_claude/tools/transcribe.ps1',
   '-Path',
   '{file}',
 ];
+export const transcribeDefault = (sourceRoot: string): string[] =>
+  DEFAULT_TRANSCRIBE.map((a) => a.replace('{source}', sourceRoot.replaceAll('\\', '/')));
 
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
