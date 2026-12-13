@@ -23,7 +23,10 @@ export const scheduleSection = (it: ScheduleItem, now: number): Comp => ({
       `**#${it.id}** ${fmtDue(it.due)} (in ${fmtCountdownText((it.due - now) / 1000)})\n${it.kind === 'remind' ? 'reminder' : 'session'}: ${it.text.slice(0, 80)}`,
     ),
   ],
-  accessory: { type: 2, style: 4, label: 'Cancel', custom_id: SCHED_PREFIX + it.id },
+  accessory:
+    it.status === 'failed'
+      ? { type: 2, style: 1, label: 'Retry', custom_id: SCHED_RETRY_PREFIX + it.id }
+      : { type: 2, style: 4, label: 'Cancel', custom_id: SCHED_PREFIX + it.id },
 });
 
 // Discord puts a section's button on the right only; there is no left-hand slot.

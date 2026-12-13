@@ -5,6 +5,7 @@ import path from 'node:path';
 import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
 import { Auth } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
 
@@ -63,6 +64,10 @@ export function createServer(o: ServerOptions) {
         'HTTPS is required: set board.tlsCert and board.tlsKey (or use --dev-insecure-loopback on 127.0.0.1)',
       );
     }
+    if (!o.settings.origin)
+      throw new Error(
+        'board.origin is required (the exact https origin users open, e.g. https://hub.example:8443) unless --dev-insecure-loopback',
+      );
     tls = { cert: fs.readFileSync(o.settings.tlsCert), key: fs.readFileSync(o.settings.tlsKey) };
   } else {
     console.warn('WARNING: board running over plain HTTP on 127.0.0.1 (--dev-insecure-loopback); development only.');
@@ -96,11 +101,8 @@ export function createServer(o: ServerOptions) {
   };
   let streams = 0;
 
-  const allowedOrigins = (req: http.IncomingMessage): string[] => {
-    if (o.settings.origin) return [o.settings.origin];
-    if (dev) return [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-    return [`https://${req.headers.host ?? ''}`];
-  };
+  const allowedOrigins = (): string[] =>
+    dev ? [`http://127.0.0.1:${port}`, `http://localhost:${port}`] : [o.settings.origin!];
 
   function send(
     res: http.ServerResponse,
@@ -191,7 +193,7 @@ export function createServer(o: ServerOptions) {
 
     if (method === 'POST') {
       const origin = req.headers.origin;
-      if (typeof origin !== 'string' || !allowedOrigins(req).includes(origin)) throw new HttpError(403, 'bad origin');
+      if (typeof origin !== 'string' || !allowedOrigins().includes(origin)) throw new HttpError(403, 'bad origin');
     }
 
     if (p.startsWith('/auth/')) {
@@ -329,17 +331,8 @@ export function createServer(o: ServerOptions) {
     throw new HttpError(404, 'not found');
   }
 
-  // 401 refusals are logged at most once per source address per minute; the map is bounded (oldest evicted).
-  const last401 = new Map<string, number>();
-  const log401 = (addr: string): boolean => {
-    const t = now();
-    const prev = last401.get(addr);
-    if (prev !== undefined && t - prev < 60_000) return false;
-    last401.delete(addr);
-    last401.set(addr, t);
-    if (last401.size > 1000) last401.delete(last401.keys().next().value!);
-    return true;
-  };
+  // 401 refusals are logged at most once per source address per minute.
+  const log401 = makeLogGate(now);
 
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.setHeader('Content-Security-Policy', csp);
