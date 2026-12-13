@@ -47,6 +47,11 @@ const STATIC: Record<string, [string, string]> = {
 
 const ID = /^[\w-]{1,64}$/;
 
+function fit(v: string, max: number): string {
+  if (v.length > max) throw new HttpError(400, 'field too long');
+  return v;
+}
+
 function bool(v: unknown): boolean {
   if (typeof v !== 'boolean') throw new HttpError(400, 'invalid field');
   return v;
@@ -100,6 +105,8 @@ export function createServer(o: ServerOptions) {
     }
   };
   let streams = 0;
+  // Anything a client can trigger repeatedly is logged at most once a minute per key (status and address, stream cap, path).
+  const logRefusal = makeLogGate(now);
 
   const allowedOrigins = (): string[] =>
     dev ? [`http://127.0.0.1:${port}`, `http://localhost:${port}`] : [o.settings.origin!];
@@ -128,7 +135,7 @@ export function createServer(o: ServerOptions) {
 
   function events(req: http.IncomingMessage, res: http.ServerResponse, token: string | undefined) {
     if (streams >= MAX_SSE) {
-      o.log?.('sse refused: stream cap reached', streams, MAX_SSE);
+      if (logRefusal('sse cap')) o.log?.('sse refused: stream cap reached', streams, MAX_SSE);
       return send(res, 503, { error: 'too many streams' });
     }
     streams++;
@@ -142,7 +149,7 @@ export function createServer(o: ServerOptions) {
     const write = (s: string) => {
       if (closed) return;
       if (res.writableLength > 1024 * 1024) {
-        o.log?.('sse stopped: client not reading (backpressure)', streams);
+        if (logRefusal('sse backpressure')) o.log?.('sse stopped: client not reading (backpressure)', streams);
         return stop(); // client is not reading
       }
       res.write(s);
@@ -295,7 +302,8 @@ export function createServer(o: ServerOptions) {
       const a = b.answers;
       if (typeof a !== 'object' || a === null || Array.isArray(a)) throw new HttpError(400, 'invalid answers');
       const answers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(a)) answers[k.slice(0, 500)] = typeof v === 'string' ? v.slice(0, 5000) : '';
+      // refused, never cut: a shortened answer would reach the session as if it were what the user typed
+      for (const [k, v] of Object.entries(a)) answers[fit(k, 500)] = typeof v === 'string' ? fit(v, 5000) : '';
       return send(res, 200, { ok: await hub.answer(threadId, str(b.requestId, 200), answers) });
     }
     if (p === '/api/stop') {
@@ -331,9 +339,6 @@ export function createServer(o: ServerOptions) {
     throw new HttpError(404, 'not found');
   }
 
-  // 401/403/429 refusals are logged at most once per status and source address per minute.
-  const logRefusal = makeLogGate(now);
-
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -354,7 +359,8 @@ export function createServer(o: ServerOptions) {
       if (res.headersSent) return res.destroy();
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });
       const path = (req.url ?? '').split('?')[0];
-      o.log?.('request failed', req.method, path, e instanceof Error ? (e.stack ?? e.message) : String(e));
+      if (logRefusal(`500 ${path}`))
+        o.log?.('request failed', req.method, path, e instanceof Error ? (e.stack ?? e.message) : String(e));
       send(res, 500, { error: 'internal error' });
     });
   };

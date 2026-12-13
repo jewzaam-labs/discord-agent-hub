@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parseJsonFile } from '../util/store.ts';
 
 export interface DropConfig {
   root: string; // contains in\ and out\
@@ -77,7 +78,7 @@ export function parseConfig(raw: unknown, baseDir = process.cwd()): DropConfig {
 
 export function loadConfig(file: string = defaultConfigPath()): DropConfig {
   const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
-  return parseConfig(JSON.parse(text), path.dirname(path.resolve(file)));
+  return parseConfig(parseJsonFile(text, 'drop config'), path.dirname(path.resolve(file)));
 }
 
 /** The shared secret: file text, trimmed; at least 32 characters. Never logged. */

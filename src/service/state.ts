@@ -2,6 +2,7 @@
 // <stateDir>/chat/<threadId>.json (the last CHAT_RING board chat messages of a thread). Debounced, atomic, owner-only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { makeLogGate } from '../util/log-dedupe.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
 import type { ChatMessage, ScheduleItem, TodoItem } from './types.ts';
 
@@ -157,6 +158,7 @@ export class HubStore {
   private clock: Clock;
   private delay: number;
   private log: (...a: unknown[]) => void;
+  private saveGate: (key: string) => boolean; // flush retries after every debounce: its failures are logged once a minute
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
   private locked = false; // set when hub.json is from a newer version: never written
@@ -169,6 +171,7 @@ export class HubStore {
     this.clock = o.clock ?? realClock;
     this.delay = o.delayMs ?? 500;
     this.log = o.log ?? (() => {});
+    this.saveGate = makeLogGate(() => this.clock.now());
   }
 
   private get file(): string {
@@ -252,7 +255,7 @@ export class HubStore {
         this.dirty = false;
       } catch (e) {
         failed = true;
-        this.log('state save failed', (e as Error).message);
+        if (this.saveGate('state')) this.log('state save failed', (e as Error).message);
       }
     }
     for (const id of [...this.dirtyChats]) {
@@ -262,7 +265,7 @@ export class HubStore {
         this.dirtyChats.delete(id); // only after the write succeeded
       } catch (e) {
         failed = true;
-        this.log('chat save failed', id, (e as Error).message);
+        if (this.saveGate(`chat ${id}`)) this.log('chat save failed', id, (e as Error).message);
       }
     }
     if (failed) this.arm(); // retry after the debounce

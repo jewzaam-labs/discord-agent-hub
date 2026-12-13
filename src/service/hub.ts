@@ -7,6 +7,8 @@ import path from 'node:path';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
+import { ensureOwnerOnlyDir } from '../util/store.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
@@ -192,6 +194,7 @@ export class Hub implements HubApi {
   private auth: AuthPort | null;
   private clock: Clock;
   private log: (...a: unknown[]) => void;
+  private logGate: (key: string) => boolean;
   private dropSecret: Buffer | undefined;
   private deps: NonNullable<HubOptions['deps']>;
   private rulesCfg: rules.RulesConfig;
@@ -237,6 +240,7 @@ export class Hub implements HubApi {
     this.auth = o.auth ?? null;
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? (() => {});
+    this.logGate = makeLogGate(() => this.clock.now());
     this.dropSecret = o.dropSecret;
     this.deps = o.deps ?? {};
     this.rulesCfg =
@@ -430,11 +434,17 @@ export class Hub implements HubApi {
     arm();
   }
 
+  /** Logs a failure that can repeat on every tick, event or poll at most once a minute per `what` and id. */
+  private logOnce(what: string, ...rest: unknown[]): void {
+    const id = rest.length > 1 && typeof rest[0] === 'string' ? rest[0] : '';
+    if (this.logGate(`${what}|${id}`)) this.log(what, ...rest);
+  }
+
   private async safe<T>(what: string, fn: () => Promise<T> | T): Promise<T | undefined> {
     try {
       return await fn();
     } catch (e) {
-      this.log(what, full(e));
+      this.logOnce(what, full(e));
       return undefined;
     }
   }
@@ -525,7 +535,7 @@ export class Hub implements HubApi {
         () => this.completeSeq(e.seq),
       );
     } catch (x) {
-      this.log('event', e.type, full(x));
+      this.logOnce('event', e.type, full(x));
     } finally {
       if (!queued) this.completeSeq(e.seq);
     }
@@ -534,7 +544,7 @@ export class Hub implements HubApi {
   private enqueue(key: string, fn: () => Promise<void>, done?: () => void): void {
     const next = (this.chains.get(key) ?? Promise.resolve())
       .then(fn)
-      .catch((e) => this.log('event handler', key, full(e)))
+      .catch((e) => this.logOnce('event handler', key, full(e)))
       .finally(done);
     this.chains.set(key, next);
     void next.then(() => {
@@ -632,7 +642,7 @@ export class Hub implements HubApi {
     try {
       this.chat.typing(id, on);
     } catch (e) {
-      this.log('typing', full(e));
+      this.logOnce('typing', full(e));
     }
     this.emit({ type: 'typing', threadId: id, on });
   }
@@ -775,7 +785,7 @@ export class Hub implements HubApi {
           continue;
         }
         this.persistFinals();
-        this.log('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
+        this.logOnce('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
       }
     }
   }
@@ -799,7 +809,7 @@ export class Hub implements HubApi {
       const again = validate([f.path], this.fileOpts()).ok[0];
       if (!again) return { line: `(not attached: ${f.name}: it changed after the check)` };
       const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the adapter can attach the copy
-      fs.mkdirSync(base, { recursive: true });
+      ensureOwnerOnlyDir(base);
       dir = fs.mkdtempSync(path.join(base, 'g-'));
       tmpDirs.push(dir);
       snap = path.join(dir, f.name);
@@ -885,7 +895,7 @@ export class Hub implements HubApi {
     try {
       quota = this.quotaFn();
     } catch (e) {
-      this.log('quota', full(e));
+      this.logOnce('quota', full(e));
     }
     return {
       now: this.clock.now(),
@@ -914,7 +924,7 @@ export class Hub implements HubApi {
       try {
         fn(e);
       } catch (x) {
-        this.log('subscriber', full(x));
+        this.logOnce('subscriber', full(x));
       }
     }
   }
@@ -1056,7 +1066,7 @@ export class Hub implements HubApi {
     try {
       rules.store(this.settings.stateDir, snap);
     } catch (e) {
-      this.log('rules store', full(e));
+      this.logOnce('rules store', full(e));
     }
     return snap;
   }
@@ -1117,7 +1127,11 @@ export class Hub implements HubApi {
           out = rules.bundle(ch, { ack: false }) + t;
           const note = '📜 Global rules changed while this session was stopped (sent with your message).';
           afterSend = async () => {
-            this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
+            this.addChat({
+              threadId: meta.id,
+              role: 'inject',
+              text: `Rules updated: ${ch.length > 300 ? ch.slice(0, 300) + '…' : ch}`,
+            });
             await this.safe('rules note', () => this.chat.say(meta.id, { text: note }));
           };
         }
@@ -1168,12 +1182,16 @@ export class Hub implements HubApi {
           throw e; // nothing is posted until delivery succeeds, so a failing send does not repeat the notice every tick
         }
         meta.rulesHash = snap.hash;
-        this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
+        this.addChat({
+          threadId: meta.id,
+          role: 'inject',
+          text: `Rules updated: ${ch.length > 300 ? ch.slice(0, 300) + '…' : ch}`,
+        });
         await this.safe('rules note', () =>
           this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
         );
       } catch (e) {
-        this.log('rules delivery', meta.id, full(e));
+        this.logOnce('rules delivery', meta.id, full(e));
       }
     }
     this.store.save();
@@ -1636,14 +1654,14 @@ export class Hub implements HubApi {
     const tag = late ? ' (late)' : '';
     try {
       if (it.kind === 'remind') {
-        await this.chat.say(tid, { text: `⏰${tag} ${it.text}`.slice(0, 1900), mention: true });
+        await this.chat.say(tid, { text: `⏰${tag} ${it.text}`, mention: true });
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
         return;
       }
       await this.toSession(meta!, it.text, { typing: true }); // a failure retries with nothing posted yet
       const note = `⏰ #${it.id}${tag}: ${it.text}`;
       this.addChat({ threadId: tid, role: 'inject', text: note });
-      await this.safe('schedule note', () => this.chat.say(tid, { text: note.slice(0, 1900) })); // context for the user; the session got the bare text
+      await this.safe('schedule note', () => this.chat.say(tid, { text: note })); // context for the user; the session got the bare text
     } catch (e) {
       if (goneError(e)) return 'drop';
       this.log('scheduled delivery failed', it.id, full(e));

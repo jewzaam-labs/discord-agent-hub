@@ -51,7 +51,11 @@ const dir = (stateDir: string) => path.join(stateDir, 'rules');
 export function store(stateDir: string, snap: RulesSnapshot): void {
   ensureOwnerOnlyDir(dir(stateDir));
   const f = path.join(dir(stateDir), `${snap.hash}.json`);
-  if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(snap.map), { encoding: 'utf8', mode: 0o600 });
+  try {
+    fs.writeFileSync(f, JSON.stringify(snap.map), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; // content-addressed: an existing file is the same snapshot
+  }
 }
 
 export function load(stateDir: string, hash: string): Record<string, string> | null {
@@ -71,6 +75,7 @@ const lines = (t: string | undefined) =>
 
 const cap = (s: string, max: number) =>
   s.length > max ? s.slice(0, max) + '\n... (truncated; read the files for the rest)' : s;
+const clip = (l: string, max = 500) => (l.length > max ? `${l.slice(0, max)}... (line truncated)` : l);
 const baseName = (f: string) => f.split(/[\\/]/).pop() ?? f; // rule files may come from either OS
 
 // Line-level difference per file: lines now present that were not there before (+), and lines gone (-).
@@ -84,11 +89,7 @@ export function diff(oldMap: Record<string, string> | null, newMap: Record<strin
     const add = b.filter((l) => !sa.has(l));
     const del = a.filter((l) => !sb.has(l));
     if (!add.length && !del.length) continue;
-    out.push(
-      `### ${baseName(f)}`,
-      ...del.map((l) => `- ${l.slice(0, 500)}`),
-      ...add.map((l) => `+ ${l.slice(0, 500)}`),
-    );
+    out.push(`### ${baseName(f)}`, ...del.map((l) => `- ${clip(l)}`), ...add.map((l) => `+ ${clip(l)}`));
   }
   return cap(out.join('\n'), max);
 }

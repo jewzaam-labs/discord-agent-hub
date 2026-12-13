@@ -310,15 +310,22 @@ export function createDropServer(o: DropServerOptions): http.Server {
     if (!st) throw new HttpError(404, 'not found');
     if (st.isSymbolicLink() || !st.isFile() || !eq(await fs.promises.realpath(file), file))
       throw new HttpError(403, 'refused');
+    // Open once, then check what was opened is the file that was checked (a link swapped in meanwhile has another identity).
+    const fh = await fs.promises.open(file, 'r');
+    const st2 = await fh.stat().catch(() => undefined);
+    if (!st2 || !st2.isFile() || (st.ino && st2.ino && (st.ino !== st2.ino || st.dev !== st2.dev))) {
+      await fh.close();
+      throw new HttpError(403, 'refused');
+    }
     const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
     res.writeHead(200, {
       ...baseHeaders(),
       'Content-Type': 'application/octet-stream',
-      'Content-Length': st.size,
+      'Content-Length': st2.size,
       'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`,
     });
     try {
-      await pipeline(fs.createReadStream(file), res);
+      await pipeline(fh.createReadStream(), res); // closes fh when done
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code ?? '';
       if (!CLIENT_ABORT.has(code)) throw e;

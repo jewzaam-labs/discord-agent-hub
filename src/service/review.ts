@@ -18,6 +18,8 @@ function killTree(pid: number | undefined, kill: () => void): void {
 }
 
 // Never rejects: spawn errors give code -1 and the message in stderr. A timeout kills the whole tree (Windows children survive a plain kill).
+const MAX_OUT = 32 * 1024 * 1024; // chars kept per stream; a runaway child cannot exhaust memory
+
 export const run: Run = (cmd, args, o = {}) =>
   new Promise((resolve) => {
     let stdout = '';
@@ -42,8 +44,8 @@ export const run: Run = (cmd, args, o = {}) =>
       killTree(p.pid, () => p.kill('SIGKILL'));
       setTimeout(() => fin(-1), 2000).unref();
     }, o.timeoutMs ?? 30_000);
-    p.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d));
-    p.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d));
+    p.stdout.setEncoding('utf8').on('data', (d: string) => void (stdout.length < MAX_OUT && (stdout += d)));
+    p.stderr.setEncoding('utf8').on('data', (d: string) => void (stderr.length < MAX_OUT && (stderr += d)));
     p.on('error', (e) => {
       stderr += String(e.message);
       fin(-1);
