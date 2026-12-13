@@ -216,7 +216,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       }
       await fs.promises.rm(tmp, { force: true });
       commit(c);
-      return { path: final, size, sha256: sha256!.toLowerCase(), name };
+      return { path: final, size, sha256: sha256!.toLowerCase(), name, folder: c.folder };
     } catch (e) {
       release(c);
       await cleanup().catch(() => {}); // a cleanup failure must not mask the original error
@@ -343,7 +343,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
       const c = claimsFor(req, 'upload');
       if (c.origin && c.origin !== origin) throw new HttpError(403, 'origin not allowed');
       if (!rateOk(c.thread)) throw new HttpError(429, 'too many uploads');
-      return send(res, 200, await receive(req, 'in', c), cors(req));
+      const { name, size, sha256, folder } = (await receive(req, 'in', c)) as Record<string, unknown>;
+      return send(res, 200, { name, size, sha256, folder }, cors(req)); // no filesystem path to the browser
     }
     if (method === 'POST' && url.pathname === '/put') {
       return send(res, 200, await receive(req, 'out', claimsFor(req, 'put')));
@@ -391,7 +392,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       if (
         !(e instanceof HttpError) ||
         status >= 500 ||
-        [422, 429].includes(status) ||
+        [401, 403, 422, 429].includes(status) ||
         e.message === 'token already used'
       ) {
         try {

@@ -159,9 +159,35 @@ const msgOf = (e: unknown): string => String((e as Error | undefined)?.message ?
 // text from outside (user agents, file names) shown in a message: no mentions, markup or control characters
 const plain = (s: string, n: number): string =>
   s
-    .replace(/[\u0000-\u001f\u007f`<>@*_~|\\]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f`<>@*_~|\\[\]()#]/g, ' ')
+    .replace(/:\/\//g, ':/ /')
     .trim()
     .slice(0, n);
+
+// Coarse browser/OS label from fixed tokens only; the raw user agent is attacker-controlled and never shown.
+const uaLabel = (ua: string): string => {
+  const b = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : '';
+  const o = /Windows/.test(ua)
+    ? 'Windows'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /iPhone|iPad/.test(ua)
+        ? 'iOS'
+        : /Mac OS X/.test(ua)
+          ? 'macOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : '';
+  return b || o ? [b, o].filter(Boolean).join(' on ') : 'unknown browser';
+};
 
 export class DiscordAdapter implements ChatPort, AuthNotifier {
   private client: DClient;
@@ -668,7 +694,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const buttons = r.codes.map((code) => ({ type: 2, style: 1, label: code, custom_id: `signin:${r.id}:${code}` }));
     buttons.push({ type: 2, style: 4, label: 'Deny', custom_id: `signin-deny:${r.id}` });
     const m = await ch.send({
-      content: `<@${uid}> Board sign-in request from ${plain(r.source, 60)} (browser, unverified: ${plain(r.userAgent, 100)}), expires <t:${Math.floor(r.expiresAt / 1000)}:R>. Pick the code shown on the board, or Deny.`,
+      content: `<@${uid}> Board sign-in request from ${plain(r.source, 60)} (${uaLabel(r.userAgent)}, unverified), expires <t:${Math.floor(r.expiresAt / 1000)}:R>. Pick the code shown on the board, or Deny.`,
       components: [{ type: 1, components: buttons }],
       allowedMentions: { users: [uid] },
     });

@@ -1203,7 +1203,17 @@ export class Hub implements HubApi {
 
   private async close(meta: ThreadMeta): Promise<CommandResult> {
     const id = meta.id;
-    await this.safe('remove', () => this.runner.remove(id));
+    try {
+      await this.runner.remove(id);
+    } catch (e) {
+      const st = (e as { status?: number } | null)?.status;
+      if (st !== 404 && st !== 410) {
+        this.log('remove', full(e));
+        return text(
+          `Close failed: the runner did not remove the session (${short(e)}). The thread is kept; try !close again.`,
+        );
+      }
+    }
     this.forget(meta);
     const t = 'Session ended; archiving this thread.';
     await this.safe('say', () => this.chat.say(id, { text: t })); // reply first: an archived thread takes no bot message
