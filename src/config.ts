@@ -103,7 +103,11 @@ function optInt(o: Obj | undefined, key: string, label: string, min: number, max
   return v;
 }
 
-function optUrl(o: Obj | undefined, key: string, label: string): string | undefined {
+/** True for the hosts where plain HTTP never leaves the machine. */
+export const isLoopbackHost = (h: string): boolean =>
+  ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(h.toLowerCase());
+
+function optUrl(o: Obj | undefined, key: string, label: string, loopbackOnly = false): string | undefined {
   const v = optStr(o, key, label);
   if (v === undefined) return undefined;
   let u: URL;
@@ -113,6 +117,8 @@ function optUrl(o: Obj | undefined, key: string, label: string): string | undefi
     throw new Error(`config.json: "${label}" must be a URL`);
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`config.json: "${label}" must be http(s)`);
+  if (loopbackOnly && u.protocol === 'http:' && !isLoopbackHost(u.hostname))
+    throw new Error(`config.json: "${label}" must be https unless it is 127.0.0.1, ::1 or localhost`);
   return v;
 }
 
@@ -165,7 +171,9 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
     throw new Error('config.json: "transcribeCommand" must be a non-empty array of strings');
 
   const sourceRoot = optPath(root, 'sourceRoot', 'sourceRoot') ?? path.join(home, 'source');
-  let fileRoots = [sourceRoot, os.tmpdir()];
+  const stateDir = optPath(root, 'stateDir', 'stateDir') ?? stateDirDefault(env);
+  // Default: a dedicated output folder only; the source root and the temp dir hold secrets and other users' files.
+  let fileRoots = [path.join(stateDir, 'out')];
   const fr = root.fileRoots;
   if (fr !== undefined) {
     if (!Array.isArray(fr) || fr.some((x) => typeof x !== 'string' || !path.isAbsolute(x)))
@@ -182,14 +190,17 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
       ...(tlsKey ? { tlsKey } : {}),
       ...(origin ? { origin } : {}),
     },
-    runner: { url: optUrl(runner, 'url', 'runner.url') ?? DEFAULT_RUNNER_URL, ...(tokenFile ? { tokenFile } : {}) },
+    runner: {
+      url: optUrl(runner, 'url', 'runner.url', true) ?? DEFAULT_RUNNER_URL,
+      ...(tokenFile ? { tokenFile } : {}),
+    },
     ...(dropOut ? { drop: dropOut } : {}),
     transcribeCommand: (tc as string[] | undefined) ?? DEFAULT_TRANSCRIBE,
     quarantineRoot:
       optPath(root, 'quarantineRoot', 'quarantineRoot') ?? (win ? 'C:\\quarantine' : path.join(home, 'quarantine')),
     sourceRoot,
     fileRoots,
-    stateDir: optPath(root, 'stateDir', 'stateDir') ?? stateDirDefault(env),
+    stateDir,
     maxLiveSessions: optInt(root, 'maxLiveSessions', 'maxLiveSessions', 1, 1000) ?? 2,
     githubUser: optStr(root, 'githubUser', 'githubUser') ?? 'jewzaam',
     agentUser: optStr(root, 'agentUser', 'agentUser') ?? 'thelenorith',

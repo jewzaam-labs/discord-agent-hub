@@ -13,7 +13,7 @@ export const DEFAULT_TRANSCRIBE: string[] = [
   '-NoProfile',
   '-NonInteractive',
   '-File',
-  'C:\Users\thele\source\_claude\tools\transcribe.ps1',
+  'C:/Users/thele/source/_claude/tools/transcribe.ps1',
   '-Path',
   '{file}',
 ];
