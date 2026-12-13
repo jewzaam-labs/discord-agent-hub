@@ -30,6 +30,10 @@ class FakeClock implements Clock {
 }
 
 class FakeHub {
+  up: boolean[] = [];
+  setDiscordUp(up: boolean): void {
+    this.up.push(up);
+  }
   got: Incoming[] = [];
   answers: { threadId: string; requestId: string; answers: Record<string, string> }[] = [];
   cancelled: number[] = [];
@@ -340,7 +344,7 @@ describe('DiscordAdapter', () => {
       fs.writeFileSync(exe, 'x');
       await a.say(th.id, { text: 'here', files: [ok, env, exe, path.join(os.tmpdir(), '..', 'nope.png')] });
       const m = th.sent[0]!;
-      assert.deepEqual(m.opts.files, [{ attachment: fs.realpathSync(ok), name: 'shot.png' }]);
+      assert.deepEqual(m.opts.files, [{ attachment: Buffer.from('png'), name: 'shot.png' }]);
       assert.match(m.opts.content!, /^here\n\(not attached: secrets\.env\.txt: looks like a secret/);
       assert.match(m.opts.content!, /run\.exe: type \.exe not allowed/);
       assert.match(m.opts.content!, /nope\.png: (file not found|outside)/);
@@ -377,6 +381,15 @@ describe('DiscordAdapter', () => {
       await a2.say(th.id, { text: 'r', files: [big] });
       assert.equal(th.sent[0]!.opts.files, undefined);
       assert.match(th.sent[0]!.opts.content!, /big\.log: larger than/);
+    });
+
+    it('sends the bytes read at validation time, not the path', async () => {
+      const f = path.join(tmp, 'late.png');
+      fs.writeFileSync(f, 'one');
+      await a.say(th.id, { text: 'x', files: [f] });
+      fs.writeFileSync(f, 'two');
+      assert.ok(Buffer.isBuffer(th.sent[0]!.opts.files![0]!.attachment));
+      assert.equal(th.sent[0]!.opts.files![0]!.attachment.toString(), 'one');
     });
 
     it('files only: sends a placeholder text with the file', async () => {
@@ -530,6 +543,14 @@ describe('DiscordAdapter', () => {
       await a.idle();
       assert.deepEqual(hub.answers, [{ threadId: th.id, requestId: 'R1', answers: { 'Which?': 'Beta' } }]);
       assert.equal(m.poll!.ended, true);
+      assert.equal(th.sent.length, 1);
+    });
+
+    it('a failed post leaves no open question, timer or poll vote target', async () => {
+      th.failNextSend = new Error('down');
+      await assert.rejects(a.ask(th.id, Q1()), /down/);
+      assert.equal(clock.timeouts.size, 0);
+      await a.ask(th.id, Q1()); // a fresh question works
       assert.equal(th.sent.length, 1);
     });
 
@@ -901,6 +922,13 @@ describe('DiscordAdapter', () => {
   });
 
   describe('gateway events', () => {
+    it('reports the gateway state to the hub', () => {
+      d.emit('shardDisconnect', {}, 0);
+      d.emit('shardResume', 0);
+      d.emit('clientReady');
+      assert.deepEqual(hub.up, [false, true, true]);
+    });
+
     it('logs disconnects and errors only', () => {
       d.emit('shardDisconnect', {}, 0);
       d.emit('shardReconnecting', 0);

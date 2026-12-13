@@ -326,3 +326,22 @@ test('HubStore.load: a corrupt hub.json that cannot be set aside is logged and n
   st.flush();
   assert.equal(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8'), '{ not json');
 });
+
+test('HubStore.flush: a failed chat write is retried, keeps its dirty mark and does not skip the other chats', (t) => {
+  const dir = tmp(t);
+  const clock = new FakeClock();
+  const logs: unknown[][] = [];
+  const st = new HubStore({ dir, clock, delayMs: 500, log: (...a) => logs.push(a) });
+  st.load();
+  fs.mkdirSync(path.join(dir, 'chat', 'a.json'), { recursive: true }); // a directory where the file goes: the rename fails
+  st.addChat({ id: '1', threadId: 'a', role: 'user', text: 'x', t: 1 });
+  st.addChat({ id: '2', threadId: 'b', role: 'user', text: 'y', t: 2 });
+  clock.advance(500);
+  assert.ok(fs.statSync(path.join(dir, 'chat', 'b.json')).isFile(), 'b written despite a failing');
+  assert.ok(logs.some((l) => l[0] === 'chat save failed'));
+  assert.equal(clock.pending, 1, 'retry armed');
+  fs.rmSync(path.join(dir, 'chat', 'a.json'), { recursive: true });
+  clock.advance(500);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'chat', 'a.json'), 'utf8'))[0].id, '1');
+  assert.equal(clock.pending, 0);
+});

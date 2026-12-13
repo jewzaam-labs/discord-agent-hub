@@ -79,6 +79,16 @@ export function normalizeState(raw: unknown): PersistedState {
   return s;
 }
 
+/** hub.json was written by a newer hub; callers refuse to start and never rewrite it. */
+export class StateVersionError extends Error {
+  constructor(version: unknown) {
+    super(
+      `hub.json is version ${String(version)}, this build supports up to ${STATE_VERSION}: update the hub; the file is left untouched`,
+    );
+    this.name = 'StateVersionError';
+  }
+}
+
 /** Version dispatch: the one place a future format change adds a `case` that upgrades an older file. A newer file is refused. */
 export function migrate(raw: unknown): PersistedState {
   const v = isObj(raw) && typeof raw['version'] === 'number' ? raw['version'] : STATE_VERSION; // no version: hand-written, treat as current
@@ -86,9 +96,7 @@ export function migrate(raw: unknown): PersistedState {
     case 1:
       return normalizeState(raw);
     default:
-      throw new Error(
-        `hub.json is version ${v}, this build supports up to ${STATE_VERSION}: update the hub; the file is left untouched`,
-      );
+      throw new StateVersionError(v);
   }
 }
 
@@ -158,7 +166,7 @@ export class HubStore {
     try {
       this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')));
     } catch (e) {
-      if (e instanceof Error && e.message.startsWith('hub.json is version')) {
+      if (e instanceof StateVersionError) {
         // written by a newer hub: keep a copy, refuse to start, never rewrite it
         this.aside('newer');
         this.locked = true;
@@ -206,20 +214,28 @@ export class HubStore {
   flush(): void {
     if (this.timer) this.clock.clearTimeout(this.timer);
     this.timer = null;
-    try {
-      if (this.dirty && !this.locked) {
+    let failed = false;
+    if (this.dirty && !this.locked) {
+      try {
         ensureOwnerOnlyDir(this.dir);
         writeJsonAtomic(this.file, this.state);
-        this.dirty = false; // a failed write stays dirty for the next flush
+        this.dirty = false;
+      } catch (e) {
+        failed = true;
+        this.log('state save failed', (e as Error).message);
       }
-      for (const id of [...this.dirtyChats]) {
-        this.dirtyChats.delete(id);
+    }
+    for (const id of [...this.dirtyChats]) {
+      try {
         ensureOwnerOnlyDir(path.join(this.dir, 'chat'));
         writeJsonAtomic(this.chatFile(id), this.chats.get(id) ?? []);
+        this.dirtyChats.delete(id); // only after the write succeeded
+      } catch (e) {
+        failed = true;
+        this.log('chat save failed', id, (e as Error).message);
       }
-    } catch (e) {
-      this.log('state save failed', (e as Error).message);
     }
+    if (failed) this.arm(); // retry after the debounce
   }
 
   chat(threadId: string): ChatMessage[] {

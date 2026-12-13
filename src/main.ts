@@ -7,7 +7,7 @@ import { DiscordAdapter } from './discord/adapter.ts';
 import type { DClient } from './discord/adapter.ts';
 import { createClient } from './discord/client.ts';
 import { loadSecret } from './drop/config.ts';
-import { RunnerClient } from './runner/client.ts';
+import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch } from './service/prs.ts';
 import { readQuota } from './service/quota.ts';
@@ -103,6 +103,8 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
   ensureOwnerOnlyDir(settings.stateDir);
   ensureOwnerOnlyDir(path.join(settings.stateDir, 'out')); // default fileRoots
 
+  // One effective token path for the client and every deny list (hub included), so the default can never differ.
+  settings.runner.tokenFile ??= defaultTokenFile();
   let runner: RunnerPort;
   if (opts.fakeRunner) {
     const { FakeRunner } = await import('../testkit/fake-runner.ts');

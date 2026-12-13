@@ -1493,7 +1493,7 @@ export class Hub implements HubApi {
             { threadId, text: `[voice message transcript] ${transcript}`, origin: 'web' },
             false,
           );
-          if (r.kind === 'text') this.addChat({ threadId, role: 'system', text: r.text });
+          void r; // handle() already recorded any text result
         } catch (e) {
           this.log('voice', full(e));
           this.updateChat(threadId, bubble.id, { pending: false, text: `🎙 ⚠ ${short(e)}` });
