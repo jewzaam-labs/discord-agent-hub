@@ -207,7 +207,6 @@ export class PrFeed {
 }
 
 // ---------- GitHub (GraphQL; field names checked against GitHub's public schema, octokit/graphql-schema) ----------
-const OWNERS = ['jewzaam', 'jewzaam-labs', 'thelenorith'];
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
 
 const FIELDS = `number url title isDraft headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
@@ -326,12 +325,18 @@ export function toRawPr(g: GqlPr): RawPr {
   };
 }
 
-// Open PRs that request githubUser's review or are authored by agentUser, in the three owners. Up to 50 per search (no paging: shortcut).
-export async function ghFetch(o: { githubUser: string; agentUser: string; run?: Run }): Promise<RawPr[]> {
-  for (const l of [o.githubUser, o.agentUser, ...OWNERS])
+// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners. Up to 50 per search (no paging: shortcut).
+export async function ghFetch(o: {
+  githubUser: string;
+  agentUser: string;
+  owners?: string[];
+  run?: Run;
+}): Promise<RawPr[]> {
+  const owners = o.owners ?? [o.githubUser, o.agentUser];
+  for (const l of [o.githubUser, o.agentUser, ...owners])
     if (!LOGIN.test(l)) throw new Error('invalid login in configuration');
   const searches: string[] = [];
-  for (const [i, owner] of OWNERS.entries()) {
+  for (const [i, owner] of owners.entries()) {
     searches.push(
       `r${i}: search(query: "is:pr is:open user:${owner} review-requested:${o.githubUser}", type: ISSUE, first: 50) { ...S }`,
     );

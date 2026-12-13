@@ -273,8 +273,10 @@ export interface HubSettings {
   fileRoots: string[]; // roots for [[file:]] and assistant.file
   stateDir: string;
   maxLiveSessions: number;
-  githubUser: string; // whose review requests drive the PR chips
-  agentUser: string; // the account that authors agent PRs
+  // GitHub identities: no defaults. Without both the PR feed is off; without githubUser review posts are not on anyone's behalf.
+  githubUser?: string; // whose review requests drive the PR chips
+  agentUser?: string; // the account that authors agent PRs
+  prOwners: string[]; // users/orgs searched for PRs (default: githubUser and agentUser)
   // External locations (config.ts fills the defaults; each is checked when the command that needs it runs)
   reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
   claudePluginsFile?: string; // Claude's installed_plugins.json, used to find the review poster
