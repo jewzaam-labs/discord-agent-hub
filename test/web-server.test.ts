@@ -284,6 +284,34 @@ test('upload: saved, attachable, capped at 20 MiB', async () => {
     assert.equal((await post('/api/upload?threadId=t1&name=a', Buffer.alloc(0), session)).status, 400); // empty bodies are free
 });
 
+test('upload: limited session is refused before the body is read; rejected uploads take no quota', async () => {
+  const own = session; // a fresh sign-in would hit the per-source sign-in limit; one upload was taken above
+  const big = Buffer.alloc(20 * 1024 * 1024 + 1);
+  for (let i = 0; i < 10; i++) assert.equal((await post('/api/upload?threadId=t1&name=big', big, own)).status, 413);
+  for (let i = 0; i < 29; i++) assert.equal((await post('/api/upload?threadId=t1&name=a', 'x', own)).status, 200);
+  // headers only, the body is never sent: the 429 must still come
+  const status = await new Promise<number>((resolve, reject) => {
+    const rq = http.request(
+      {
+        host: '127.0.0.1',
+        port: base,
+        method: 'POST',
+        path: '/api/upload?threadId=t1&name=a',
+        headers: { cookie: own, origin, 'content-length': '5' },
+      },
+      (res) => {
+        resolve(res.statusCode!);
+        res.resume();
+        rq.destroy();
+      },
+    );
+    rq.on('error', () => {});
+    rq.flushHeaders();
+    setTimeout(() => reject(new Error('no response before body')), 3000).unref();
+  });
+  assert.equal(status, 429);
+});
+
 test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes per session', async () => {
   const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)]);
   const own = await signIn(); // fresh session so the limiter starts empty

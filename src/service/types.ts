@@ -195,6 +195,7 @@ export interface Incoming {
   text: string; // already prepared: voice transcribed, attachments saved and described
   origin: 'web' | 'discord';
   attachments?: string[]; // absolute paths the session may read
+  threadName?: string; // the Discord channel name, used to register a hand-made thread
 }
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */

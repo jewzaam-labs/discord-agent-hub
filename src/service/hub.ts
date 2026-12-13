@@ -912,7 +912,7 @@ export class Hub implements HubApi {
       if (tid !== 'main') {
         const known = this.store.state.threads[tid];
         if (known?.closed) return text('This thread is closed.');
-        meta = known ?? this.register(tid, `thread ${tid}`);
+        meta = known ?? (i.threadName ? this.register(tid, i.threadName) : null); // never a placeholder name: it would be pushed to Discord
         if (!meta) return text('Unknown thread.');
       }
       const parsed = t.trimStart().startsWith('!') ? parse(t) : null;
@@ -1696,11 +1696,11 @@ export class Hub implements HubApi {
 
   async voice(threadId: string, bytes: Uint8Array): Promise<void> {
     if (!this.hasThread(threadId)) throw new VoiceError(404, 'unknown thread');
-    if (!this.voiceLimit.take(threadId))
-      throw new VoiceError(429, 'too many voice messages: try again in a few minutes');
     if (bytes.length > media.MAX_AUDIO_BYTES) throw new VoiceError(413, 'audio too large');
     const kind = media.sniffAudio(bytes);
     if (!kind) throw new VoiceError(415, 'unsupported audio');
+    if (!this.voiceLimit.take(threadId))
+      throw new VoiceError(429, 'too many voice messages: try again in a few minutes');
     const saved = media.saveBytes(
       media.quarantineDir(this.settings.quarantineRoot, `voice-${threadId}`),
       `voice.${kind}`,

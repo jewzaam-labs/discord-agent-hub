@@ -260,3 +260,36 @@ test('a failed post removes only its own rate-limit entry when requests overlap'
     ['b'],
   );
 });
+
+test('a malformed sessions store is skipped, not fatal', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+  try {
+    const store = path.join(dir, 'sessions.json');
+    const t = 1_000_000;
+    fs.writeFileSync(
+      store,
+      JSON.stringify({ sessions: [null, 7, 'x', { h: 5, c: t, l: t }, { h: 'ok', c: t, l: t }] }),
+    );
+    const a = setup({ store });
+    assert.equal(a.auth.signOutAll(), 1);
+    fs.writeFileSync(store, JSON.stringify({ sessions: 'nope' }));
+    assert.equal(setup({ store }).auth.signOutAll(), 0);
+    fs.writeFileSync(store, 'null');
+    assert.equal(setup({ store }).auth.signOutAll(), 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sign-in lifecycle is logged without codes, nonces or tokens', async () => {
+  const logs: unknown[][] = [];
+  const { auth } = setup({ log: (...a) => logs.push(a) });
+  const r = await req(auth, '10.9.9.9');
+  await auth.resolve(r.requestId, { code: r.pairingCode });
+  const token = auth.status(r.requestId, r.nonce).token!;
+  auth.signOut(token);
+  auth.signOutAll();
+  const text = JSON.stringify(logs);
+  for (const w of ['accepted', 'minted', 'sign-out', 'sign-out-all', '10.9.9.9']) assert.ok(text.includes(w), w);
+  for (const secret of [token, r.nonce, r.pairingCode]) assert.ok(!text.includes(secret));
+});
