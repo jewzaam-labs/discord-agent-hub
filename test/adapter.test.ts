@@ -862,6 +862,20 @@ describe('DiscordAdapter', () => {
       expiresAt: 1_800_000_000_000,
     };
 
+    it('shows only a coarse browser label, never the raw user agent or a link', async () => {
+      await a.postRequest({
+        ...req,
+        source: 'x [click](http://evil.example) http://evil.example',
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/120 [click](http://evil.example) http://evil.example',
+      });
+      const c = d.main.sent[0]!.opts.content!;
+      assert.match(c, /Chrome on Windows/);
+      assert.ok(!c.includes('://') && !/\]\(/.test(c));
+      assert.ok(!c.includes('Mozilla'));
+      await a.postRequest({ ...req, userAgent: 'curl <x>' });
+      assert.match(d.main.sent[1]!.opts.content!, /unknown browser/);
+    });
+
     it('posts three code buttons and Deny to the main channel, mentioning only the owner, no link or secret', async () => {
       const ref = await a.postRequest(req);
       const m = d.main.sent[0]!;

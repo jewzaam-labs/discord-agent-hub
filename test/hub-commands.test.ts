@@ -249,9 +249,20 @@ test('!close survives a failing runner remove and a failing archive', async (t) 
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
-  h.runner.failNext('remove', 500);
+  h.runner.failNext('remove', 404);
   await say(h, id, '!close');
   assert.equal(h.hub.hasThread(id), false);
+});
+
+test('!close keeps the thread when the runner remove fails', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  h.runner.failNext('remove', 500);
+  const r = await say(h, id, '!close');
+  assert.match(txt(r), /Close failed/);
+  assert.equal(h.hub.hasThread(id), true);
+  assert.deepEqual(h.chat.archived, []);
   assert.ok(h.logs.some((l) => l[0] === 'remove'));
 });
 

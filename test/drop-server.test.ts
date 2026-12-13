@@ -106,12 +106,13 @@ test('upload happy path writes file and returns reference', async () => {
   const body = 'hello drop';
   const res = await upload(tok(body), body);
   assert.equal(res.status, 200);
-  const j = (await res.json()) as { path: string; size: number; sha256: string; name: string };
+  const j = (await res.json()) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(j).sort(), ['folder', 'name', 'sha256', 'size']);
   assert.equal(j.size, body.length);
   assert.equal(j.sha256, sha(body));
   assert.equal(j.name, 'log.txt');
-  assert.equal(fs.readFileSync(j.path, 'utf8'), body);
-  assert.equal(path.dirname(j.path), fs.realpathSync(path.join(tmp, 'in', 'My Thread')));
+  assert.equal(j.folder, 'My Thread');
+  assert.equal(fs.readFileSync(path.join(fs.realpathSync(path.join(tmp, 'in', 'My Thread')), 'log.txt'), 'utf8'), body);
   assert.deepEqual(left('in', 'My Thread'), ['log.txt']);
   assert.equal(res.headers.get('access-control-allow-origin'), ORIGIN);
 });
@@ -145,6 +146,7 @@ test('a failed upload does not burn the token: a hash mismatch can be retried, a
   const lines = dropLog.map((l) => l.join(' '));
   assert.ok(lines.some((l) => l.includes('POST /upload 422')));
   assert.ok(lines.some((l) => l.includes('POST /upload 401')));
+  assert.ok(lines.some((l) => l.includes('POST /upload 401') && l.includes('token already used')));
   assert.ok(!lines.some((l) => l.includes('?') || l.includes('Bearer')));
 });
 
