@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { hubGzDir } from '../src/discord/files.ts';
 import { DISCORD_FILE_LIMIT, extractFiles } from '../src/service/hub.ts';
 import type { RawPr } from '../src/service/prs.ts';
 import type { Question } from '../src/service/types.ts';
@@ -206,6 +207,7 @@ test('a queued final is discarded when the thread is gone (404)', async (t) => {
 
 test('a file over the Discord limit goes to the drop and the message says where', async (t) => {
   const calls: unknown[] = [];
+  const paths: string[] = [];
   const h = await started(t, {
     settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },
     hub: {
@@ -214,6 +216,7 @@ test('a file over the Discord limit goes to the drop and the message says where'
         dropHealth: async () => true,
         putToDrop: async (o) => {
           calls.push([o.thread, o.folder, o.file.name]);
+          paths.push(o.file.path);
           return { path: 'out\\Big thread\\big.log', size: DISCORD_FILE_LIMIT + 10, sha256: 'ab12' };
         },
       },
@@ -224,6 +227,9 @@ test('a file over the Discord limit goes to the drop and the message says where'
   fs.writeFileSync(f, Buffer.alloc(DISCORD_FILE_LIMIT + 10));
   await final(h, id, `log attached\n[[file:${f}]]`);
   assert.deepEqual(calls, [[id, 'Big thread', 'big.log']]);
+  // the drop reads a hub-owned copy taken right after a fresh check, never the session's path
+  assert.notEqual(paths[0], f);
+  assert.ok(paths[0]!.startsWith(hubGzDir(h.settings.stateDir)), paths[0]);
   const m = h.chat.said[0]!;
   assert.deepEqual(m.files, []);
   assert.match(m.text, /\nfile in drop: out\\Big thread\\big.log \(\d+ bytes, sha256 ab12\)$/);

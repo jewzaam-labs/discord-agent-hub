@@ -182,6 +182,7 @@ export class Auth implements AuthPort {
       if (!this.reserved && wait > 0) return this.refuse(source, 429, 'sign-in is busy', wait);
       this.end(oldest, 'expired');
     }
+    const wasReserved = this.reserved;
     this.reserved = false;
 
     const used = new Set(this.pending().map((r) => r.code));
@@ -221,6 +222,7 @@ export class Auth implements AuthPort {
       if (r.status !== 'pending') this.unpost(r); // resolved or ended while the post was in flight
     } catch (e) {
       this.log('sign-in request post failed', r.id, msgOf(e));
+      this.reserved ||= wasReserved; // the owner-recovery slot is spent only by a request that reached Discord
       this.reqs.delete(r.id);
       const i = this.bySource.indexOf(entry);
       if (i >= 0) this.bySource.splice(i, 1);

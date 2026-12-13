@@ -155,6 +155,21 @@ test('postRequest failure refuses without leaking a slot', async () => {
   assert.ok(!r.ok && r.status === 503);
 });
 
+test('a failed post does not spend the owner-recovery slot', async () => {
+  const q = setup();
+  for (const src of ['a', 'b', 'c']) await req(q.auth, src);
+  q.auth.ownerRecover();
+  const notifier = (q.auth as unknown as { notifier: AuthNotifier }).notifier;
+  const post = notifier.postRequest;
+  notifier.postRequest = async () => {
+    throw new Error('discord down');
+  };
+  const failed = await q.auth.request('d', 'UA');
+  assert.ok(!failed.ok && failed.status === 503);
+  notifier.postRequest = post;
+  assert.ok((await q.auth.request('e', 'UA')).ok, 'the reserved slot is still there');
+});
+
 test('sessions: 7 day cap, 12 h idle, touch extends, sign-out, sign-out-all', async () => {
   const { auth, clock } = setup();
   const mk = async (src: string) => {

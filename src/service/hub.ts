@@ -647,6 +647,15 @@ export class Hub implements HubApi {
     });
   }
 
+  private fileOpts() {
+    return {
+      roots: this.settings.fileRoots,
+      maxBytes: Number.MAX_SAFE_INTEGER,
+      maxTotalBytes: Number.MAX_SAFE_INTEGER,
+      deny: this.denyList(),
+    };
+  }
+
   // The final reply of a turn: recorded on the board, then posted once to the thread with a mention.
   private async postFinal(meta: ThreadMeta, raw: string): Promise<void> {
     const id = meta.id;
@@ -655,12 +664,7 @@ export class Hub implements HubApi {
     if (/^\s*\[\[quiet\]\]\s*$/i.test(raw)) return; // the session has nothing for the user this turn
     const { text: body, requested } = extractFiles(raw);
     this.recordPrOrigin(meta, raw);
-    const v = validate([...new Set([...requested, ...extra])], {
-      roots: this.settings.fileRoots,
-      maxBytes: Number.MAX_SAFE_INTEGER,
-      maxTotalBytes: Number.MAX_SAFE_INTEGER,
-      deny: this.denyList(),
-    });
+    const v = validate([...new Set([...requested, ...extra])], this.fileOpts());
     const attach: { path: string; name: string; size: number }[] = [];
     const chatFiles: NonNullable<ChatMessage['files']> = [];
     const lines = v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`);
@@ -787,6 +791,23 @@ export class Hub implements HubApi {
     attach?: { path: string; name: string; size: number };
     chat?: NonNullable<ChatMessage['files']>[number];
   }> {
+    // Earlier awaits (other uploads) separate this from postFinal's check: check again and copy the bytes in the same
+    // synchronous step, then read only the hub-owned copy (no check/use race, as in the Discord adapter).
+    let snap: string;
+    let dir: string;
+    try {
+      const again = validate([f.path], this.fileOpts()).ok[0];
+      if (!again) return { line: `(not attached: ${f.name}: it changed after the check)` };
+      const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the adapter can attach the copy
+      fs.mkdirSync(base, { recursive: true });
+      dir = fs.mkdtempSync(path.join(base, 'g-'));
+      tmpDirs.push(dir);
+      snap = path.join(dir, f.name);
+      fs.copyFileSync(again.path, snap);
+    } catch (e) {
+      this.log('big file copy failed', full(e));
+      return { line: `(not attached: ${f.name}: could not be read)` };
+    }
     const drop = this.settings.drop;
     if (drop && this.dropSecret) {
       try {
@@ -795,7 +816,7 @@ export class Hub implements HubApi {
           secret: this.dropSecret,
           thread: meta.id,
           folder: this.folders.get(meta.id) ?? meta.folder,
-          file: { name: f.name, path: f.path },
+          file: { name: f.name, path: snap },
           now: this.clock.now(),
         });
         return {
@@ -807,12 +828,8 @@ export class Hub implements HubApi {
       }
     }
     try {
-      const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the adapter can attach the copy
-      fs.mkdirSync(base, { recursive: true });
-      const dir = fs.mkdtempSync(path.join(base, 'g-'));
-      tmpDirs.push(dir);
       const dest = path.join(dir, `${f.name}.gz`);
-      await gzipFile(f.path, dest);
+      await gzipFile(snap, dest);
       const size = fs.statSync(dest).size;
       if (size <= DISCORD_FILE_LIMIT && total + size <= MAX_REQUEST_BYTES)
         return {
@@ -1305,7 +1322,14 @@ export class Hub implements HubApi {
     }
     const m = this.register(id, title, cwd ? { cwd } : {});
     if (!m) return '!new failed: the chat service returned an unusable thread id.';
-    if (startText) await this.safe('rule start', () => this.toSession(m, startText, { typing: true }));
+    if (startText) {
+      try {
+        await this.toSession(m, startText, { typing: true });
+      } catch (e) {
+        this.log('rule start', full(e));
+        return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
+      }
+    }
     return `<#${id}> is ready${cwd ? ` (working folder ${cwd})` : ''}. Your first message there starts the session.${note}`;
   }
 

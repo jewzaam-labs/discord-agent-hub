@@ -62,6 +62,15 @@ test('!rule opens a thread whose first message is the curator prompt', async (t)
   assert.match(h.runner.sent[0]!.text, /never use emojis/);
 });
 
+test('!rule says the curator did not start when its first message cannot be sent', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  h.runner.failNext('send', 500);
+  const r = await say(h, 'main', '!rule never use emojis');
+  assert.match(txt(r), /<#101> was created, but the session could not be started/);
+  assert.doesNotMatch(txt(r), /curator is working/);
+});
+
 test('!rule keeps the default folder and full text when the rule contains " in <existing folder>"', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
