@@ -354,6 +354,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
       const c = typeof body.token === 'string' ? verifyToken(body.token, o.secret, now()) : null;
       if (!c || c.op !== 'read' || !THREAD_RE.test(c.thread) || !isSafeSegment(c.folder))
         throw new HttpError(401, 'invalid token');
+      if (!claim(c)) throw new HttpError(401, 'token already used'); // a read token mints one cookie only
+      commit(c);
       const exp = Math.min(c.exp, now() + cfg.sessionTtlMs);
       const value = signToken({ op: 'read', thread: c.thread, folder: c.folder, exp, jti: c.jti }, sessionKey);
       const attrs = `HttpOnly; SameSite=Strict${cfg.devInsecureLoopback ? '' : '; Secure'}; Max-Age=${Math.floor((exp - now()) / 1000)}`;

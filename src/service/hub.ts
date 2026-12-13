@@ -508,8 +508,12 @@ export class Hub implements HubApi {
     const name = (m.paused ? '⏸ ' : '') + m.name;
     const k = `${state}|${asking}|${name}`;
     if (this.shown.get(id) === k) return;
-    this.shown.set(id, k);
-    this.track(this.safe('status', () => this.chat.setThreadStatus(id, { name, state, asking })));
+    this.track(
+      this.safe('status', async () => {
+        await this.chat.setThreadStatus(id, { name, state, asking });
+        this.shown.set(id, k); // only after success, so a failure retries on the next sync
+      }),
+    );
   }
 
   private setTyping(id: string, on: boolean): void {
@@ -1057,9 +1061,16 @@ export class Hub implements HubApi {
     const at = arg.lastIndexOf(' in ');
     if (at > 0) {
       // only a folder that exists under the source root counts; otherwise ' in ...' stays in the title
-      const root = path.resolve(this.settings.sourceRoot);
-      const dir = path.resolve(root, arg.slice(at + 4).trim());
-      const rel = path.relative(root, dir);
+      let root = path.resolve(this.settings.sourceRoot);
+      let dir = path.resolve(root, arg.slice(at + 4).trim());
+      try {
+        // resolve links first: a junction/symlink inside the root must not lead outside it
+        root = fs.realpathSync(root);
+        dir = fs.realpathSync(dir);
+      } catch {
+        dir = '';
+      }
+      const rel = dir && path.relative(root, dir);
       if (
         rel &&
         !rel.startsWith('..') &&

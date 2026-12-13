@@ -576,3 +576,15 @@ test('a refused upload keeps the whole text for the adapter to chunk', async (t)
   assert.ok(h.chat.said[0]!.text.startsWith(long));
   assert.match(h.chat.said[0]!.text, /\(files could not be uploaded\)$/);
 });
+
+test('a failed thread-status update is retried on the next sync', async (t) => {
+  const h = await started(t);
+  const id = await h.thread('Topic');
+  h.chat.failStatus = new Error('rate limited');
+  await say(h, id, 'go');
+  await h.settle();
+  const s = h.runner.sessions.get(id)!;
+  h.runner.emit({ type: 'session.updated', key: id, session: { ...s, background: 1 } });
+  await h.settle();
+  assert.deepEqual(h.chat.statuses.at(-1), { threadId: id, name: 'Topic', state: 'running', asking: false });
+});
