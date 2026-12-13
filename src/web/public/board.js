@@ -30,6 +30,7 @@ const chats = new Map(); // threadId -> ChatMessage[]
 const loading = new Map(); // threadId -> events that arrived during the history fetch
 const typing = new Set();
 const files = new Map(); // threadId -> composer chips
+const drafts = new Map(); // threadId -> composer text
 let rec = null;
 let localN = 0;
 const msgEls = new Map(); // message id -> element (selected thread only)
@@ -400,7 +401,9 @@ function renderTitle() {
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
 }
 function select(id) {
+  if (ui) drafts.set(sel, ui.ta.value);
   sel = id;
+  if (ui) ui.ta.value = drafts.get(id) ?? '';
   pop = '';
   renderTop();
   renderSide();
@@ -660,7 +663,8 @@ async function addFile(tid, file) {
       if (!res.ok) throw new Error((ref && ref.error) || 'drop upload failed (' + res.status + ')');
       Object.assign(it, {
         kind: 'drop',
-        ref: { path: (ref && ref.path) || '', size: file.size, sha256, folder: t.data.folder },
+        name: (ref && ref.name) || file.name,
+        ref: { size: file.size, sha256, folder: t.data.folder },
       });
     }
   } catch (e) {
@@ -690,7 +694,6 @@ async function doSend() {
   for (const c of list.filter((x) => x.kind === 'drop')) {
     const ref = c.ref;
     text += (text ? '\n' : '') + '[file in drop] ' + c.name + ' (' + ref.size + ' bytes, sha256 ' + ref.sha256 + ')';
-    if (ref.path) text += ' path: ' + ref.path;
   }
   if (!text && paths.length) text = 'See the attached file' + (paths.length > 1 ? 's' : '') + '.';
   if (!text) return;
@@ -705,7 +708,8 @@ async function doSend() {
     localMsg(tid, 'Send failed: ' + errText(r));
     return;
   }
-  ui.ta.value = '';
+  drafts.delete(tid);
+  if (sel === tid) ui.ta.value = '';
   const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');
   const cur = chipsFor(tid);
   for (const c of sent) {

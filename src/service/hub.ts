@@ -707,6 +707,10 @@ export class Hub implements HubApi {
 
   private async repostFinals(): Promise<void> {
     for (const [id, q] of [...this.pendingFinals]) {
+      if (id !== 'main' && !this.live(id)) {
+        this.pendingFinals.delete(id);
+        continue;
+      }
       try {
         while (q.length) {
           await this.chat.say(id, q[0]!);
@@ -716,6 +720,10 @@ export class Hub implements HubApi {
       } catch (e) {
         const n = (e as { sent?: number }).sent;
         if (n && q[0]) q[0].skip = Math.max(q[0].skip ?? 0, n);
+        if (goneError(e) || (e as { status?: unknown } | null)?.status === 410) {
+          this.pendingFinals.delete(id); // the thread is gone: nothing to deliver to
+          continue;
+        }
         this.log('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
       }
     }
@@ -1361,6 +1369,13 @@ export class Hub implements HubApi {
     this.store.state.folders = this.folders.toJSON();
     this.mirror.delete(meta.id);
     this.shown.delete(meta.id);
+    this.pendingFinals.delete(meta.id);
+    this.turnFiles.delete(meta.id);
+    this.ackPending.delete(meta.id);
+    this.needPut.delete(meta.id);
+    for (const [pr, tid] of Object.entries(this.store.state.prOrigin))
+      if (tid === meta.id)
+        for (const k of [...this.mergeFails.keys()]) if (k.startsWith(`${pr}@`)) this.mergeFails.delete(k);
     this.store.dropChat(meta.id);
     this.store.save();
     this.publish();

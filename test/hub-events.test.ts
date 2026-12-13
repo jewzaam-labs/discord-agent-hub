@@ -189,6 +189,21 @@ test('a final post that keeps failing is re-posted when Discord comes back', asy
   assert.equal(h.chat.said.length, 1); // not posted twice
 });
 
+test('a queued final is discarded when the thread is gone (404)', async (t) => {
+  const h = await started(t);
+  const a = await h.thread('a');
+  h.chat.failSayAll = new Error('down');
+  await final2(h, a, 'later');
+  h.chat.failSayAll = Object.assign(new Error('Unknown Channel'), { status: 404 });
+  h.hub.setDiscordUp(true);
+  await h.settle();
+  h.chat.failSayAll = null;
+  h.hub.setDiscordUp(false);
+  h.hub.setDiscordUp(true);
+  await h.settle();
+  assert.equal(h.chat.said.length, 0);
+});
+
 test('a file over the Discord limit goes to the drop and the message says where', async (t) => {
   const calls: unknown[] = [];
   const h = await started(t, {
