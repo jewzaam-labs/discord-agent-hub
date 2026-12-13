@@ -166,7 +166,7 @@ export type HubEvent =
 
 // ---------- command results ----------
 export type CommandResult =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; failed?: boolean } // failed: the message was not delivered (the board keeps the draft)
   | { kind: 'schedules'; scope: string; items: ScheduleItem[]; byThread: boolean } // Discord renders Components V2 lists
   | { kind: 'todos'; scope: string; items: TodoItem[]; byThread: boolean; done: boolean }
   | { kind: 'none' };

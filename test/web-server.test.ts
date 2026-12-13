@@ -10,7 +10,12 @@ import { cookie } from '../src/web/http.ts';
 import { VoiceError } from '../src/service/types.ts';
 import type { BoardState, ChatMessage, HubApi, HubEvent, Incoming, SignInRequest } from '../src/service/types.ts';
 
-const state = { now: 1, main: { name: 'Main' }, sessions: [] } as unknown as BoardState;
+const state = {
+  now: 1,
+  main: { name: 'Main' },
+  sessions: [],
+  health: { runner: true, discord: true, drop: null },
+} as unknown as BoardState;
 const calls: string[] = [];
 const listeners = new Set<(e: HubEvent) => void>();
 const hub: HubApi = {
@@ -23,6 +28,7 @@ const hub: HubApi = {
   },
   incoming: async (i: Incoming) => {
     calls.push('incoming:' + JSON.stringify(i));
+    if (i.text === 'undeliverable') return { kind: 'text', text: '⚠ could not reach the session', failed: true };
     return { kind: 'none' };
   },
   answer: async (t, r) => (calls.push(`answer:${t}:${r}`), true),
@@ -151,7 +157,17 @@ test('static allow-list, security headers, healthz, traversal and unknown paths'
     assert.equal((await call('GET', p)).status, 404, p);
   }
   const h = await call('GET', '/healthz');
-  assert.deepEqual(h.json, { ok: true });
+  assert.deepEqual(h.json, { ok: true, runner: true, discord: true, drop: null });
+  assert.equal((await call('GET', '/readyz')).status, 200);
+  state.health = { runner: true, discord: false, drop: null };
+  try {
+    const r = await call('GET', '/readyz');
+    assert.equal(r.status, 503);
+    assert.deepEqual(r.json, { ready: false, runner: true, discord: false, drop: null });
+    assert.equal((await call('GET', '/healthz')).status, 200, 'liveness stays 200');
+  } finally {
+    state.health = { runner: true, discord: true, drop: null };
+  }
 });
 
 test('api needs a session; api responses are no-store', async () => {
@@ -182,6 +198,11 @@ test('sign-in lifecycle: nonce cookie flags, binding, session cookie flags', asy
   const sc = ok.headers['set-cookie'] as string[];
   const sess = sc.find((c) => c.startsWith('hub_session='))!;
   assert.match(sess, /; Path=\/; .*HttpOnly; SameSite=Strict/);
+  assert.match(
+    sess,
+    new RegExp(`Max-Age=${Math.floor(auth.maxMs / 1000)}`),
+    'cookie lifetime is the auth session lifetime',
+  );
   assert.match(
     sc.find((c) => c.startsWith('hub_nonce='))!,
     /Max-Age=0/,
@@ -227,7 +248,9 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal(big.status, 413);
   assert.deepEqual(big.json, { error: 'body too large' });
   const ok = await post('/api/send', { threadId: 'main', text: 'hello' }, session);
-  assert.deepEqual(ok.json, { ok: true, result: { kind: 'none' } });
+  assert.deepEqual(ok.json, { ok: true, delivered: true, result: { kind: 'none' } });
+  const undelivered = await post('/api/send', { threadId: 'main', text: 'undeliverable' }, session);
+  assert.equal((undelivered.json as { delivered: boolean }).delivered, false);
   assert.match(calls.at(-1)!, /"origin":"web"/);
   assert.deepEqual((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: { q: 'a' } }, session)).json, {
     ok: true,

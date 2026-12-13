@@ -113,6 +113,7 @@ describe('DiscordAdapter', () => {
       config: {
         mainChannelId: d.main.id,
         userId: 'U1',
+        transcribeCommand: ['t', '{file}'],
         guildId: 'G1',
         fileRoots: [tmp],
         deny: [],
@@ -290,6 +291,7 @@ describe('DiscordAdapter', () => {
         config: {
           mainChannelId: d.main.id,
           userId: 'U1',
+          transcribeCommand: ['t', '{file}'],
           fileRoots: [tmp],
           deny: [],
           quarantineRoot: path.join(tmp, 'q'),
@@ -382,7 +384,14 @@ describe('DiscordAdapter', () => {
       fs.writeFileSync(secret, 'x');
       const a2 = new DiscordAdapter({
         client: d as unknown as DClient,
-        config: { mainChannelId: d.main.id, userId: 'U1', fileRoots: [tmp], deny: [secret], quarantineRoot: tmp },
+        config: {
+          mainChannelId: d.main.id,
+          userId: 'U1',
+          fileRoots: [tmp],
+          deny: [secret],
+          quarantineRoot: tmp,
+          transcribeCommand: ['t', '{file}'],
+        },
         deps: { clock },
       });
       await a2.say(th.id, { text: 'r', files: [secret] });
@@ -396,6 +405,7 @@ describe('DiscordAdapter', () => {
         config: {
           mainChannelId: d.main.id,
           userId: 'U1',
+          transcribeCommand: ['t', '{file}'],
           fileRoots: [tmp],
           deny: [],
           quarantineRoot: tmp,

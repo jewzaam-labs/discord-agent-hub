@@ -371,7 +371,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       if (!claim(c)) throw new HttpError(401, 'token already used'); // a read token mints one cookie only
       commit(c);
       log('drop: session minted', { thread: c.thread, folder: c.folder, jti: c.jti });
-      const exp = Math.min(c.exp, now() + cfg.sessionTtlMs);
+      const exp = now() + cfg.sessionTtlMs; // the single-use read token only gates minting; the session lasts sessionTtlMs
       const value = signToken({ op: 'read', thread: c.thread, folder: c.folder, exp, jti: c.jti }, sessionKey);
       const attrs = `HttpOnly; SameSite=Strict${cfg.devInsecureLoopback ? '' : '; Secure'}; Max-Age=${Math.floor((exp - now()) / 1000)}`;
       return send(

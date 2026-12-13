@@ -5,7 +5,7 @@ import { readJson, writeJsonAtomic } from '../util/store.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const REQUEST_TTL = 5 * MIN;
+export const REQUEST_TTL = 5 * MIN;
 const REPLACE_AFTER = 60_000;
 const MAX_OUTSTANDING = 3;
 const PER_SOURCE_HOUR = 5;
@@ -61,7 +61,7 @@ export class Auth implements AuthPort {
   private now: () => number;
   private random: (n: number) => Buffer;
   private store?: string;
-  private maxMs: number;
+  readonly maxMs: number; // session lifetime: the board cookie's Max-Age is derived from it
   private idleMs: number;
   private log: (...a: unknown[]) => void;
   private reqs = new Map<string, Req>();

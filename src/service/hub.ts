@@ -150,6 +150,7 @@ const short = (e: unknown): string =>
 /** Full error for the log (stack when there is one); short() stays for user-facing text. */
 const full = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 const text = (t: string): CommandResult => ({ kind: 'text', text: t });
+const failed = (t: string): CommandResult => ({ kind: 'text', text: t, failed: true });
 const NONE: CommandResult = { kind: 'none' };
 const goneError = (e: unknown): boolean => {
   const x = e as { status?: unknown; code?: unknown } | null;
@@ -973,7 +974,7 @@ export class Hub implements HubApi {
         // the board sends upload handles, never paths
         const paths = i.attachments.map((h) => this.uploads.get(h));
         if (!paths.every((p): p is string => p !== undefined))
-          return text('Unknown attachment: upload the file again.');
+          return failed('Unknown attachment: upload the file again.');
         i = { ...i, attachments: paths };
       }
       const tid = i.threadId;
@@ -981,9 +982,9 @@ export class Hub implements HubApi {
       let meta: ThreadMeta | null = null;
       if (tid !== 'main') {
         const known = this.store.state.threads[tid];
-        if (known?.closed) return text('This thread is closed.');
+        if (known?.closed) return failed('This thread is closed.');
         meta = known ?? (i.threadName ? this.register(tid, i.threadName) : null); // never a placeholder name: it would be pushed to Discord
-        if (!meta) return text('Unknown thread.');
+        if (!meta) return failed('Unknown thread.');
       }
       const parsed = t.trimStart().startsWith('!') ? parse(t) : null;
       if (record) this.addChat({ threadId: tid, role: 'user', text: t, origin: i.origin });
@@ -1002,7 +1003,7 @@ export class Hub implements HubApi {
       return r;
     } catch (e) {
       this.log('incoming', i.threadId, full(e));
-      return text(
+      return failed(
         e instanceof RunnerError ? `⚠ the session service answered ${e.status}` : '⚠ internal error, see the hub log',
       );
     }
@@ -1051,7 +1052,7 @@ export class Hub implements HubApi {
     } catch (e) {
       this.setTyping(meta.id, false);
       this.log('send', meta.id, full(e));
-      return text(`⚠ could not reach the session${e instanceof RunnerError ? ` (${e.status})` : ''}. Try again.`);
+      return failed(`⚠ could not reach the session${e instanceof RunnerError ? ` (${e.status})` : ''}. Try again.`);
     }
     return NONE;
   }

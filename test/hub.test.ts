@@ -370,6 +370,7 @@ test('hasThread: main, known, closed, unknown', async (t) => {
   assert.deepEqual(await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' }), {
     kind: 'text',
     text: 'This thread is closed.',
+    failed: true,
   });
 });
 
@@ -380,13 +381,14 @@ test('a send failure comes back as a short warning and turns typing off', async 
   h.runner.failNext('putSession', 503);
   const r = await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
   assert.ok(r.kind === 'text' && /could not reach the session \(503\)/.test(r.text));
+  assert.ok(r.kind === 'text' && r.failed, 'marked as not delivered, so the board keeps the draft');
   await h.hub.incoming({ threadId: id, text: 'go2', origin: 'discord' });
   h.runner.failNext('send', 500);
   const r2 = await h.hub.incoming({ threadId: id, text: 'go3', origin: 'discord' });
   assert.ok(r2.kind === 'text' && /500/.test(r2.text));
   assert.equal(h.chat.typings.at(-1)!.on, false);
   const odd = await h.hub.incoming({ threadId: 'bad id!', text: 'x', origin: 'web' });
-  assert.deepEqual(odd, { kind: 'text', text: 'Unknown thread.' });
+  assert.deepEqual(odd, { kind: 'text', text: 'Unknown thread.', failed: true });
 });
 
 test('a thread made by hand in Discord is registered by its first message', async (t) => {
@@ -402,6 +404,6 @@ test('an unknown thread without a Discord name is not registered under a placeho
   const h = makeHub();
   t.after(h.cleanup);
   const r = await h.hub.incoming({ threadId: '778', text: 'hi', origin: 'web' });
-  assert.deepEqual(r, { kind: 'text', text: 'Unknown thread.' });
+  assert.deepEqual(r, { kind: 'text', text: 'Unknown thread.', failed: true });
   assert.equal(h.hub.snapshot().sessions.length, 0);
 });
