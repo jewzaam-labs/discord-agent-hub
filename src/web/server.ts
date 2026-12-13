@@ -213,7 +213,12 @@ export function createServer(o: ServerOptions) {
           headers.push(cookie(SESSION_COOKIE, s.token, { path: '/', maxAge: 7 * 24 * 3600, secure }));
           headers.push(cookie(NONCE_COOKIE, '', { path: '/auth', maxAge: 0, secure }));
         }
-        return send(res, 200, { status: s.status }, headers.length ? { 'Set-Cookie': headers } : {});
+        return send(
+          res,
+          200,
+          s.retryAfterS ? { status: s.status, retryAfterS: s.retryAfterS } : { status: s.status },
+          headers.length ? { 'Set-Cookie': headers } : {},
+        );
       }
       if (method === 'POST' && p === '/auth/signout') {
         auth.signOut(cookies[SESSION_COOKIE]);

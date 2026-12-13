@@ -51,6 +51,14 @@ export function parseConfig(raw: unknown, baseDir = process.cwd()): DropConfig {
   const floor = r.freeFloor === undefined ? 0.1 : Number(r.freeFloor);
   if (!(floor >= 0 && floor < 1)) throw new Error('drop config: freeFloor must be in [0,1)');
   const rate = (r.uploadRate ?? {}) as { max?: number; windowMs?: number };
+  const max = rate.max ?? 20;
+  const windowMs = rate.windowMs ?? 60_000;
+  if (!Number.isInteger(max) || max <= 0) throw new Error('drop config: uploadRate.max must be a positive integer');
+  if (!Number.isInteger(windowMs) || windowMs <= 0)
+    throw new Error('drop config: uploadRate.windowMs must be a positive integer');
+  const ttl = r.sessionTtlMs === undefined ? 15 * 60_000 : r.sessionTtlMs;
+  if (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0)
+    throw new Error('drop config: sessionTtlMs must be a positive number');
   const out: DropConfig = {
     root: abs(str('root')),
     secretFile: abs(str('secretFile')),
@@ -58,8 +66,8 @@ export function parseConfig(raw: unknown, baseDir = process.cwd()): DropConfig {
     port,
     allowedOrigins: origins as string[],
     freeFloor: floor,
-    uploadRate: { max: rate.max ?? 20, windowMs: rate.windowMs ?? 60_000 },
-    sessionTtlMs: typeof r.sessionTtlMs === 'number' ? r.sessionTtlMs : 15 * 60_000,
+    uploadRate: { max, windowMs },
+    sessionTtlMs: ttl,
     devInsecureLoopback: dev,
   };
   if (tlsCert) out.tlsCert = abs(tlsCert);

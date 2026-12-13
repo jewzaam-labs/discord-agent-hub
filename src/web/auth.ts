@@ -227,10 +227,15 @@ export class Auth implements AuthPort {
   }
 
   /** Polled by the requesting browser; the nonce cookie must match, else the request looks unknown. */
-  status(requestId: string, nonce: string | undefined): { status: RequestStatus; token?: string } {
+  status(
+    requestId: string,
+    nonce: string | undefined,
+  ): { status: RequestStatus; token?: string; retryAfterS?: number } {
     this.sweep();
     const r = this.reqs.get(requestId);
     if (!r || !nonce || !same(sha(nonce), r.nonceHash) || r.claimed) return { status: 'expired' };
+    if (r.status === 'locked')
+      return { status: 'locked', retryAfterS: Math.max(1, Math.ceil((this.lockedUntil - this.now()) / 1000)) };
     if (r.status !== 'approved') return { status: r.status };
     r.claimed = true;
     r.endedAt = this.now();
