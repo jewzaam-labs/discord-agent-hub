@@ -305,7 +305,7 @@ test('voice limits: size, container sniffing, 6 per 10 minutes per thread, unkno
   await assert.rejects(h.hub.voice(id, new TextEncoder().encode('MZ not audio at all')), /unsupported audio/);
   await assert.rejects(h.hub.voice('999', webm()), /unknown thread/);
   const other = await h.thread('other');
-  for (let i = 0; i < 6 - 2; i++) await h.hub.voice(id, webm()); // 2 rejected above counted against the limit
+  for (let i = 0; i < 6; i++) await h.hub.voice(id, webm()); // rejected requests above took no slot
   await assert.rejects(h.hub.voice(id, webm()), /too many voice/);
   await h.hub.voice(other, webm()); // other thread has its own budget
   h.clock.advance(11 * 60_000);
@@ -392,7 +392,16 @@ test('a send failure comes back as a short warning and turns typing off', async 
 test('a thread made by hand in Discord is registered by its first message', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
-  await h.hub.incoming({ threadId: '777', text: 'hi', origin: 'discord' });
+  await h.hub.incoming({ threadId: '777', text: 'hi', origin: 'discord', threadName: '🔨 Fix the bug' });
   assert.equal(h.hub.snapshot().sessions[0]!.id, '777');
+  assert.equal(h.hub.snapshot().sessions[0]!.name, 'Fix the bug');
   assert.equal(h.runner.sent[0]!.key, '777');
+});
+
+test('an unknown thread without a Discord name is not registered under a placeholder', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const r = await h.hub.incoming({ threadId: '778', text: 'hi', origin: 'web' });
+  assert.deepEqual(r, { kind: 'text', text: 'Unknown thread.' });
+  assert.equal(h.hub.snapshot().sessions.length, 0);
 });

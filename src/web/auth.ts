@@ -80,9 +80,18 @@ export class Auth implements AuthPort {
     this.idleMs = o.idleMs ?? 12 * HOUR;
     this.log = o.log ?? (() => {});
     if (this.store) {
-      const d = readJson<{ sessions?: { h: string; c: number; l: number }[] }>(this.store);
-      for (const s of d?.sessions ?? []) {
-        if (typeof s.h === 'string' && Number.isFinite(s.c) && Number.isFinite(s.l)) {
+      const d = readJson<{ sessions?: unknown }>(this.store);
+      const list: unknown[] = Array.isArray(d?.sessions) ? d.sessions : [];
+      for (const e of list) {
+        if (!e || typeof e !== 'object') continue; // a hand-edited or corrupt store must not stop startup
+        const s = e as { h?: unknown; c?: unknown; l?: unknown };
+        if (
+          typeof s.h === 'string' &&
+          typeof s.c === 'number' &&
+          typeof s.l === 'number' &&
+          Number.isFinite(s.c) &&
+          Number.isFinite(s.l)
+        ) {
           this.sessions.set(s.h, { created: s.c, last: s.l });
         }
       }
@@ -159,18 +168,18 @@ export class Auth implements AuthPort {
   async request(source: string, userAgent: string): Promise<RequestResult> {
     this.sweep();
     const t = this.now();
-    if (t < this.lockedUntil) return this.refuse(423, 'sign-in is locked', this.lockedUntil - t, true);
+    if (t < this.lockedUntil) return this.refuse(source, 423, 'sign-in is locked', this.lockedUntil - t, true);
     const mine = this.pending().find((r) => r.source === source);
-    if (mine) return this.refuse(429, 'a request is already open', mine.expiresAt - t);
+    if (mine) return this.refuse(source, 429, 'a request is already open', mine.expiresAt - t);
     const hour = this.bySource.filter((x) => x.source === source);
-    if (hour.length >= PER_SOURCE_HOUR) return this.refuse(429, 'too many requests', HOUR - (t - hour[0]!.t));
+    if (hour.length >= PER_SOURCE_HOUR) return this.refuse(source, 429, 'too many requests', HOUR - (t - hour[0]!.t));
     if (this.bySource.length >= TOTAL_HOUR)
-      return this.refuse(429, 'too many requests', HOUR - (t - this.bySource[0]!.t));
+      return this.refuse(source, 429, 'too many requests', HOUR - (t - this.bySource[0]!.t));
     const open = this.pending();
     if (open.length >= MAX_OUTSTANDING) {
       const oldest = open[0]!;
       const wait = REPLACE_AFTER - (t - oldest.createdAt);
-      if (!this.reserved && wait > 0) return this.refuse(429, 'sign-in is busy', wait);
+      if (!this.reserved && wait > 0) return this.refuse(source, 429, 'sign-in is busy', wait);
       this.end(oldest, 'expired');
     }
     this.reserved = false;
@@ -215,12 +224,14 @@ export class Auth implements AuthPort {
       this.reqs.delete(r.id);
       const i = this.bySource.indexOf(entry);
       if (i >= 0) this.bySource.splice(i, 1);
-      return this.refuse(503, 'could not reach the owner', 30);
+      return this.refuse(source, 503, 'could not reach the owner', 30);
     }
+    this.log('sign-in request accepted', r.id, source);
     return { ok: true, requestId: r.id, pairingCode: code, expiresAt: r.expiresAt, nonce };
   }
 
-  private refuse(status: 423 | 429 | 503, error: string, ms: number, locked?: true): RequestResult {
+  private refuse(source: string, status: 423 | 429 | 503, error: string, ms: number, locked?: true): RequestResult {
+    if (status !== 503) this.log('sign-in request refused', error, source); // 503 is already logged as a post failure
     const r: RequestResult = { ok: false, status, error, retryAfterS: Math.max(1, Math.ceil(ms / 1000)) };
     if (locked) r.locked = true;
     return r;
@@ -241,7 +252,9 @@ export class Auth implements AuthPort {
     r.endedAt = this.now();
     const token = this.token();
     const t = this.now();
-    this.sessions.set(sha(token), { created: t, last: t });
+    const h = sha(token);
+    this.sessions.set(h, { created: t, last: t });
+    this.log('sign-in session minted', h.slice(0, 8));
     this.dirty = true;
     this.persist(true);
     return { status: 'approved', token };
@@ -290,6 +303,7 @@ export class Auth implements AuthPort {
 
   signOut(token: string | undefined): void {
     if (token && this.sessions.delete(sha(token))) {
+      this.log('sign-out', sha(token).slice(0, 8));
       this.dirty = true;
       this.persist(true);
     }
@@ -297,6 +311,7 @@ export class Auth implements AuthPort {
 
   signOutAll(): number {
     const n = this.sessions.size;
+    this.log('sign-out-all', n);
     this.sessions.clear();
     this.dirty = true;
     this.persist(true);

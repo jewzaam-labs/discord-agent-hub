@@ -326,13 +326,14 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       if (await this.answer(tid, parseReply(pq.cur.q, text))) return;
       // the session no longer waits for the answer: the text goes to it as a message
     }
-    if (isCmd) return this.deliver(target, { threadId: tid, text, origin: 'discord' });
+    if (isCmd) return this.deliver(target, { threadId: tid, text, origin: 'discord', threadName: msg.channel.name });
     const p = await this.prepare(msg, text, tid);
     if (!p) return;
     return this.deliver(target, {
       threadId: tid,
       text: p.text,
       origin: 'discord',
+      threadName: msg.channel.name,
       ...(p.attachments.length ? { attachments: p.attachments } : {}),
     });
   }

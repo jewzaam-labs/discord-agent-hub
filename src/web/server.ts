@@ -125,7 +125,10 @@ export function createServer(o: ServerOptions) {
   }
 
   function events(req: http.IncomingMessage, res: http.ServerResponse, token: string | undefined) {
-    if (streams >= MAX_SSE) return send(res, 503, { error: 'too many streams' });
+    if (streams >= MAX_SSE) {
+      o.log?.('sse refused: stream cap reached', streams, MAX_SSE);
+      return send(res, 503, { error: 'too many streams' });
+    }
     streams++;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -136,7 +139,10 @@ export function createServer(o: ServerOptions) {
     let closed = false;
     const write = (s: string) => {
       if (closed) return;
-      if (res.writableLength > 1024 * 1024) return stop(); // client is not reading
+      if (res.writableLength > 1024 * 1024) {
+        o.log?.('sse stopped: client not reading (backpressure)', streams);
+        return stop(); // client is not reading
+      }
       res.write(s);
     };
     const emit = (e: HubEvent) => {
@@ -250,6 +256,7 @@ export function createServer(o: ServerOptions) {
       const voice = p === '/api/voice';
       const threadId = await requireThread(url.searchParams.get('threadId'));
       const name = voice ? '' : str(url.searchParams.get('name'), 255);
+      if (!voice && !uploadLimit.canTake(sid)) throw new HttpError(429, 'rate limit'); // before the body is read; consumed once accepted
       const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES);
       if (body.length === 0) throw new HttpError(400, 'empty body');
       if (voice) {
@@ -260,8 +267,8 @@ export function createServer(o: ServerOptions) {
         }
         return send(res, 200, { ok: true });
       }
-      if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit');
       const saved = await hub.saveUpload(threadId, name, body);
+      if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit'); // concurrent uploads can pass the early check
       return send(res, 200, saved);
     }
 
@@ -324,6 +331,16 @@ export function createServer(o: ServerOptions) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
     if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
+    res.on('finish', () => {
+      if ([401, 403, 429].includes(res.statusCode))
+        o.log?.(
+          'web refused',
+          res.statusCode,
+          req.method,
+          (req.url ?? '').split('?')[0],
+          req.socket.remoteAddress ?? '',
+        );
+    });
     route(req, res).catch((e: unknown) => {
       if (res.headersSent) return res.destroy();
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });

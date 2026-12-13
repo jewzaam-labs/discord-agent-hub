@@ -152,6 +152,11 @@ export class RateLimit {
   get size(): number {
     return this.hits.size;
   }
+  /** Whether take() would succeed now; consumes nothing. */
+  canTake(key: string): boolean {
+    const t = this.now();
+    return (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs).length < this.max;
+  }
   take(key: string): boolean {
     const t = this.now();
     for (const [k, v] of this.hits) if (v.every((x) => t - x >= this.windowMs)) this.hits.delete(k); // bounded by live keys

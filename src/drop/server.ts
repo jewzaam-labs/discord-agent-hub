@@ -216,6 +216,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       }
       await fs.promises.rm(tmp, { force: true });
       commit(c);
+      log('drop: stored', { kind, thread: c.thread, folder: c.folder, name, size, jti: c.jti });
       return { path: final, size, sha256: sha256!.toLowerCase(), name, folder: c.folder };
     } catch (e) {
       release(c);
@@ -356,6 +357,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
         throw new HttpError(401, 'invalid token');
       if (!claim(c)) throw new HttpError(401, 'token already used'); // a read token mints one cookie only
       commit(c);
+      log('drop: session minted', { thread: c.thread, folder: c.folder, jti: c.jti });
       const exp = Math.min(c.exp, now() + cfg.sessionTtlMs);
       const value = signToken({ op: 'read', thread: c.thread, folder: c.folder, exp, jti: c.jti }, sessionKey);
       const attrs = `HttpOnly; SameSite=Strict${cfg.devInsecureLoopback ? '' : '; Secure'}; Max-Age=${Math.floor((exp - now()) / 1000)}`;

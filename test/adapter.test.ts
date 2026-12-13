@@ -141,7 +141,7 @@ describe('DiscordAdapter', () => {
     it('hands thread text to the hub and says nothing else', async () => {
       d.say(th, '  hi there ');
       await a.idle();
-      assert.deepEqual(hub.got, [{ threadId: th.id, text: 'hi there', origin: 'discord' }]);
+      assert.deepEqual(hub.got, [{ threadId: th.id, text: 'hi there', origin: 'discord', threadName: th.name }]);
       assert.deepEqual(th.sent, []);
       assert.equal(th.typing, 1); // typing while handling, no reaction or chatter
     });
