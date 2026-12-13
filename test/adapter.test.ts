@@ -554,6 +554,15 @@ describe('DiscordAdapter', () => {
       d.say(th, 'Beta');
       await a.idle();
       assert.match(th.texts.at(-1)!, /Could not deliver your answer, please reply again/);
+      // the question is kept: the next typed reply is parsed as the answer again
+      const calls: unknown[] = [];
+      hub.answer = async (...x: unknown[]) => {
+        calls.push(x);
+        return true;
+      };
+      d.say(th, 'Alpha');
+      await a.idle();
+      assert.equal(calls.length, 1);
     });
 
     it('a failed post leaves no open question, timer or poll vote target', async () => {

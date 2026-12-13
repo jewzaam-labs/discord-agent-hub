@@ -4,20 +4,25 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { NullChat, parseArgs, start } from '../src/main.ts';
+import { parseArgs, start } from '../src/main.ts';
+import { FakeRunner } from '../testkit/fake-runner.ts';
+import { startDev } from '../testkit/dev-main.ts';
+import { NullChat } from '../testkit/null-chat.ts';
 
 test('parseArgs: flags, values, defaults', () => {
-  assert.deepEqual(parseArgs([]), { devInsecureLoopback: false, fakeRunner: false, noDiscord: false });
-  assert.deepEqual(
-    parseArgs(['--dev-insecure-loopback', '--fake-runner', '--no-discord', '--config-dir', 'x', '--port', '0']),
-    { devInsecureLoopback: true, fakeRunner: true, noDiscord: true, configDir: 'x', port: 0 },
-  );
+  assert.deepEqual(parseArgs([]), { devInsecureLoopback: false });
+  assert.deepEqual(parseArgs(['--dev-insecure-loopback', '--config-dir', 'x', '--port', '0']), {
+    devInsecureLoopback: true,
+    configDir: 'x',
+    port: 0,
+  });
 });
 
 test('parseArgs rejects unknown flags, missing and bad values', () => {
   assert.throws(() => parseArgs(['--nope']), /unknown argument/);
+  assert.throws(() => parseArgs(['--fake-runner']), /unknown argument/); // dev wiring lives in testkit/dev-main.ts
   assert.throws(() => parseArgs(['--port']), /needs a value/);
-  assert.throws(() => parseArgs(['--port', '--fake-runner']), /needs a value/);
+  assert.throws(() => parseArgs(['--port', '--config-dir']), /needs a value/);
   assert.throws(() => parseArgs(['--port', '70000']), /--port/);
   assert.throws(() => parseArgs(['--port', 'abc']), /--port/);
   assert.throws(() => parseArgs(['--config-dir']), /needs a value/);
@@ -47,7 +52,10 @@ test('without TLS and without the dev flag start() refuses', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
   try {
     await assert.rejects(
-      start({ devInsecureLoopback: false, fakeRunner: true, noDiscord: true, configDir: dir, port: 0 }),
+      start(
+        { devInsecureLoopback: false, configDir: dir, port: 0 },
+        { runner: new FakeRunner(), chat: new NullChat() },
+      ),
       /HTTPS is required/,
     );
   } finally {
@@ -58,7 +66,7 @@ test('without TLS and without the dev flag start() refuses', async () => {
 test('dev mode with fake runner: starts, serves /healthz and /, stops cleanly', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ stateDir: path.join(dir, 'state') }));
-  const svc = await start({ devInsecureLoopback: true, fakeRunner: true, noDiscord: true, configDir: dir, port: 0 });
+  const svc = await startDev(['--config-dir', dir, '--port', '0']);
   try {
     assert.equal(svc.address.host, '127.0.0.1');
     assert.ok(svc.address.port > 0);

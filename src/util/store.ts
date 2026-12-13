@@ -63,11 +63,12 @@ export function readJson<T>(file: string): T | undefined {
   }
   try {
     return JSON.parse(raw.replace(/^﻿/, '')) as T;
-  } catch {
+  } catch (e) {
+    warn('store corrupt, set aside', file, (e as Error).name); // never the message: it can quote file content
     try {
       fs.renameSync(file, path.join(path.dirname(file), `${path.basename(file)}.corrupt-${Date.now()}`));
-    } catch {
-      /* keep going: the caller starts empty either way */
+    } catch (e2) {
+      warn('store corrupt file could not be set aside', file, (e2 as NodeJS.ErrnoException).code ?? (e2 as Error).name);
     }
     return undefined;
   }
