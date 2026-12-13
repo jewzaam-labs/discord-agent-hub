@@ -316,6 +316,23 @@ describe('DiscordAdapter', () => {
       for (const m of th.sent) assert.deepEqual(m.opts.allowedMentions, { parse: [] });
     });
 
+    it('a failure part-way reports the delivered chunks and a retry with skip sends only the rest', async () => {
+      const text = ['a'.repeat(1900), 'b'.repeat(1900), 'c'.repeat(1900)].join('\n');
+      const send = th.send.bind(th);
+      let n = 0;
+      th.send = async (o) => {
+        if (++n === 2) throw new Error('blip');
+        return send(o);
+      };
+      const err = await a.say(th.id, { text }).catch((e: unknown) => e as { sent?: number });
+      assert.equal((err as { sent?: number }).sent, 1);
+      await a.say(th.id, { text, skip: 1 });
+      assert.deepEqual(
+        th.texts.map((t) => t[0]),
+        ['a', 'b', 'c'],
+      );
+    });
+
     it('mention: pings only the owner, on the last chunk', async () => {
       await a.say(th.id, { text: 'done', mention: true });
       assert.equal(th.sent[0]!.opts.content, 'done\n<@U1>');
@@ -464,7 +481,7 @@ describe('DiscordAdapter', () => {
       assert.deepEqual(th.renames, ['🟢 work']);
     });
 
-    it('never renames an archived thread, and logs a rename failure without throwing', async () => {
+    it('never renames an archived thread, and logs a rename failure and rejects it', async () => {
       th.archived = true;
       await a.setThreadStatus(th.id, { name: 'work', state: 'running', asking: false });
       await a.idle();
@@ -473,9 +490,16 @@ describe('DiscordAdapter', () => {
       th.setName = async () => {
         throw new Error('rate');
       };
-      await a.setThreadStatus(th.id, { name: 'work', state: 'running', asking: false });
+      await assert.rejects(a.setThreadStatus(th.id, { name: 'work', state: 'running', asking: false }), /rate/);
       await a.idle();
       assert.ok(logs.some((l) => l[0] === 'rename'));
+    });
+
+    it('queued renames coalesce to the latest name and share the outcome', async () => {
+      const first = a.setThreadStatus(th.id, { name: 'work', state: 'running', asking: false });
+      const second = a.setThreadStatus(th.id, { name: 'work', state: 'stopped', asking: false });
+      await Promise.all([first, second]);
+      assert.deepEqual(th.renames, ['⚪ work']);
     });
 
     it('archiveThread archives and forgets an open question', async () => {

@@ -159,6 +159,17 @@ test('a final post that fails once is retried and delivered', async (t) => {
   );
 });
 
+test('a final post that failed part-way resumes after the delivered chunks', async (t) => {
+  const h = await started(t);
+  const a = await h.thread('a');
+  h.chat.failSayAfter = 2;
+  await final2(h, a, 'long');
+  assert.deepEqual(
+    h.chat.said.map((s) => [s.text, s.skip]),
+    [['long', 2]],
+  );
+});
+
 test('a final post that keeps failing is re-posted when Discord comes back', async (t) => {
   const h = await started(t);
   const a = await h.thread('a');
@@ -448,6 +459,7 @@ test('stream errors back off (doubling) and retry; the runner shows as down mean
 
 test('schedules: session items say the line, then reach the session; reminders mention', async (t) => {
   const h = await started(t);
+  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!in 1m check the build');
   await say(h, id, '!remind 2m stand up');
@@ -477,6 +489,7 @@ test('schedules: an item overdue at start fires late', async (t) => {
   t.after(h.cleanup);
   h.clock.t += 20 * 60_000;
   await h.hub.start();
+  h.hub.setDiscordUp(true);
   h.clock.advance(0);
   await h.settle();
   assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ (late) overdue', mention: true });
@@ -484,6 +497,7 @@ test('schedules: an item overdue at start fires late', async (t) => {
 
 test('schedules: a deleted thread drops the item; failures retry, then give up with a mention', async (t) => {
   const h = await started(t);
+  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!remind 1m gone');
   h.chat.failSay = Object.assign(new Error('Unknown Channel'), { status: 404 });
@@ -506,8 +520,33 @@ test('schedules: a deleted thread drops the item; failures retry, then give up w
   await h.settle();
   h.clock.advance(60_000);
   await h.settle();
-  assert.equal(h.hub.snapshot().schedules.length, 0);
+  assert.equal(h.hub.snapshot().schedules[0]!.status, 'failed', 'kept visible, not deleted');
   assert.deepEqual(h.chat.said.at(-1), { target: id, text: '⚠ could not deliver scheduled #2 (flaky)', mention: true });
+  const list = await say(h, id, '!schedules');
+  assert.ok(list.kind === 'schedules' && list.items.length === 1);
+  assert.equal(h.hub.restoreSchedule(2), true, 'retry');
+  h.clock.advance(1000);
+  await h.settle();
+  assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
+});
+
+test('schedules: a reminder waits while Discord is down without spending retries', async (t) => {
+  const h = await started(t);
+  h.hub.setDiscordUp(true);
+  const id = await h.thread();
+  await say(h, id, '!remind 1m call');
+  h.hub.setDiscordUp(false);
+  for (let i = 0; i < 6; i++) {
+    h.clock.advance(61_000);
+    await h.settle();
+  }
+  const it = h.hub.snapshot().schedules[0]!;
+  assert.equal(it.status, 'open');
+  assert.equal(it.tries ?? 0, 0);
+  h.hub.setDiscordUp(true);
+  h.clock.advance(31_000);
+  await h.settle();
+  assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
 });
 
 const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');

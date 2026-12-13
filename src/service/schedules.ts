@@ -4,12 +4,15 @@ const MAX_DELAY = 2 ** 31 - 1;
 const RETRIES = 3;
 const LATE_MS = 60000;
 const RESTORE_DELAY_MS = 600_000;
+const BLOCKED_POLL_MS = 30_000;
 
 export interface SchedulesOptions {
   items?: ScheduleItem[];
   nextId?: number;
   /** resolves = delivered, 'drop' = undeliverable (thread gone), throws = retry */
   fire: (it: ScheduleItem, late: boolean) => Promise<void | 'drop'>;
+  /** false = the port this item needs is down: it waits (no retry is spent) and is looked at again later. */
+  ready?: (it: ScheduleItem) => boolean;
   onGiveUp?: (it: ScheduleItem) => Promise<void>;
   onChange?: (threadId: string) => void;
   save?: (data: { nextId: number; items: ScheduleItem[] }) => void;
@@ -38,7 +41,7 @@ export class Schedules {
 
   private prune(): void {
     const cut = this.clock.now() - this.retention;
-    this.items = this.items.filter((i) => i.status === 'open' || (i.closedAt ?? 0) > cut);
+    this.items = this.items.filter((i) => i.status === 'open' || i.status === 'failed' || (i.closedAt ?? 0) > cut);
   }
 
   private changed(threadId: string): void {
@@ -58,7 +61,8 @@ export class Schedules {
     this.timer = null;
     const open = this.items.filter((i) => i.status === 'open');
     if (!this.started || !open.length) return;
-    const next = Math.min(...open.map((i) => i.due));
+    const t = this.clock.now();
+    const next = Math.min(...open.map((i) => (i.due <= t && !this.isReady(i) ? t + BLOCKED_POLL_MS : i.due)));
     // a delay past 2^31 ms fires at once: clamp, tick() re-arms when nothing is due
     this.timer = this.clock.setTimeout(
       () => void this.tick(),
@@ -74,6 +78,15 @@ export class Schedules {
     return id;
   }
 
+  private isReady(it: ScheduleItem): boolean {
+    return this.o.ready?.(it) ?? true;
+  }
+
+  /** Items that ran out of retries; they stay listed until restored or cancelled. */
+  failed(threadId?: string): ScheduleItem[] {
+    return this.items.filter((i) => i.status === 'failed' && (threadId === undefined || i.threadId === threadId));
+  }
+
   open(threadId?: string): ScheduleItem[] {
     return this.items
       .filter((i) => i.status === 'open' && (threadId === undefined || i.threadId === threadId))
@@ -87,7 +100,10 @@ export class Schedules {
 
   cancel(id: number, threadId?: string): boolean {
     const it = this.items.find(
-      (i) => i.id === id && i.status === 'open' && (threadId === undefined || i.threadId === threadId),
+      (i) =>
+        i.id === id &&
+        (i.status === 'open' || i.status === 'failed') &&
+        (threadId === undefined || i.threadId === threadId),
     );
     if (!it) return false;
     it.status = 'cancelled';
@@ -98,12 +114,14 @@ export class Schedules {
 
   restore(id: number): boolean {
     this.prune();
-    const it = this.items.find((i) => i.id === id && i.status === 'cancelled');
+    const it = this.items.find((i) => i.id === id && (i.status === 'cancelled' || i.status === 'failed'));
     if (!it) return false;
+    const retry = it.status === 'failed'; // a failed item is retried at once; a cancelled one gets a grace delay
     it.status = 'open';
     delete it.closedAt;
     delete it.tries;
-    if (it.due <= this.clock.now()) it.due = this.clock.now() + RESTORE_DELAY_MS;
+    if (retry) it.due = this.clock.now();
+    else if (it.due <= this.clock.now()) it.due = this.clock.now() + RESTORE_DELAY_MS;
     this.changed(it.threadId);
     return true;
   }
@@ -130,6 +148,7 @@ export class Schedules {
         .sort((a, b) => a.due - b.due);
       for (const it of due) {
         if (it.status !== 'open' || !this.items.includes(it)) continue; // cancelled while an earlier item was being delivered
+        if (!this.isReady(it)) continue; // its port is down: wait, spending no retry
         let r: void | 'drop' | 'retry';
         try {
           r = await this.o.fire(it, this.clock.now() - it.due > LATE_MS);
@@ -148,7 +167,8 @@ export class Schedules {
           } catch {
             /* the notice is best effort */
           }
-          this.items = this.items.filter((i) => i !== it);
+          it.status = 'failed';
+          it.closedAt = this.clock.now();
         } else if (r === 'drop') {
           this.items = this.items.filter((i) => i !== it);
         } else if (this.items.includes(it) && it.status === 'open') {

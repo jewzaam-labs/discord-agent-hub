@@ -90,17 +90,15 @@ export function createDropServer(o: DropServerOptions): http.Server {
       log('drop: could not persist used token', e); // the file is stored; the token stays burned for this process
     }
   };
+  // Counts only requests that passed validation (see receive), and forgets a thread whose window is empty.
   const rateOk = (thread: string): boolean => {
     const t = now();
     const arr = (hits.get(thread) ?? []).filter((x) => x > t - cfg.uploadRate.windowMs);
-    if (arr.length >= cfg.uploadRate.max) {
-      hits.set(thread, arr);
-      return false;
-    }
-    arr.push(t);
-    hits.set(thread, arr);
-    return true;
+    if (arr.length) hits.set(thread, arr);
+    else hits.delete(thread);
+    return arr.length < cfg.uploadRate.max;
   };
+  const rateHit = (thread: string): void => void hits.set(thread, [...(hits.get(thread) ?? []), now()]);
 
   const baseHeaders = (): Record<string, string> => ({
     'X-Content-Type-Options': 'nosniff',
@@ -177,7 +175,9 @@ export function createDropServer(o: DropServerOptions): http.Server {
     const dir = await resolveDir(kind, c.folder, true);
     if (!dir) throw new HttpError(500, 'no folder');
     await checkFloor(size);
+    if (kind === 'in' && !rateOk(c.thread)) throw new HttpError(429, 'too many uploads');
     if (!claim(c)) throw new HttpError(401, 'token already used');
+    if (kind === 'in') rateHit(c.thread);
     const tmp = path.join(dir, `.upload-${crypto.randomBytes(8).toString('hex')}.part`);
     const hash = crypto.createHash('sha256');
     let n = 0;
@@ -341,8 +341,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     if (method === 'POST' && url.pathname === '/upload') {
       const origin = requireOrigin(req);
       const c = claimsFor(req, 'upload');
-      if (c.origin && c.origin !== origin) throw new HttpError(403, 'origin not allowed');
-      if (!rateOk(c.thread)) throw new HttpError(429, 'too many uploads');
+      if (c.origin !== origin) throw new HttpError(403, 'origin not allowed');
       const { name, size, sha256, folder } = (await receive(req, 'in', c)) as Record<string, unknown>;
       return send(res, 200, { name, size, sha256, folder }, cors(req)); // no filesystem path to the browser
     }
