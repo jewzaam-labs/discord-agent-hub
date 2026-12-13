@@ -1156,10 +1156,15 @@ export class Hub implements HubApi {
             return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
           }
         }
-        meta.paused = false;
-        meta.held = [];
+        // Drop only the n messages sent. Any that arrived during the await stay held and the thread stays
+        // paused (nothing is lost, nothing is sent out of the user's sight); the next !resume sends them.
+        meta.held = (meta.held ?? []).slice(n);
+        const left = meta.held.length;
+        if (!left) meta.paused = false;
         this.store.save();
         this.syncStatus(meta.id);
+        if (left)
+          return `▶ Sent ${plural(n, 'message')}; ${plural(left, 'message')} arrived meanwhile, still paused (!resume again).`;
         if (!n) return '▶ Resumed (nothing held).';
         return `▶ Resumed, sent ${plural(n, 'message')} as one prompt.`;
       }

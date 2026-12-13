@@ -108,7 +108,7 @@ test('HubStore: a corrupt state file is set aside and the hub starts empty; a co
   st.load();
   assert.deepEqual(st.state.threads, {});
   assert.deepEqual(st.chat('7'), []);
-  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('hub.json.corrupt-')));
+  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('hub.json.bad-')));
   assert.ok(fs.readdirSync(path.join(dir, 'chat')).some((f) => f.startsWith('7.json.corrupt-')));
 });
 
@@ -289,4 +289,23 @@ test('FakeClock: timers fire in order, including ones armed by timers; clear wor
   c.advance(20);
   assert.deepEqual(log, [1, 2, 3]);
   assert.equal(c.now(), 20);
+});
+
+test('HubStore.load: absent file starts empty without setting anything aside', (t) => {
+  const dir = tmp(t);
+  const st = new HubStore({ dir });
+  st.load();
+  assert.deepEqual(st.state.threads, {});
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('HubStore.load: an unreadable hub.json throws, is not overwritten and no empty state is saved', (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, 'hub.json')); // reading a directory fails with EISDIR, not ENOENT
+  const logs: unknown[][] = [];
+  const st = new HubStore({ dir, log: (...a) => logs.push(a) });
+  assert.throws(() => st.load(), /cannot read .*hub\.json/);
+  assert.ok(logs.some((l) => l[0] === 'state unreadable'));
+  assert.ok(fs.statSync(path.join(dir, 'hub.json')).isDirectory());
+  assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith('hub.json.bad-')));
 });

@@ -745,6 +745,15 @@ describe('DiscordAdapter', () => {
       assert.equal(th.sent.length, 1); // buttons never post new messages
     });
 
+    it('button chains are keyed by message and the tails map empties when they settle', async () => {
+      await a.sayResult(th.id, { kind: 'schedules', scope: 'here', byThread: false, items: [sched(3, th.id)] });
+      const tails = (a as unknown as { tails: Map<string, unknown> }).tails;
+      for (let k = 0; k < 5; k++) d.press(th.sent[0]!, 'sched-cancel:3');
+      await a.idle();
+      await new Promise((r) => setImmediate(r));
+      assert.equal(tails.size, 0);
+    });
+
     it('todos: Done buttons, completed items disabled, press calls setTodoDone', async () => {
       await a.sayResult(th.id, {
         kind: 'todos',

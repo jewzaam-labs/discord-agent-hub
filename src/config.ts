@@ -154,12 +154,12 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
 
   const tlsCert = optPath(board, 'tlsCert', 'board.tlsCert');
   const tlsKey = optPath(board, 'tlsKey', 'board.tlsKey');
-  const origin = optUrl(board, 'origin', 'board.origin');
+  const origin = optUrl(board, 'origin', 'board.origin', true);
   const tokenFile = optPath(runner, 'tokenFile', 'runner.tokenFile');
 
   let dropOut: HubSettings['drop'];
   if (drop) {
-    const url = optUrl(drop, 'url', 'drop.url');
+    const url = optUrl(drop, 'url', 'drop.url', true);
     const secretFile = optPath(drop, 'secretFile', 'drop.secretFile');
     if (!url || !secretFile) throw new Error('config.json: "drop" needs "url" and "secretFile"');
     const folderRoot = optPath(drop, 'folderRoot', 'drop.folderRoot');

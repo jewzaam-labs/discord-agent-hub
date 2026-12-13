@@ -77,7 +77,7 @@ export interface DInteraction {
   customId?: string;
   user?: { id: string };
   isButton?(): boolean;
-  message?: { components: unknown[] };
+  message?: { id?: string; components: unknown[] };
   update(o: { flags?: number; components?: unknown[]; content?: string }): Promise<unknown>;
   deferUpdate(): Promise<unknown>;
 }
@@ -214,10 +214,12 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const p = (this.tails.get(key) ?? Promise.resolve()).then(fn).finally(() => {
       this.busy--;
     });
-    this.tails.set(
-      key,
-      p.catch(() => {}),
-    );
+    const tail: Promise<unknown> = p
+      .catch(() => {})
+      .then(() => {
+        if (this.tails.get(key) === tail) this.tails.delete(key); // still the last in line: nothing waits on it
+      });
+    this.tails.set(key, tail);
     return p;
   }
 
@@ -597,7 +599,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const id = i.customId ?? '';
     const hub = this.hub;
     const run = (fn: () => Promise<void>): void =>
-      void this.chain('b' + i.id, fn).catch((e) => this.log('button', msgOf(e)));
+      void this.chain('b' + (i.message?.id ?? i.id), fn).catch((e) => this.log('button', msgOf(e)));
     if (id.startsWith('signin-deny:')) {
       run(async () => {
         await i.deferUpdate();
