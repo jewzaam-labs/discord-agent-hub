@@ -345,3 +345,59 @@ test('HubStore.flush: a failed chat write is retried, keeps its dirty mark and d
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'chat', 'a.json'), 'utf8'))[0].id, '1');
   assert.equal(clock.pending, 0);
 });
+
+test('stop(): state is flushed even when a background job never finishes, and stop is bounded', async (t) => {
+  const h = makeHub({ hub: { deps: { stopWaitMs: 50 } } });
+  t.after(h.cleanup);
+  const id = await h.thread('x');
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  (h.hub as unknown as { track(p: Promise<unknown>): void }).track(new Promise(() => {})); // never resolves
+  const t0 = Date.now();
+  await h.hub.stop();
+  assert.ok(Date.now() - t0 < 5000);
+  const saved = JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'hub.json'), 'utf8'));
+  assert.ok(saved.threads[id]);
+});
+
+test('voice: a thread closed during transcription shows its reply once', async (t) => {
+  let close = (): void => {};
+  const h = makeHub({
+    hub: {
+      deps: {
+        transcribe: async () => {
+          close();
+          return 'hi';
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  const threads = (h.hub as unknown as { store: { state: { threads: Record<string, { closed?: boolean }> } } }).store
+    .state.threads;
+  close = () => void (threads[id]!.closed = true);
+  await h.hub.voice(id, Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]), 'audio/webm');
+  await h.settle();
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'system' && /closed/.test(m.text)).length, 1);
+});
+
+test('rules note and chat entry are recorded only after the send succeeds', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('r');
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.stop();
+  const boot = path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+  fs.writeFileSync(boot, 'BOOT RULE ONE: be brief.\nNEW RULE TWO.');
+  const meta = (h.hub as unknown as { store: { state: { threads: Record<string, { rulesHash?: string }> } } }).store
+    .state.threads[id]!;
+  meta.rulesHash = 'stale';
+  const before = h.chat.texts(id).length;
+  h.runner.failNext('send', 500);
+  await h.hub.incoming({ threadId: id, text: 'again', origin: 'discord' });
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 0);
+  assert.equal(h.chat.texts(id).filter((x) => /Global rules changed/.test(x)).length, 0);
+  assert.ok(h.chat.texts(id).length >= before);
+  await h.hub.incoming({ threadId: id, text: 'third', origin: 'discord' });
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
+});

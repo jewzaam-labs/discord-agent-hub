@@ -10,7 +10,9 @@ import { loadSecret } from './drop/config.ts';
 import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch } from './service/prs.ts';
+import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
+import type { RawPr } from './service/prs.ts';
 import type { AuthNotifier, ChatPort, CommandResult, Question, RunnerPort, SessionState } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
 import { Auth } from './web/auth.ts';
@@ -88,6 +90,22 @@ export class NullChat implements ChatPort, AuthNotifier {
   }
 }
 
+/** The PR feed with its remembered announcements and the late-bound merge signal. */
+export function makePrFeed(
+  settings: ReturnType<typeof loadSettings>,
+  hub: () => { onApprovedGreen(p: RawPr): void } | null,
+  fetch: () => Promise<RawPr[]> = () => ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser }),
+): PrFeed {
+  return new PrFeed({
+    githubUser: settings.githubUser,
+    agentUser: settings.agentUser,
+    debounceMs: 180_000,
+    fetch,
+    announced: loadAnnounced(settings.stateDir),
+    onApprovedGreen: (p) => hub()?.onApprovedGreen(p),
+  });
+}
+
 export async function start(opts: Args): Promise<{ stop(): Promise<void>; address: { host: string; port: number } }> {
   const dir = opts.configDir ?? configDir();
   const settings = loadSettings(dir);
@@ -144,15 +162,8 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
   }
 
   const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
-  const prFeed =
-    opts.fakeRunner || dev
-      ? null
-      : new PrFeed({
-          githubUser: settings.githubUser,
-          agentUser: settings.agentUser,
-          debounceMs: 180_000,
-          fetch: () => ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser }),
-        });
+  let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
+  const prFeed = opts.fakeRunner || dev ? null : makePrFeed(settings, () => hubRef);
   const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
   const hub = new Hub({
     runner,
@@ -165,6 +176,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
     dropSecret,
     configDir: dir,
   });
+  hubRef = hub;
   await hub.start();
   if (adapter) {
     adapter.attach(hub, auth);
@@ -190,9 +202,16 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
   let stopping: Promise<void> | null = null;
   const stop = (): Promise<void> =>
     (stopping ??= (async () => {
-      await web.close();
-      await hub.stop();
-      await discord?.destroy();
+      const errs: unknown[] = [];
+      for (const step of [() => web.close(), () => hub.stop(), () => discord?.destroy()]) {
+        try {
+          await step();
+        } catch (e) {
+          errs.push(e); // a failing step must not skip the ones after it
+          err('shutdown step failed:', (e as Error).message);
+        }
+      }
+      if (errs.length) throw errs[0];
     })());
   return { stop, address };
 }

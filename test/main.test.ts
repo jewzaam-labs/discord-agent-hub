@@ -75,3 +75,27 @@ test('dev mode with fake runner: starts, serves /healthz and /, stops cleanly', 
   }
   await assert.rejects(get(svc.address.port, '/healthz'));
 });
+
+test('makePrFeed wires remembered announcements and the late-bound merge signal', async () => {
+  const { makePrFeed } = await import('../src/main.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'hub.json'), JSON.stringify({ version: 1, announcedPrs: ['o/r#1@abc'] }));
+    const settings = { githubUser: 'u', agentUser: 'a', stateDir: dir } as Parameters<typeof makePrFeed>[0];
+    const got: number[] = [];
+    let hub: { onApprovedGreen(p: { number: number }): void } | null = null;
+    const feed = makePrFeed(
+      settings,
+      () => hub as never,
+      async () => [],
+    );
+    assert.deepEqual(feed.announced(), ['o/r#1@abc']);
+    const o = (feed as unknown as { o: { onApprovedGreen(p: { number: number }): void } }).o;
+    o.onApprovedGreen({ number: 1 }); // hub not built yet: ignored
+    hub = { onApprovedGreen: (p) => void got.push(p.number) };
+    o.onApprovedGreen({ number: 2 });
+    assert.deepEqual(got, [2]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

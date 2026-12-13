@@ -291,7 +291,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         await this.process(msg, tid, lobby);
       } catch (e) {
         this.log('process', tid, msgOf(e));
-        await this.say(lobby ? 'main' : tid, { text: `⚠ could not process that: ${msgOf(e)}` }).catch(() => {});
+        await this.say(lobby ? 'main' : tid, { text: `⚠ could not process that: ${msgOf(e)}` }).catch((e2) =>
+          this.log('say failed', tid, msgOf(e2)),
+        );
       } finally {
         this.clock.clearInterval(iv);
       }
@@ -353,7 +355,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
           parts.push(`[voice message transcript] ${await this.voice(a, msg.id, name)}`);
         } catch (e) {
           this.log('transcribe', msgOf(e));
-          await this.say(tid, { text: `Could not transcribe ${name}: ${msgOf(e).slice(0, 200)}` }).catch(() => {});
+          await this.say(tid, { text: `Could not transcribe ${name}: ${msgOf(e).slice(0, 200)}` }).catch((e2) =>
+            this.log('say failed', tid, msgOf(e2)),
+          );
         }
         continue;
       }
@@ -372,7 +376,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         );
       } catch (e) {
         this.log('attachment', msgOf(e));
-        await this.say(tid, { text: `Could not save ${name}: ${msgOf(e).slice(0, 200)}` }).catch(() => {});
+        await this.say(tid, { text: `Could not save ${name}: ${msgOf(e).slice(0, 200)}` }).catch((e2) =>
+          this.log('say failed', tid, msgOf(e2)),
+        );
         parts.push(`[attachment: ${info}, not saved]`);
       }
     }
@@ -614,7 +620,10 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     void pq.cur.msg?.poll?.end().catch(() => {}); // already ended is fine
     pq.cur = null;
     if (++pq.i < pq.qs.length) {
-      this.chain('o' + tid, () => this.askCurrent(tid)).catch((e) => this.log('ask', tid, msgOf(e)));
+      // outside the chain: askFailed says something, and say() queues on the same chain
+      this.chain('o' + tid, () => this.askCurrent(tid))
+        .catch((e) => this.askFailed(tid, pq, e))
+        .catch((e) => this.log('ask', tid, msgOf(e)));
       return true;
     }
     this.pq.delete(tid);
@@ -622,8 +631,25 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       return await this.hub.answer(tid, pq.requestId, pq.answers);
     } catch (e) {
       this.log('answer', tid, msgOf(e));
-      await this.say(tid, { text: 'Could not deliver your answer, please reply again.' }).catch(() => {});
+      await this.say(tid, { text: 'Could not deliver your answer, please reply again.' }).catch((e2) =>
+        this.log('say failed', tid, msgOf(e2)),
+      );
       return true;
+    }
+  }
+
+  // A follow-up question could not be posted: deliver what we have so the turn is not stuck.
+  private async askFailed(tid: string, pq: Pq, e: unknown): Promise<void> {
+    this.log('ask', tid, msgOf(e));
+    if (this.pq.get(tid)) return; // a newer question owns the thread
+    for (const q of pq.qs.slice(pq.i)) pq.answers[q.question] = '(could not ask)';
+    await this.say(tid, { text: 'Could not post the next question; sending your answers so far.' }).catch((e2) =>
+      this.log('say failed', tid, msgOf(e2)),
+    );
+    try {
+      await this.hub?.answer(tid, pq.requestId, pq.answers);
+    } catch (e3) {
+      this.log('answer', tid, msgOf(e3));
     }
   }
 

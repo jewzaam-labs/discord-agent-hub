@@ -653,6 +653,22 @@ describe('DiscordAdapter', () => {
       assert.deepEqual(hub.answers[0]!.answers, { 'Which?': 'Alpha', 'Second?': 'No' });
     });
 
+    it('a failed follow-up question delivers the partial answers with a marker and tells the user', async () => {
+      const q = Q1();
+      q.questions.push({
+        question: 'Second?',
+        header: 'h2',
+        multiSelect: false,
+        options: [{ label: 'Yes', description: '' }],
+      });
+      await a.ask(th.id, q);
+      th.failNextSend = new Error('boom');
+      d.vote(th.sent[0]!, 'Alpha');
+      await a.idle();
+      assert.deepEqual(hub.answers[0]!.answers, { 'Which?': 'Alpha', 'Second?': '(could not ask)' });
+      assert.ok(th.texts.some((x) => /Could not post the next question/.test(x)));
+    });
+
     it('a timeout answers so the turn does not block forever', async () => {
       await a.ask(th.id, Q1());
       clock.fireTimeouts();
