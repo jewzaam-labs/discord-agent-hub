@@ -72,7 +72,7 @@ test('dev mode with fake runner: starts, serves /healthz and /, stops cleanly', 
     assert.ok(svc.address.port > 0);
     const h = await get(svc.address.port, '/healthz');
     assert.equal(h.status, 200);
-    assert.deepEqual(JSON.parse(h.body), { ok: true });
+    assert.equal(JSON.parse(h.body).ok, true);
     const root = await get(svc.address.port, '/');
     assert.equal(root.status, 200);
     assert.match(root.body, /<html/i);

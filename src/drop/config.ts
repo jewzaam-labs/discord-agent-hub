@@ -44,13 +44,15 @@ export function parseConfig(raw: unknown, baseDir = process.cwd()): DropConfig {
   const host = dev ? '127.0.0.1' : str('host');
   if (dev && r.host !== undefined && r.host !== '127.0.0.1')
     throw new Error('drop config: devInsecureLoopback binds 127.0.0.1 only');
-  const port = r.port === undefined ? 8443 : Number(r.port);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('drop config: bad port');
+  const port = r.port === undefined ? 8443 : r.port; // no coercion: null, '' and booleans are errors, not 0 or 1
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535)
+    throw new Error('drop config: bad port');
   const origins = r.allowedOrigins;
   if (!Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === 'string' && o !== ''))
     throw new Error('drop config: allowedOrigins must be a non-empty string array');
-  const floor = r.freeFloor === undefined ? 0.1 : Number(r.freeFloor);
-  if (!(floor >= 0 && floor < 1)) throw new Error('drop config: freeFloor must be in [0,1)');
+  const floor = r.freeFloor === undefined ? 0.1 : r.freeFloor;
+  if (typeof floor !== 'number' || !(floor >= 0 && floor < 1))
+    throw new Error('drop config: freeFloor must be in [0,1)');
   const rate = (r.uploadRate ?? {}) as { max?: number; windowMs?: number };
   const max = rate.max ?? 20;
   const windowMs = rate.windowMs ?? 60_000;

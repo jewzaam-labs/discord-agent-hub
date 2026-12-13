@@ -709,6 +709,11 @@ async function doSend() {
     localMsg(tid, 'Send failed: ' + errText(r));
     return;
   }
+  if (r.data && r.data.delivered === false) {
+    // not delivered: keep the text and the attachment chips for a retry
+    localMsg(tid, resultText(r.data.result) || 'Send failed.');
+    return;
+  }
   drafts.delete(tid);
   if (sel === tid) ui.ta.value = '';
   const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');

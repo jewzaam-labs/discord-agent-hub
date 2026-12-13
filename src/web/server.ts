@@ -6,7 +6,7 @@ import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
-import { Auth } from './auth.ts';
+import { Auth, REQUEST_TTL } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -196,7 +196,13 @@ export function createServer(o: ServerOptions) {
       res.end(data);
       return;
     }
-    if (method === 'GET' && p === '/healthz') return send(res, 200, { ok: true });
+    // liveness (always 200 while the process serves) with the dependency states; readiness is 503 while one is down
+    if (method === 'GET' && (p === '/healthz' || p === '/readyz')) {
+      const h = hub.snapshot().health;
+      const ready = h.runner && h.discord && h.drop !== false;
+      if (p === '/healthz') return send(res, 200, { ok: true, ...h });
+      return send(res, ready ? 200 : 503, { ready, ...h });
+    }
 
     if (method === 'POST') {
       const origin = req.headers.origin;
@@ -217,14 +223,14 @@ export function createServer(o: ServerOptions) {
           res,
           200,
           { requestId: r.requestId, pairingCode: r.pairingCode, expiresAt: r.expiresAt },
-          { 'Set-Cookie': cookie(NONCE_COOKIE, r.nonce, { path: '/auth', maxAge: 300, secure }) },
+          { 'Set-Cookie': cookie(NONCE_COOKIE, r.nonce, { path: '/auth', maxAge: REQUEST_TTL / 1000, secure }) },
         );
       }
       if (method === 'GET' && p === '/auth/status') {
         const s = auth.status(url.searchParams.get('requestId') ?? '', cookies[NONCE_COOKIE]);
         const headers: string[] = [];
         if (s.token) {
-          headers.push(cookie(SESSION_COOKIE, s.token, { path: '/', maxAge: 7 * 24 * 3600, secure }));
+          headers.push(cookie(SESSION_COOKIE, s.token, { path: '/', maxAge: Math.floor(auth.maxMs / 1000), secure }));
           headers.push(cookie(NONCE_COOKIE, '', { path: '/auth', maxAge: 0, secure }));
         }
         return send(
@@ -295,7 +301,8 @@ export function createServer(o: ServerOptions) {
         attachments = b.attachments.map((a) => str(a, 1024));
       }
       const result = await hub.incoming({ threadId, text, origin: 'web', attachments });
-      return send(res, 200, { ok: true, result });
+      // delivered=false: nothing reached the session (the upload handles stay valid), so the board keeps the draft
+      return send(res, 200, { ok: true, delivered: !(result.kind === 'text' && result.failed), result });
     }
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);

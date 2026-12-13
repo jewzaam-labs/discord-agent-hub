@@ -305,7 +305,7 @@ test('session cookie attributes: dev omits Secure', async () => {
     assert.match(c, /HttpOnly/);
     assert.match(c, /SameSite=Strict/);
     assert.doesNotMatch(c, /Secure/);
-    assert.match(c, /Max-Age=60/);
+    assert.match(c, /Max-Age=900/); // sessionTtlMs (15 min default), not the read token's 60 s
   }
   assert.match(cookies[0] ?? '', /Path=\/list\/111/);
   assert.match(cookies[1] ?? '', /Path=\/file\/111/);
@@ -356,6 +356,8 @@ test('list and download with security headers; cookie is thread scoped and expir
     401,
   );
   clock += 120_000;
+  assert.equal((await get('/list/111/out')).status, 200, 'the session outlives the read token');
+  clock += 15 * 60_000;
   assert.equal((await get('/list/111/out')).status, 401);
 });
 
@@ -446,6 +448,11 @@ test('plain HTTP only in dev mode; config validation', () => {
   );
   assert.throws(() => parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b', allowedOrigins: [] }), /allowedOrigins/);
   assert.throws(() => parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b', freeFloor: 2 }), /freeFloor/);
+  // no coercion: null, '' and booleans are refused instead of becoming 0 or 1
+  for (const v of [null, '', true, '8443']) {
+    assert.throws(() => parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b', port: v }), /port/, String(v));
+    assert.throws(() => parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b', freeFloor: v }), /freeFloor/, String(v));
+  }
   assert.throws(() => parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b', port: 99999 }), /port/);
   const ok = parseConfig({ ...raw, tlsCert: 'a', tlsKey: 'b' }, tmp);
   assert.equal(ok.freeFloor, 0.1);

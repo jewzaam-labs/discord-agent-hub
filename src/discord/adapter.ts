@@ -2,7 +2,6 @@
 // under it is one session. It talks to a minimal discord.js-shaped surface (the D* interfaces below) so testkit/fake-discord.ts can
 // stand in. State lives in the service; the only state here is transient (open questions, typing timers, dedupe).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { chunk } from '../util/chunk.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
@@ -122,7 +121,7 @@ export interface AdapterConfig {
   deny: string[]; // files never attached (tokens, secrets.env, hub state)
   gzDir?: string; // the hub's gzip copies of oversize files
   quarantineRoot: string;
-  transcribeCommand?: string[];
+  transcribeCommand: string[]; // resolved by loadSettings (no machine default here)
   maxDiscordFileBytes?: number; // default 20 MiB
 }
 export interface AdapterDeps {
@@ -401,7 +400,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       fs.rmSync(file, { force: true }); // a re-delivered voice message reuses its name; download never overwrites
       await (this.deps.download ?? media.download)(a.url, file, { max: media.MAX_AUDIO_BYTES });
       return await (this.deps.transcribe ?? media.transcribe)(file, {
-        command: this.cfg.transcribeCommand ?? media.transcribeDefault(path.join(os.homedir(), 'source')),
+        command: this.cfg.transcribeCommand,
       });
     } finally {
       fs.rmSync(file, { force: true }); // the audio is discarded as soon as it is transcribed
