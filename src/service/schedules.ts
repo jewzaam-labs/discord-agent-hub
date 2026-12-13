@@ -156,6 +156,10 @@ export class Schedules {
         } catch {
           r = 'retry';
         }
+        if (it.status !== 'open' || !this.items.includes(it)) {
+          this.changed(it.threadId); // cancelled or dropped while fire() ran: keep that outcome
+          continue;
+        }
         if (r === 'retry') {
           it.tries = (it.tries ?? 0) + 1;
           if (it.tries < RETRIES) {
