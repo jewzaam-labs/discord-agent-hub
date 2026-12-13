@@ -199,6 +199,8 @@ export async function checkout(
         return { ok: false, error: 'gh returned unreadable PR data' };
       }
       if (!baseRef || !/^[0-9a-f]{40}$/.test(headOid)) return { ok: false, error: 'gh returned no PR head' };
+      if (!SAFE_BRANCH.test(baseRef) || baseRef.startsWith('-') || baseRef.includes('..'))
+        return { ok: false, error: 'unsupported base branch name' };
     } else if (!branch) {
       const v = await sh('gh', ['repo', 'view', slug, '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'], {
         timeoutMs: 60_000,

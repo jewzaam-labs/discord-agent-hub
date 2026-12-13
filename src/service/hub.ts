@@ -18,6 +18,7 @@ import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
+import { defaultReviewScriptsDir } from '../config.ts';
 import { Todos } from './todos.ts';
 import { RunnerError } from './types.ts';
 import type {
@@ -91,6 +92,15 @@ export const DUMP_PROMPT = `The owner sent !dump: persist all context from this 
 4. If knowledgebase or standards (C:/Users/thele/source/knowledgebase, .../standards) gained changes: check _claude/tools/registry.ps1 list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (Conventional Commits, Assisted-by footer), push to remote fork (thelenorith), and open a PR against the upstream default branch with: gh pr create --reviewer jewzaam. If the reviewer request is refused, say so. Never push to the upstream origin.
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
 
+/** The dump prompt with the configured script locations (backslashes become slashes). */
+export function dumpPrompt(o: { memoryScript?: string; registryScript?: string } = {}): string {
+  const fwd = (p: string): string => p.replaceAll('\\', '/');
+  let p = DUMP_PROMPT;
+  if (o.memoryScript) p = p.replaceAll('C:/Users/thele/source/memory/scripts/memory.ps1', fwd(o.memoryScript));
+  if (o.registryScript) p = p.replaceAll('_claude/tools/registry.ps1', fwd(o.registryScript));
+  return p;
+}
+
 const FILE_HINT =
   'File sharing: to send the user a screenshot or file, put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
   'Allowed: png jpg gif webp mp4 txt md log csv json pdf zip under the source root or the temp folder. The line is removed from the message and the file is attached; ' +
@@ -122,6 +132,9 @@ const short = (e: unknown): string =>
   String((e as Error)?.message ?? e)
     .split('\n')[0]!
     .slice(0, 200);
+
+/** Full error for the log (stack when there is one); short() stays for user-facing text. */
+const full = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 const text = (t: string): CommandResult => ({ kind: 'text', text: t });
 const NONE: CommandResult = { kind: 'none' };
 const goneError = (e: unknown): boolean => {
@@ -312,7 +325,7 @@ export class Hub implements HubApi {
   }
 
   private track<T>(p: Promise<T>): void {
-    const q = p.catch((e) => this.log('background', short(e))).finally(() => this.bg.delete(q));
+    const q = p.catch((e) => this.log('background', full(e))).finally(() => this.bg.delete(q));
     this.bg.add(q);
   }
 
@@ -321,7 +334,7 @@ export class Hub implements HubApi {
       if (this.stopped) return;
       this.tracked.setTimeout(() => {
         void fn()
-          .catch((e) => this.log('timer', short(e)))
+          .catch((e) => this.log('timer', full(e)))
           .finally(arm);
       }, ms);
     };
@@ -332,7 +345,7 @@ export class Hub implements HubApi {
     try {
       return await fn();
     } catch (e) {
-      this.log(what, short(e));
+      this.log(what, full(e));
       return undefined;
     }
   }
@@ -370,7 +383,7 @@ export class Hub implements HubApi {
           await this.relist();
           continue;
         }
-        this.log('events stream', short(e));
+        this.log('events stream', full(e));
       }
       if (this.stopped) break;
       await new Promise<void>((r) => this.tracked.setTimeout(r, backoff));
@@ -401,12 +414,14 @@ export class Hub implements HubApi {
       if (!meta) return; // not a thread of this hub
       this.enqueue(e.key, () => this.onThreadEvent(meta, e));
     } catch (x) {
-      this.log('event', e.type, short(x));
+      this.log('event', e.type, full(x));
     }
   }
 
   private enqueue(key: string, fn: () => Promise<void>): void {
-    const next = (this.chains.get(key) ?? Promise.resolve()).then(fn).catch((e) => this.log('event handler', short(e)));
+    const next = (this.chains.get(key) ?? Promise.resolve())
+      .then(fn)
+      .catch((e) => this.log('event handler', key, full(e)));
     this.chains.set(key, next);
     void next.then(() => {
       if (this.chains.get(key) === next) this.chains.delete(key);
@@ -499,7 +514,7 @@ export class Hub implements HubApi {
     try {
       this.chat.typing(id, on);
     } catch (e) {
-      this.log('typing', short(e));
+      this.log('typing', full(e));
     }
     this.emit({ type: 'typing', threadId: id, on });
   }
@@ -556,11 +571,11 @@ export class Hub implements HubApi {
         await this.chat.say(id, { text: out, files: attach.map((f) => f.path), mention: !quiet });
       } catch (e) {
         if (!attach.length) throw e;
-        this.log('attach failed', short(e)); // Discord refused the upload: still deliver the text
-        await this.chat.say(id, { text: `${out}\n(files could not be uploaded)`.slice(0, 1900), mention: !quiet });
+        this.log('attach failed', full(e)); // Discord refused the upload: still deliver the text
+        await this.chat.say(id, { text: `${out}\n(files could not be uploaded)`, mention: !quiet });
       }
     } catch (e) {
-      this.log('say final', id, short(e));
+      this.log('say final', id, full(e));
     } finally {
       for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
     }
@@ -593,7 +608,7 @@ export class Hub implements HubApi {
           chat: { name: f.name, path: r.path, size: r.size, sha256: r.sha256 },
         };
       } catch (e) {
-        this.log('drop put failed', short(e));
+        this.log('drop put failed', full(e));
       }
     }
     try {
@@ -609,7 +624,7 @@ export class Hub implements HubApi {
           chat: { name: `${f.name}.gz`, path: dest, size },
         };
     } catch (e) {
-      this.log('gzip failed', short(e));
+      this.log('gzip failed', full(e));
     }
     return { line: `(not attached: ${f.name}: file too large and no drop reachable)` };
   }
@@ -655,7 +670,7 @@ export class Hub implements HubApi {
     try {
       quota = this.quotaFn();
     } catch (e) {
-      this.log('quota', short(e));
+      this.log('quota', full(e));
     }
     return {
       now: this.clock.now(),
@@ -684,7 +699,7 @@ export class Hub implements HubApi {
       try {
         fn(e);
       } catch (x) {
-        this.log('subscriber', short(x));
+        this.log('subscriber', full(x));
       }
     }
   }
@@ -756,7 +771,7 @@ export class Hub implements HubApi {
       if (r.kind === 'text') this.addChat({ threadId: tid, role: 'system', text: r.text });
       return r;
     } catch (e) {
-      this.log('incoming', short(e));
+      this.log('incoming', i.threadId, full(e));
       return text(
         e instanceof RunnerError ? `⚠ the session service answered ${e.status}` : '⚠ internal error, see the hub log',
       );
@@ -805,7 +820,7 @@ export class Hub implements HubApi {
       await this.toSession(meta, i.text, { attachments: i.attachments, typing: true });
     } catch (e) {
       this.setTyping(meta.id, false);
-      this.log('send', meta.id, short(e));
+      this.log('send', meta.id, full(e));
       return text(`⚠ could not reach the session${e instanceof RunnerError ? ` (${e.status})` : ''}. Try again.`);
     }
     return NONE;
@@ -817,7 +832,7 @@ export class Hub implements HubApi {
     try {
       rules.store(this.settings.stateDir, snap);
     } catch (e) {
-      this.log('rules store', short(e));
+      this.log('rules store', full(e));
     }
     return snap;
   }
@@ -930,7 +945,7 @@ export class Hub implements HubApi {
           this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
         );
       } catch (e) {
-        this.log('rules delivery', meta.id, short(e));
+        this.log('rules delivery', meta.id, full(e));
       }
     }
     this.store.save();
@@ -1006,7 +1021,15 @@ export class Hub implements HubApi {
       case 'close':
         return this.close(meta);
       case 'dump':
-        await this.toSession(meta, DUMP_PROMPT, { typing: true });
+        for (const [what, key] of [
+          ['memory script', 'memoryScript'],
+          ['registry script', 'registryScript'],
+        ] as const) {
+          const p = this.settings[key];
+          if (p && !fs.existsSync(p))
+            return text(`!dump failed: ${what} not found at ${p}, set ${key} in config.json.`);
+        }
+        await this.toSession(meta, dumpPrompt(this.settings), { typing: true });
         return NONE;
       case 'pause':
       case 'resume':
@@ -1055,7 +1078,7 @@ export class Hub implements HubApi {
     try {
       id = await this.chat.createThread(title);
     } catch (e) {
-      this.log('new thread', short(e));
+      this.log('new thread', full(e));
       return `!new failed: the thread could not be created (${short(e).slice(0, 100)}).`;
     }
     const m = this.register(id, title, cwd ? { cwd } : {});
@@ -1067,9 +1090,8 @@ export class Hub implements HubApi {
   private posterPath(): string {
     try {
       const home = this.deps.homeDir ?? os.homedir();
-      const j = JSON.parse(
-        fs.readFileSync(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'),
-      ) as {
+      const file = this.settings.claudePluginsFile ?? path.join(home, '.claude', 'plugins', 'installed_plugins.json');
+      const j = JSON.parse(fs.readFileSync(file, 'utf8')) as {
         plugins?: Record<string, unknown>;
       };
       for (const [k, v] of Object.entries(j.plugins ?? j))
@@ -1084,14 +1106,16 @@ export class Hub implements HubApi {
     return `${this.settings.sourceRoot.replace(/\\/g, '/')}/jewzaam-reviews/${POSTER_REL}`;
   }
 
+  private reviewScriptsDir(): string {
+    return this.deps.reviewScriptsDir ?? this.settings.reviewScriptsDir ?? defaultReviewScriptsDir;
+  }
+
   private async startRun(
     meta: ThreadMeta,
     r: review.ReviewTarget,
     co: { path: string; sha: string; base: string },
   ): Promise<void> {
-    const scriptsDir = (
-      this.deps.reviewScriptsDir ?? path.join(this.settings.sourceRoot, 'discord-router', 'scripts')
-    ).replace(/\\/g, '/');
+    const scriptsDir = this.reviewScriptsDir().replace(/\\/g, '/');
     // raw: the skill invocation must be the first characters of the message
     await this.toSession(meta, review.startMessage(r, co.base), { raw: true, typing: true });
     await this.toSession(meta, review.postMessage(r, { scriptsDir, poster: this.posterPath(), sha: co.sha }), {
@@ -1103,6 +1127,9 @@ export class Hub implements HubApi {
     const r = review.parseReviewArg(arg);
     if (!r)
       return '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]';
+    const pack = path.join(this.reviewScriptsDir(), 'pack-findings.ps1');
+    if (!fs.existsSync(pack))
+      return `!review failed: pack-findings.ps1 not found at ${pack}, set reviewScriptsDir in config.json.`;
     const key = review.reviewKey(r);
     const checkout = this.deps.checkout ?? review.checkout;
     const old = Object.values(this.store.state.threads).find((t) => t.review === key && !t.closed);
@@ -1131,7 +1158,7 @@ export class Hub implements HubApi {
     try {
       id = await this.chat.createThread(review.threadTitle(r));
     } catch (e) {
-      this.log('review thread', short(e));
+      this.log('review thread', full(e));
       return `!review failed: the thread could not be created (${short(e).slice(0, 100)}).`;
     }
     const m = this.register(id, review.threadTitle(r), { cwd: co.path, review: key });
@@ -1139,7 +1166,7 @@ export class Hub implements HubApi {
     try {
       await this.startRun(m, r, co);
     } catch (e) {
-      this.log('review start', short(e));
+      this.log('review start', full(e));
       return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
     }
     return `<#${id}> started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). ${r.n ? 'Findings are posted to the PR when the review ends.' : 'Findings are reported in the thread when the review ends.'} Ask in the thread to verify fixes later.`;
@@ -1384,7 +1411,7 @@ export class Hub implements HubApi {
     try {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {
-      this.log('merge instruction', meta.id, short(e));
+      this.log('merge instruction', meta.id, full(e));
       this.prFeed?.forget(`${p.repo}#${p.number}@${p.headSha}`); // the next poll signals again
       this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
       this.store.save();
@@ -1468,7 +1495,7 @@ export class Hub implements HubApi {
           );
           if (r.kind === 'text') this.addChat({ threadId, role: 'system', text: r.text });
         } catch (e) {
-          this.log('voice', short(e));
+          this.log('voice', full(e));
           this.updateChat(threadId, bubble.id, { pending: false, text: `🎙 ⚠ ${short(e)}` });
         } finally {
           fs.rmSync(saved.path, { force: true });

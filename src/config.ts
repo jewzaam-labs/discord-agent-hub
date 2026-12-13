@@ -122,6 +122,9 @@ function optUrl(o: Obj | undefined, key: string, label: string, loopbackOnly = f
   return v;
 }
 
+/** pack-findings.ps1 is vendored in this repo's scripts folder. */
+export const defaultReviewScriptsDir = path.resolve(import.meta.dirname, '..', 'scripts');
+
 /** Default folder of the runner repo: its config port is 8420. */
 export const DEFAULT_RUNNER_URL = 'http://127.0.0.1:8420';
 
@@ -181,6 +184,12 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
     fileRoots = fr as string[];
   }
   const quotaFile = optPath(root, 'quotaFile', 'quotaFile');
+  // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
+  const ext = Object.fromEntries(
+    (['reviewScriptsDir', 'claudePluginsFile', 'memoryScript', 'registryScript'] as const)
+      .map((k) => [k, optPath(root, k, k)] as const)
+      .filter(([, v]) => v !== undefined),
+  );
 
   return {
     board: {
@@ -204,6 +213,7 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
     maxLiveSessions: optInt(root, 'maxLiveSessions', 'maxLiveSessions', 1, 1000) ?? 2,
     githubUser: optStr(root, 'githubUser', 'githubUser') ?? 'jewzaam',
     agentUser: optStr(root, 'agentUser', 'agentUser') ?? 'thelenorith',
+    ...ext,
     ...(quotaFile ? { quotaFile } : {}),
   };
 }

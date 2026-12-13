@@ -564,3 +564,15 @@ test('runner health stays down when the event stream never opens', async (t) => 
   await h.settle();
   assert.equal(h.hub.snapshot().health.runner, false);
 });
+
+test('a refused upload keeps the whole text for the adapter to chunk', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  const f = path.join(h.settings.sourceRoot, 'b.txt');
+  fs.writeFileSync(f, 'x');
+  h.chat.failSayFiles = new Error('Request entity too large');
+  const long = 'y'.repeat(3000);
+  await final(h, id, `${long}\n[[file:${f}]]`);
+  assert.ok(h.chat.said[0]!.text.startsWith(long));
+  assert.match(h.chat.said[0]!.text, /\(files could not be uploaded\)$/);
+});

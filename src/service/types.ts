@@ -262,4 +262,9 @@ export interface HubSettings {
   maxLiveSessions: number;
   githubUser: string; // whose review requests drive the PR chips
   agentUser: string; // the account that authors agent PRs
+  // External locations (config.ts fills the defaults; each is checked when the command that needs it runs)
+  reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
+  claudePluginsFile?: string; // Claude's installed_plugins.json, used to find the review poster
+  memoryScript?: string; // memory.ps1 named in the !dump prompt
+  registryScript?: string; // registry.ps1 named in the !dump prompt
 }

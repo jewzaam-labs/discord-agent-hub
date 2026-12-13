@@ -433,3 +433,18 @@ test('!resume removes only the messages it sent; one held during the send stays 
   assert.match(h.runner.sent[1]!.text, /late$/);
   assert.equal(txt(await say(h, id, '!resume')), 'Not paused.');
 });
+
+test('!dump and !review name a missing external file and the key to set', async (t) => {
+  const h = makeHub({ settings: { memoryScript: '/nope/memory.ps1', reviewScriptsDir: '/nope/scripts' } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  assert.match(txt(await say(h, id, '!dump')), /memory script not found at \/nope\/memory\.ps1, set memoryScript/);
+  assert.match(
+    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    /pack-findings\.ps1 not found at .*, set reviewScriptsDir/,
+  );
+  const ok = makeHub({ settings: { memoryScript: 'C:\\m\\memory.ps1', registryScript: 'C:\\r\\registry.ps1' } });
+  t.after(ok.cleanup);
+  const { dumpPrompt } = await import('../src/service/hub.ts');
+  assert.match(dumpPrompt(ok.settings), /C:\/m\/memory\.ps1 add .*C:\/r\/registry\.ps1 list/s);
+});

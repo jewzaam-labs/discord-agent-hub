@@ -31,6 +31,8 @@ export interface ServerOptions {
   /** Origin of the drop service, allowed in connect-src. */
   dropOrigin?: string;
   now?: () => number;
+  /** Unexpected request failures (method and path only; never query or cookies). */
+  log?: (...a: unknown[]) => void;
 }
 
 const STATIC: Record<string, [string, string]> = {
@@ -317,6 +319,8 @@ export function createServer(o: ServerOptions) {
     route(req, res).catch((e: unknown) => {
       if (res.headersSent) return res.destroy();
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+      const path = (req.url ?? '').split('?')[0];
+      o.log?.('request failed', req.method, path, e instanceof Error ? (e.stack ?? e.message) : String(e));
       send(res, 500, { error: 'internal error' });
     });
   };

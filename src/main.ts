@@ -172,6 +172,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
     hub,
     auth,
     settings: settings.board,
+    log: err,
     devInsecureLoopback: dev,
     dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
   });

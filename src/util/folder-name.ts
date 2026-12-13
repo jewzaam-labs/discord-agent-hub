@@ -54,7 +54,9 @@ export class FolderMap {
   }
 
   private pick(threadId: string, threadName: string): string {
-    const base = folderName(threadName, threadId);
+    let base = folderName(threadName, threadId);
+    // 'Main' belongs to the main thread; any other thread that sanitizes to it gets the suffix.
+    if (threadId !== 'main' && key(base) === 'main') base = `${base} - ${threadId}`;
     const taken = new Set<string>();
     for (const [id, f] of this.byThread) if (id !== threadId) taken.add(key(f));
     let name = base;
