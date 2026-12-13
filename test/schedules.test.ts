@@ -247,6 +247,22 @@ test('cancel while an earlier item is being delivered skips the cancelled one', 
   assert.equal(s.all().find((i) => i.id === 2)!.status, 'cancelled');
 });
 
+test('an item cancelled while its own delivery fails stays cancelled, with no retry or give-up', async () => {
+  let sref: Schedules | undefined;
+  const { s, st } = make(async (it) => {
+    sref!.cancel(it.id);
+    throw new Error('send failed');
+  });
+  sref = s;
+  const id = s.add({ kind: 'session', threadId: 't', due: st.t, text: 'a' });
+  st.t += 5;
+  await s.tick();
+  const it = s.all().find((i) => i.id === id)!;
+  assert.equal(it.status, 'cancelled');
+  assert.equal(it.tries ?? 0, 0);
+  assert.deepEqual(st.gaveUp, []);
+});
+
 test('tick is not re-entrant', async () => {
   let calls = 0;
   let release: () => void = () => {};

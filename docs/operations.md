@@ -40,7 +40,7 @@ Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle 
 
 ## Dev mode
 
-`node testkit/dev-main.ts [--port N]` binds 127.0.0.1 over plain HTTP, uses the in-memory fake runner and no Discord. This is the only plain-HTTP mode. Never expose it.
+`node testkit/dev-main.ts [--config-dir <dir>] [--port N]` binds 127.0.0.1 over plain HTTP (default port 8443), uses the in-memory fake runner and no Discord. Without `--config-dir` it creates a fresh temp folder for config.json and the state folder, and prints its path. With `--config-dir` it reads that folder's config.json and writes the hub store, rules, chat and sign-in sessions under its `stateDir`: never point it at the live hub's config folder. This is the only plain-HTTP mode. Never expose it.
 
 ## Troubleshooting
 
