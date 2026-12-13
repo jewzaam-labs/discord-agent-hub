@@ -79,6 +79,12 @@ export function normalizeState(raw: unknown): PersistedState {
   return s;
 }
 
+// JSON.parse messages quote file content: log only the class and the position (if any), never the text.
+const errClass = (e: unknown): string => {
+  const pos = /position (\d+)/.exec((e as Error).message ?? '')?.[1];
+  return `${(e as Error).name}${pos ? ` at position ${pos}` : ''}`;
+};
+
 /** hub.json was written by a newer hub; callers refuse to start and never rewrite it. */
 export class StateVersionError extends Error {
   constructor(version: unknown) {
@@ -174,10 +180,10 @@ export class HubStore {
         throw e;
       }
       // corrupt: keep it for the user, start empty. If the copy cannot be kept, never overwrite the original.
-      if (this.aside('bad', true)) this.log('state corrupt, set aside', (e as Error).message);
+      if (this.aside('bad', true)) this.log('state corrupt, set aside', this.file, errClass(e));
       else {
         this.locked = true;
-        this.log('state corrupt and could not be set aside; hub.json will not be overwritten', (e as Error).message);
+        this.log('state corrupt and could not be set aside; hub.json will not be overwritten', this.file, errClass(e));
       }
       this.state = emptyState();
     }

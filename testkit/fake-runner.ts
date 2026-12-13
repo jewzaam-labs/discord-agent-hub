@@ -268,6 +268,8 @@ export class FakeChat implements ChatPort {
   /** The next say() rejects with this (once); failSayFiles: every say() that carries files rejects. */
   failSay: Error | null = null;
   failSayFiles: Error | null = null;
+  /** Every say() rejects with this until cleared. */
+  failSayAll: Error | null = null;
   failCreate: Error | null = null;
   /** The next setThreadStatus() rejects with this (once). */
   failStatus: Error | null = null;
@@ -290,6 +292,7 @@ export class FakeChat implements ChatPort {
     this.archived.push(threadId);
   }
   async say(target: string, msg: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
+    if (this.failSayAll) throw this.failSayAll;
     if (this.failSay) {
       const e = this.failSay;
       this.failSay = null;

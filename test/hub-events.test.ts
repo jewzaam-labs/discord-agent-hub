@@ -121,18 +121,61 @@ test('a refused Discord upload still delivers the text', async (t) => {
   assert.equal(h.chat.said[0]!.files, undefined);
 });
 
+// retries wait on the (fake) clock: keep moving it until the reply settles
+const final2 = async (h: Harness, key: string, text: string) => {
+  h.runner.emit({ type: 'assistant.text', key, text, final: true });
+  let done = false;
+  const settled = h.settle().then(() => void (done = true));
+  while (!done) {
+    await new Promise((r) => setImmediate(r));
+    h.clock.advance(5000);
+  }
+  await settled;
+};
+
 test('a failing final post is logged and does not break the next thread', async (t) => {
   const h = await started(t);
   const a = await h.thread('a');
   const b = await h.thread('b');
-  h.chat.failSay = new Error('boom');
-  await final(h, a, 'lost');
-  await final(h, b, 'kept');
+  h.chat.failSayAll = new Error('boom');
+  await final2(h, a, 'lost');
+  h.chat.failSayAll = null;
+  await final2(h, b, 'kept');
   assert.deepEqual(
     h.chat.said.map((s) => s.target),
     [b],
   );
   assert.ok(h.logs.some((l) => l[0] === 'say final'));
+});
+
+test('a final post that fails once is retried and delivered', async (t) => {
+  const h = await started(t);
+  const a = await h.thread('a');
+  h.chat.failSay = new Error('blip');
+  await final2(h, a, 'hello');
+  assert.deepEqual(
+    h.chat.said.map((s) => [s.target, s.text]),
+    [[a, 'hello']],
+  );
+});
+
+test('a final post that keeps failing is re-posted when Discord comes back', async (t) => {
+  const h = await started(t);
+  const a = await h.thread('a');
+  h.chat.failSayAll = new Error('down');
+  await final2(h, a, 'later');
+  assert.equal(h.chat.said.length, 0);
+  h.chat.failSayAll = null;
+  h.hub.setDiscordUp(true);
+  await h.settle();
+  assert.deepEqual(
+    h.chat.said.map((s) => [s.target, s.text]),
+    [[a, 'later']],
+  );
+  h.hub.setDiscordUp(false);
+  h.hub.setDiscordUp(true);
+  await h.settle();
+  assert.equal(h.chat.said.length, 1); // not posted twice
 });
 
 test('a file over the Discord limit goes to the drop and the message says where', async (t) => {

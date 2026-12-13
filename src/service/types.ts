@@ -216,6 +216,7 @@ export interface HubApi {
   ): { url: string; token: string; folder: string } | null;
   /** Thread id for a thread name or id, for the "thread headings are clickable" feature. */
   hasThread(threadId: string): boolean;
+  dropConfigured(): boolean;
 }
 
 // ---------- board sign-in (web/auth.ts implements AuthPort; the adapter implements AuthNotifier) ----------

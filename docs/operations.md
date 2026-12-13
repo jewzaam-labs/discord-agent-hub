@@ -32,7 +32,7 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 ## Dev mode
 
-`node src/main.ts --dev-insecure-loopback --fake-runner --no-discord [--port N]` binds 127.0.0.1 over plain HTTP, uses the in-memory fake runner and no Discord. This is the only plain-HTTP mode. Never expose it.
+`node testkit/dev-main.ts [--port N]` binds 127.0.0.1 over plain HTTP, uses the in-memory fake runner and no Discord. This is the only plain-HTTP mode. Never expose it.
 
 ## Troubleshooting
 

@@ -124,6 +124,7 @@ export interface HubOptions {
     putToDrop?: typeof putToDrop;
     rulesFiles?: rules.RulesConfig;
     homeDir?: string;
+    sayRetryMs?: number; // base backoff between tries of a failed final post (default 1000)
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
@@ -192,6 +193,7 @@ export class Hub implements HubApi {
   private bg = new Set<Promise<unknown>>();
   private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  private pendingFinals = new Map<string, { text: string; mention: boolean }[]>(); // final replies Discord refused
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
@@ -274,6 +276,7 @@ export class Hub implements HubApi {
   setDiscordUp(up: boolean): void {
     if (this.discordUp === up) return;
     this.discordUp = up;
+    if (up && this.pendingFinals.size) this.track(this.repostFinals());
     this.publish();
   }
 
@@ -584,17 +587,57 @@ export class Hub implements HubApi {
     const out = [body, ...lines].filter(Boolean).join('\n') || (attach.length ? '📎' : '(empty reply)');
     this.addChat({ threadId: id, role: 'assistant', text: out, ...(chatFiles.length ? { files: chatFiles } : {}) });
     try {
-      try {
-        await this.chat.say(id, { text: out, files: attach.map((f) => f.path), mention: !quiet });
-      } catch (e) {
-        if (!attach.length) throw e;
-        this.log('attach failed', full(e)); // Discord refused the upload: still deliver the text
-        await this.chat.say(id, { text: `${out}\n(files could not be uploaded)`, mention: !quiet });
+      const post = async (): Promise<void> => {
+        try {
+          await this.chat.say(id, { text: out, files: attach.map((f) => f.path), mention: !quiet });
+        } catch (e) {
+          if (!attach.length) throw e;
+          this.log('attach failed', full(e)); // Discord refused the upload: still deliver the text
+          await this.chat.say(id, {
+            text: `${out}
+(files could not be uploaded)`,
+            mention: !quiet,
+          });
+        }
+      };
+      for (let n = 1; ; n++) {
+        try {
+          await post();
+          break;
+        } catch (e) {
+          if (n >= 3) throw e;
+          this.log('say final retry', id, full(e));
+          await new Promise<void>((r) => this.tracked.setTimeout(r, (this.deps.sayRetryMs ?? 1000) * n));
+        }
       }
     } catch (e) {
       this.log('say final', id, full(e));
+      // keep it for when Discord is back (setDiscordUp(true)); the files are not re-sent
+      const q = this.pendingFinals.get(id) ?? [];
+      q.push({
+        text: attach.length
+          ? `${out}
+(files could not be uploaded)`
+          : out,
+        mention: !quiet,
+      });
+      this.pendingFinals.set(id, q);
     } finally {
       for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
+    }
+  }
+
+  private async repostFinals(): Promise<void> {
+    for (const [id, q] of [...this.pendingFinals]) {
+      try {
+        while (q.length) {
+          await this.chat.say(id, q[0]!);
+          q.shift();
+        }
+        this.pendingFinals.delete(id);
+      } catch (e) {
+        this.log('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
+      }
     }
   }
 
@@ -1575,6 +1618,10 @@ export class Hub implements HubApi {
     this.uploads.set(handle, saved);
     if (this.uploads.size > MAX_UPLOAD_HANDLES) this.uploads.delete(this.uploads.keys().next().value!);
     return { handle, ...info };
+  }
+
+  dropConfigured(): boolean {
+    return !!this.settings.drop && !!this.dropSecret;
   }
 
   dropToken(

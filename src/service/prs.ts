@@ -26,6 +26,8 @@ export interface RawPr {
     startedAt?: string | null;
   }[];
   agentReview?: { sha: string; findings: number } | null;
+  // each reviewer's latest APPROVED review: who and on which commit
+  approvals?: { login: string; sha: string }[];
   sentBackAt?: string | null;
 }
 
@@ -79,7 +81,8 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   const updated = ms(p.updatedAt);
   const sha7 = p.headSha.slice(0, 7);
 
-  if (p.reviewDecision === 'APPROVED') {
+  // Only the owner's approval of the current head counts; another user's (or a stale) approval must not trigger a merge.
+  if (p.reviewDecision === 'APPROVED' && p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha)) {
     const blocking = blockingReason(p, o);
     const req = o.requiredChecks?.length ? o.requiredChecks : null;
     const checks = req ? p.checks.filter((c) => req.includes(c.name)) : p.checks;
@@ -207,7 +210,7 @@ const FIELDS = `number url title isDraft headRefOid baseRefName updatedAt mergea
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }
-  reviews(last: 30) { nodes { body submittedAt commit { oid } } }
+  reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
   reviewThreads(first: 50) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
 interface GqlPr {
@@ -229,7 +232,15 @@ interface GqlPr {
       commit: { committedDate: string; statusCheckRollup: { contexts: { nodes: (GqlContext | null)[] } } | null };
     } | null)[];
   };
-  reviews: { nodes: ({ body: string; submittedAt: string | null; commit: { oid: string } | null } | null)[] };
+  reviews: {
+    nodes: ({
+      body: string;
+      submittedAt: string | null;
+      state?: string;
+      author?: { login: string } | null;
+      commit: { oid: string } | null;
+    } | null)[];
+  };
   reviewThreads: { nodes: ({ isResolved: boolean; comments: { nodes: ({ body: string } | null)[] } } | null)[] };
 }
 type GqlContext =
@@ -274,6 +285,18 @@ export function toRawPr(g: GqlPr): RawPr {
     ).length;
     agentReview = { sha: last.commit.oid, findings: inBody + open };
   }
+  // Latest decisive review per author (comments do not change a verdict); keep the approving ones.
+  const latest = new Map<string, NonNullable<(typeof g.reviews.nodes)[number]>>();
+  const byTime = g.reviews.nodes
+    .filter(
+      (r): r is NonNullable<typeof r> =>
+        !!r?.author && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED'),
+    )
+    .sort((a, b) => Date.parse(a.submittedAt ?? '') - Date.parse(b.submittedAt ?? '') || 0);
+  for (const r of byTime) latest.set(r.author!.login.toLowerCase(), r);
+  const approvals = [...latest.values()].flatMap((r) =>
+    r.state === 'APPROVED' && r.commit ? [{ login: r.author!.login, sha: r.commit.oid }] : [],
+  );
   return {
     repo: g.repository.nameWithOwner,
     number: g.number,
@@ -294,6 +317,7 @@ export function toRawPr(g: GqlPr): RawPr {
     }),
     checks,
     agentReview,
+    approvals,
   };
 }
 

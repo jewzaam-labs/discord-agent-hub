@@ -33,8 +33,10 @@ const hub: HubApi = {
   saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
+  dropConfigured: () => dropOn,
 };
 
+let dropOn = true;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
 fs.writeFileSync(path.join(dir, 'board.js'), 'x');
@@ -248,7 +250,13 @@ test('drop token', async () => {
   assert.deepEqual(ok.json, { url: 'https://drop', token: 'tok', folder: 'f' });
   const none = await post('/api/drop-token', { threadId: 't1', op: 'read' }, session);
   assert.equal(none.status, 404);
-  assert.deepEqual(none.json, { error: 'no drop configured' });
+  assert.deepEqual(none.json, { error: 'thread has no drop folder' });
+  assert.equal((await post('/api/drop-token', { threadId: 't1', op: 'upload' }, session)).status, 400); // no file
+  dropOn = false;
+  assert.deepEqual((await post('/api/drop-token', { threadId: 't1', op: 'read' }, session)).json, {
+    error: 'no drop configured',
+  });
+  dropOn = true;
   assert.equal((await post('/api/drop-token', { threadId: 't1', op: 'x' }, session)).status, 400);
   assert.equal(
     (await post('/api/drop-token', { threadId: 't1', op: 'upload', file: { ...f, sha256: 'zz' } }, session)).status,

@@ -1,4 +1,4 @@
-// Entry point: node src/main.ts [--dev-insecure-loopback] [--fake-runner] [--no-discord] [--config-dir <dir>] [--port <n>]
+// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { denyList, hubGzDir } from './discord/files.ts';
@@ -13,21 +13,19 @@ import { PrFeed, ghFetch } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import type { RawPr } from './service/prs.ts';
-import type { AuthNotifier, ChatPort, CommandResult, Question, RunnerPort, SessionState } from './service/types.ts';
+import type { AuthNotifier, ChatPort, RunnerPort } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
 import { Auth } from './web/auth.ts';
 import { createServer } from './web/server.ts';
 
 export interface Args {
   devInsecureLoopback: boolean;
-  fakeRunner: boolean;
-  noDiscord: boolean;
   configDir?: string;
   port?: number;
 }
 
 export function parseArgs(argv: string[]): Args {
-  const a: Args = { devInsecureLoopback: false, fakeRunner: false, noDiscord: false };
+  const a: Args = { devInsecureLoopback: false };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
     const value = (): string => {
@@ -36,8 +34,6 @@ export function parseArgs(argv: string[]): Args {
       return v;
     };
     if (x === '--dev-insecure-loopback') a.devInsecureLoopback = true;
-    else if (x === '--fake-runner') a.fakeRunner = true;
-    else if (x === '--no-discord') a.noDiscord = true;
     else if (x === '--config-dir') a.configDir = value();
     else if (x === '--port') {
       const v = value();
@@ -50,45 +46,6 @@ export function parseArgs(argv: string[]): Args {
 }
 
 const err = (...a: unknown[]) => console.error(...a);
-
-/** Stands in for Discord under --no-discord: one stderr line per call. */
-export class NullChat implements ChatPort, AuthNotifier {
-  private n = 0;
-  async createThread(title: string): Promise<string> {
-    const id = `dev-${++this.n}`;
-    err(`[chat] createThread ${id} "${title}"`);
-    return id;
-  }
-  async setThreadStatus(id: string, s: { name: string; state: SessionState; asking: boolean }): Promise<void> {
-    err(`[chat] status ${id} ${s.state}${s.asking ? ' asking' : ''} "${s.name}"`);
-  }
-  async archiveThread(id: string): Promise<void> {
-    err(`[chat] archive ${id}`);
-  }
-  async say(target: string, m: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
-    err(`[chat] say ${target}: ${m.text.slice(0, 200)}${m.files?.length ? ` (+${m.files.length} files)` : ''}`);
-  }
-  async ask(id: string, q: Question): Promise<void> {
-    err(`[chat] ask ${id} ${q.requestId}`);
-  }
-  async cancelAsk(id: string): Promise<void> {
-    err(`[chat] cancelAsk ${id}`);
-  }
-  typing(): void {}
-  async sayResult(target: string, r: CommandResult): Promise<void> {
-    err(`[chat] result ${target} ${r.kind}`);
-  }
-  async postRequest(r: { id: string }): Promise<string> {
-    err(`[chat] sign-in request ${r.id}`); // the pairing code is shown in the browser only
-    return r.id;
-  }
-  async deleteRequest(ref: string): Promise<void> {
-    err(`[chat] sign-in request ${ref} removed`);
-  }
-  async notify(text: string): Promise<void> {
-    err(`[chat] notify: ${text}`);
-  }
-}
 
 /** The PR feed with its remembered announcements and the late-bound merge signal. */
 export function makePrFeed(
@@ -106,7 +63,16 @@ export function makePrFeed(
   });
 }
 
-export async function start(opts: Args): Promise<{ stop(): Promise<void>; address: { host: string; port: number } }> {
+/** Ports a caller may inject instead of the real runner client and Discord adapter (used by testkit/dev-main.ts). */
+export interface Ports {
+  runner?: RunnerPort;
+  chat?: ChatPort & AuthNotifier;
+}
+
+export async function start(
+  opts: Args,
+  ports: Ports = {},
+): Promise<{ stop(): Promise<void>; address: { host: string; port: number }; hub: Hub }> {
   const dir = opts.configDir ?? configDir();
   const settings = loadSettings(dir);
   if (opts.port !== undefined) settings.board.port = opts.port;
@@ -123,18 +89,12 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
 
   // One effective token path for the client and every deny list (hub included), so the default can never differ.
   settings.runner.tokenFile ??= defaultTokenFile();
-  let runner: RunnerPort;
-  if (opts.fakeRunner) {
-    const { FakeRunner } = await import('../testkit/fake-runner.ts');
-    const fake = new FakeRunner();
-    fake.autoReply = true;
-    runner = fake;
-  } else runner = new RunnerClient(settings.runner);
+  const runner: RunnerPort = ports.runner ?? new RunnerClient(settings.runner);
 
   let chat: ChatPort & AuthNotifier;
   let discord: { destroy(): unknown } | null = null;
   let adapter: DiscordAdapter | null = null;
-  if (opts.noDiscord) chat = new NullChat();
+  if (ports.chat) chat = ports.chat;
   else {
     const cfg = loadConfig(dir);
     const client = await createClient(loadToken(dir));
@@ -163,7 +123,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
 
   const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
   let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
-  const prFeed = opts.fakeRunner || dev ? null : makePrFeed(settings, () => hubRef);
+  const prFeed = dev ? null : makePrFeed(settings, () => hubRef);
   const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
   const hub = new Hub({
     runner,
@@ -194,11 +154,6 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
   const address = await web.listen();
   err(`board listening on ${dev ? 'http' : 'https'}://${address.host}:${address.port}`);
 
-  if (opts.fakeRunner && opts.noDiscord) {
-    for (const t of ['!new demo session', '!new second demo session'])
-      await hub.incoming({ threadId: 'main', text: t, origin: 'web' });
-  }
-
   let stopping: Promise<void> | null = null;
   const stop = (): Promise<void> =>
     (stopping ??= (async () => {
@@ -213,7 +168,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
       }
       if (errs.length) throw errs[0];
     })());
-  return { stop, address };
+  return { stop, address, hub };
 }
 
 async function cli(): Promise<void> {

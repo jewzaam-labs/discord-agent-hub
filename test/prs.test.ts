@@ -24,6 +24,7 @@ function pr(over: Partial<RawPr> = {}): RawPr {
     reviewRequestedFrom: ['jewzaam'],
     checks: [{ name: 'automated-review', status: 'completed', conclusion: 'success' }],
     agentReview: { sha: SHA, findings: 0 },
+    approvals: [{ login: 'jewzaam', sha: SHA }],
     ...over,
   };
 }
@@ -252,7 +253,7 @@ test('PrFeed: approved+green signals once per head commit', async () => {
   await f.poll();
   assert.deepEqual(sigs, [SHA]);
   assert.equal(changes, 1, 'unchanged polls do not notify');
-  cur = { ...cur, headSha: 'd'.repeat(40) };
+  cur = { ...cur, headSha: 'd'.repeat(40), approvals: [{ login: 'jewzaam', sha: 'd'.repeat(40) }] };
   await f.poll();
   assert.deepEqual(sigs, [SHA, 'd'.repeat(40)]);
   assert.deepEqual(f.announced(), [`jewzaam-labs/hub#7@${SHA}`, `jewzaam-labs/hub#7@${'d'.repeat(40)}`]);
@@ -313,7 +314,13 @@ test('PrFeed: a dismissed approval followed by a new approval at a new head sign
   cur = { ...cur, reviewDecision: 'REVIEW_REQUIRED', headSha: 'e'.repeat(40), agentReview: null, checks: [] };
   await f.poll();
   assert.equal(f.cards()[0]?.state, 'pending');
-  cur = { ...cur, reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] };
+  cur = {
+    ...cur,
+    reviewDecision: 'APPROVED',
+    mergeStateStatus: 'CLEAN',
+    checks: [ok()],
+    approvals: [{ login: 'jewzaam', sha: 'e'.repeat(40) }],
+  };
   await f.poll();
   assert.deepEqual(sigs, [SHA, 'e'.repeat(40)]);
 });
@@ -503,4 +510,35 @@ test('ghFetch: one gh api graphql call, dedups, validates logins, surfaces error
     ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ stdout: '{"data":null,"errors":[]}' }) }),
     /no data/,
   );
+});
+
+test('classifyPr: approval by another user, or by the owner on an older commit, is not approved', () => {
+  const base = { reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] };
+  const other = classifyPr(pr({ ...base, approvals: [{ login: 'mallory', sha: SHA }] }), NOW, O);
+  assert.notEqual(other?.state, 'approved');
+  const stale = classifyPr(pr({ ...base, approvals: [{ login: 'jewzaam', sha: 'b'.repeat(40) }] }), NOW, O);
+  assert.notEqual(stale?.state, 'approved');
+});
+
+test('toRawPr: approvals keep each author latest APPROVED review with its commit', () => {
+  const rv = (login: string, state: string, t: string, oid = SHA) => ({
+    body: '',
+    state,
+    author: { login },
+    submittedAt: t,
+    commit: { oid },
+  });
+  const r = toRawPr(
+    gql({
+      reviews: {
+        nodes: [
+          rv('jewzaam', 'APPROVED', '2026-12-12T10:00:00Z', 'f'.repeat(40)),
+          rv('mallory', 'APPROVED', '2026-12-12T10:30:00Z'),
+          rv('mallory', 'CHANGES_REQUESTED', '2026-12-12T11:00:00Z'),
+          rv('jewzaam', 'COMMENTED', '2026-12-12T11:30:00Z'),
+        ],
+      },
+    }) as never,
+  );
+  assert.deepEqual(r.approvals, [{ login: 'jewzaam', sha: 'f'.repeat(40) }]);
 });

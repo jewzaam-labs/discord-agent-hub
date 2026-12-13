@@ -309,8 +309,10 @@ export function createServer(o: ServerOptions) {
         if (!/^[0-9a-f]{64}$/.test(sha256)) throw new HttpError(400, 'invalid file');
         file = { name: str(f.name, 255), size: f.size, sha256 };
       }
+      if (b.op === 'upload' && !file) throw new HttpError(400, 'file required for upload');
+      if (!hub.dropConfigured()) throw new HttpError(404, 'no drop configured');
       const t = hub.dropToken(threadId, b.op, file);
-      if (!t) throw new HttpError(404, 'no drop configured');
+      if (!t) throw new HttpError(404, 'thread has no drop folder');
       return send(res, 200, t);
     }
     throw new HttpError(404, 'not found');

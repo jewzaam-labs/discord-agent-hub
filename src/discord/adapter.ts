@@ -615,22 +615,33 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   private async answer(tid: string, value: string | string[]): Promise<boolean> {
     const pq = this.pq.get(tid);
     if (!pq?.cur || !this.hub) return false;
-    this.clock.clearTimeout(pq.cur.timer);
-    pq.answers[pq.cur.q.question] = answerValue(value);
-    void pq.cur.msg?.poll?.end().catch(() => {}); // already ended is fine
+    const cur = pq.cur;
+    this.clock.clearTimeout(cur.timer);
+    pq.answers[cur.q.question] = answerValue(value);
+    void cur.msg?.poll?.end().catch(() => {}); // already ended is fine
     pq.cur = null;
-    if (++pq.i < pq.qs.length) {
+    if (pq.i + 1 < pq.qs.length) {
+      pq.i++;
       // outside the chain: askFailed says something, and say() queues on the same chain
       this.chain('o' + tid, () => this.askCurrent(tid))
         .catch((e) => this.askFailed(tid, pq, e))
         .catch((e) => this.log('ask', tid, msgOf(e)));
       return true;
     }
-    this.pq.delete(tid);
+    // keep the question until the hub accepts the answer
     try {
-      return await this.hub.answer(tid, pq.requestId, pq.answers);
+      const ok = await this.hub.answer(tid, pq.requestId, pq.answers);
+      if (this.pq.get(tid) === pq) this.pq.delete(tid);
+      return ok;
     } catch (e) {
       this.log('answer', tid, msgOf(e));
+      if (this.pq.get(tid) === pq && !pq.cur) {
+        delete pq.answers[cur.q.question];
+        pq.cur = cur; // the next typed reply is parsed as the answer again
+        cur.timer = this.clock.setTimeout(() => {
+          if (pq.cur === cur) void this.answer(tid, cur.q.multiSelect && cur.sel.size ? [...cur.sel] : NO_ANSWER);
+        }, this.cfg.questionMs);
+      }
       await this.say(tid, { text: 'Could not deliver your answer, please reply again.' }).catch((e2) =>
         this.log('say failed', tid, msgOf(e2)),
       );

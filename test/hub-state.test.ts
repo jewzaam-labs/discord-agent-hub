@@ -401,3 +401,14 @@ test('rules note and chat entry are recorded only after the send succeeds', asyn
   await h.hub.incoming({ threadId: id, text: 'third', origin: 'discord' });
   assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
 });
+
+test('HubStore.load: corrupt state log carries the path and error class, never the parse message or content', (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, 'hub.json'), '{"secret-token-xyz": nope}');
+  const logs: string[] = [];
+  new HubStore({ dir, log: (...a) => logs.push(a.join(' ')) }).load();
+  const l = logs.find((x) => x.startsWith('state corrupt, set aside'));
+  assert.ok(l && l.includes('hub.json') && l.includes('SyntaxError'));
+  assert.ok(!logs.join('\n').includes('secret-token-xyz'));
+  assert.ok(!logs.join('\n').includes('Unexpected'));
+});

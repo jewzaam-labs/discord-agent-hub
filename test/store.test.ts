@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { store } from '../src/service/rules.ts';
 import { execFileSync } from 'node:child_process';
-import { ensureOwnerOnlyDir, readJson, setAclRunner, writeJsonAtomic } from '../src/util/store.ts';
+import { ensureOwnerOnlyDir, readJson, setAclRunner, setStoreWarn, writeJsonAtomic } from '../src/util/store.ts';
 
 process.env['HUB_SKIP_ACL'] = '1';
 
@@ -139,6 +139,22 @@ test('ensureOwnerOnlyDir runs the ACL step once per dir and retries after a fail
     Object.defineProperty(process, 'platform', platform);
     process.env['HUB_SKIP_ACL'] = skip;
     setAclRunner(execFileSync);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('readJson: logs path and error class when setting a corrupt file aside, never its content', () => {
+  const d = tmp();
+  const logs: string[] = [];
+  setStoreWarn((...a) => logs.push(a.join(' ')));
+  try {
+    const f = path.join(d, 'bad.json');
+    fs.writeFileSync(f, '{"secret-token-xyz": nope');
+    readJson(f);
+    assert.ok(logs.some((l) => l.startsWith('store corrupt, set aside') && l.includes(f) && l.includes('SyntaxError')));
+    assert.ok(!logs.join('\n').includes('secret-token-xyz'));
+  } finally {
+    setStoreWarn(console.error);
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
