@@ -117,6 +117,7 @@ export interface AdapterConfig {
   questionMs?: number; // default 3600000
   fileRoots: string[];
   deny: string[]; // files never attached (tokens, secrets.env, hub state)
+  gzDir?: string; // the hub's gzip copies of oversize files
   quarantineRoot: string;
   transcribeCommand?: string[];
   maxDiscordFileBytes?: number; // default 20 MiB
@@ -164,8 +165,8 @@ const plain = (s: string, n: number): string =>
 
 export class DiscordAdapter implements ChatPort, AuthNotifier {
   private client: DClient;
-  private cfg: Required<Omit<AdapterConfig, 'guildId' | 'transcribeCommand'>> &
-    Pick<AdapterConfig, 'guildId' | 'transcribeCommand'>;
+  private cfg: Required<Omit<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir'>> &
+    Pick<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir'>;
   private deps: AdapterDeps;
   private clock: Clock;
   private log: (...a: unknown[]) => void;
@@ -425,6 +426,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         roots: this.cfg.fileRoots,
         maxBytes: this.cfg.maxDiscordFileBytes,
         deny: this.cfg.deny,
+        gzDir: this.cfg.gzDir,
       });
       // Read now so the checked path is never re-opened later (no check/use race).
       for (const f of v.ok) {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
-import { MAX_REQUEST_BYTES, denyList, validate } from '../discord/files.ts';
+import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
@@ -40,6 +40,7 @@ import type {
   ScheduleItem,
 } from './types.ts';
 
+const MAX_MERGE_TRIES = 10;
 export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (design.md section 13)
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the hub; larger ones use the drop directly
 export const DEFAULT_MODEL = 'sonnet';
@@ -188,6 +189,7 @@ export class Hub implements HubApi {
   private shown = new Map<string, string>();
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
+  private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
@@ -612,7 +614,9 @@ export class Hub implements HubApi {
       }
     }
     try {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-gz-'));
+      const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the adapter can attach the copy
+      fs.mkdirSync(base, { recursive: true });
+      const dir = fs.mkdtempSync(path.join(base, 'g-'));
       tmpDirs.push(dir);
       const dest = path.join(dir, `${f.name}.gz`);
       await gzipFile(f.path, dest);
@@ -1275,8 +1279,9 @@ export class Hub implements HubApi {
     const w = parseWhen(name, arg, this.clock.now());
     if ('error' in w) return text(w.error);
     const remind = name === 'remind';
+    const when = fmtDue(w.due); // format first: a failure here must not leave an item the user was never told about
     const id = this.schedules.add({ kind: remind ? 'remind' : 'session', threadId: tid, due: w.due, text: w.text });
-    return text(`${remind ? 'Reminder' : 'Scheduled'} #${id} for ${fmtDue(w.due)}.`);
+    return text(`${remind ? 'Reminder' : 'Scheduled'} #${id} for ${when}.`);
   }
 
   private todoCmd(tid: string, add: string | undefined, doneList: boolean | undefined): CommandResult {
@@ -1412,16 +1417,25 @@ export class Hub implements HubApi {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {
       this.log('merge instruction', meta.id, full(e));
-      this.prFeed?.forget(`${p.repo}#${p.number}@${p.headSha}`); // the next poll signals again
+      const key = `${p.repo}#${p.number}@${p.headSha}`;
+      const fails = (this.mergeFails.get(key) ?? 0) + 1;
+      this.mergeFails.set(key, fails);
+      const giveUp = fails >= MAX_MERGE_TRIES;
+      if (!giveUp) this.prFeed?.forget(key); // the next poll signals again
       this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
       this.store.save();
-      await this.notify(
-        meta.id,
-        `Could not reach the session to merge ${p.url} (approved, checks green). Merge it yourself; I will try again on the next poll.`,
-        true,
-      );
+      // One notice on the first failure and one when giving up; the retries in between are silent.
+      if (fails === 1 || fails === MAX_MERGE_TRIES)
+        await this.notify(
+          meta.id,
+          giveUp
+            ? `Could not reach the session to merge ${p.url} after ${fails} tries. Giving up: merge it yourself.`
+            : `Could not reach the session to merge ${p.url} (approved, checks green). Merge it yourself; I will keep trying quietly.`,
+          true,
+        );
       return;
     }
+    this.mergeFails.delete(`${p.repo}#${p.number}@${p.headSha}`);
     this.addChat({ threadId: meta.id, role: 'inject', text: msg });
     await this.safe('say', () =>
       this.chat.say(meta.id, { text: `🔀 ${p.url} is approved and green: asked this session to merge it.` }),

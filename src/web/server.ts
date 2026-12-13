@@ -244,7 +244,6 @@ export function createServer(o: ServerOptions) {
 
     if (p === '/api/voice' || p === '/api/upload') {
       const voice = p === '/api/voice';
-      if (!(voice ? voiceLimit : uploadLimit).take(sid)) throw new HttpError(429, 'rate limit');
       const threadId = await requireThread(url.searchParams.get('threadId'));
       const name = voice ? '' : str(url.searchParams.get('name'), 255);
       const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES);
@@ -252,9 +251,11 @@ export function createServer(o: ServerOptions) {
       if (voice) {
         const kind = sniffAudio(body);
         if (!kind) throw new HttpError(415, 'unsupported audio');
+        if (!voiceLimit.take(sid)) throw new HttpError(429, 'rate limit');
         await hub.voice(threadId, body, AUDIO_MIME[kind]);
         return send(res, 200, { ok: true });
       }
+      if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit');
       const saved = await hub.saveUpload(threadId, name, body);
       return send(res, 200, saved);
     }

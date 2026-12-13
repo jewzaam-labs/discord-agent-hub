@@ -1,7 +1,7 @@
 // Entry point: node src/main.ts [--dev-insecure-loopback] [--fake-runner] [--no-discord] [--config-dir <dir>] [--port <n>]
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { denyList } from './discord/files.ts';
+import { denyList, hubGzDir } from './discord/files.ts';
 import { configDir, loadConfig, loadSettings, loadToken } from './config.ts';
 import { DiscordAdapter } from './discord/adapter.ts';
 import type { DClient } from './discord/adapter.ts';
@@ -134,6 +134,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
           secretFile: settings.drop?.secretFile,
           configDir: dir,
         }),
+        gzDir: hubGzDir(settings.stateDir),
         quarantineRoot: settings.quarantineRoot,
         transcribeCommand: settings.transcribeCommand,
       },
@@ -142,7 +143,7 @@ export async function start(opts: Args): Promise<{ stop(): Promise<void>; addres
     chat = adapter;
   }
 
-  const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json') });
+  const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
   const prFeed =
     opts.fakeRunner || dev
       ? null
