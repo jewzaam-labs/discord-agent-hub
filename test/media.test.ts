@@ -208,3 +208,13 @@ test('RateLimit: sliding window per key', () => {
   assert.ok(d.take('k'));
   assert.equal(d.take('k'), false);
 });
+
+test('RateLimit: expired keys are dropped, the map does not grow', () => {
+  let t = 0;
+  const rl = new RateLimit(2, 1000, () => t);
+  for (let i = 0; i < 50; i++) rl.take(`k${i}`);
+  assert.equal(rl.size, 50);
+  t = 5000;
+  assert.equal(rl.take('fresh'), true);
+  assert.equal(rl.size, 1);
+});

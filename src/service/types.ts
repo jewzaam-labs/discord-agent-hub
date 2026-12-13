@@ -43,6 +43,15 @@ export type RunnerEvent = { seq: number; t: string; key: string } & (
 );
 
 /** HTTP error from the runner (status 409 = no such open question, 410 = replay buffer too old, ...). */
+/** A rejected browser voice upload; status is the HTTP status the web layer answers with. */
+export class VoiceError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export class RunnerError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -202,7 +211,7 @@ export interface HubApi {
   restoreSchedule(id: number): boolean;
   setTodoDone(id: number, done: boolean): boolean;
   /** Voice recorded in the browser: shows a pending bubble, transcribes, delivers. Rejects over the limits. */
-  voice(threadId: string, bytes: Uint8Array, mime: string): Promise<void>;
+  voice(threadId: string, bytes: Uint8Array): Promise<void>;
   /** A file from the composer: saved under the quarantine folder; the opaque handle goes with the next message (as `attachments`, origin web). */
   saveUpload(
     threadId: string,

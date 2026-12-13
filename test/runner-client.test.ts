@@ -302,3 +302,12 @@ test('events: a broken stream rejects and is logged, not a silent clean end', as
     sseKill = false;
   }
 });
+
+test('sseParser: oversize line or event throws', () => {
+  assert.throws(() => sseParser(() => {})('x'.repeat(4 * 1024 * 1024 + 1)));
+  const feed = sseParser(() => {});
+  const big = `data: ${'y'.repeat(1024 * 1024)}\n`;
+  assert.throws(() => {
+    for (let i = 0; i < 5; i++) feed(big);
+  });
+});

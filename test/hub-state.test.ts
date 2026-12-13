@@ -376,7 +376,7 @@ test('voice: a thread closed during transcription shows its reply once', async (
   const threads = (h.hub as unknown as { store: { state: { threads: Record<string, { closed?: boolean }> } } }).store
     .state.threads;
   close = () => void (threads[id]!.closed = true);
-  await h.hub.voice(id, Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]), 'audio/webm');
+  await h.hub.voice(id, Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]));
   await h.settle();
   assert.equal(h.hub.history(id).filter((m) => m.role === 'system' && /closed/.test(m.text)).length, 1);
 });
@@ -444,4 +444,40 @@ test('web upload handle survives a failed send and is consumed by a good one', a
   assert.equal(h.runner.sent.length, 1);
   const again = await h.hub.incoming({ threadId: id, text: 'three', origin: 'web', attachments: [up.handle] });
   assert.ok(again.kind === 'text' && /Unknown attachment/.test(again.text));
+});
+
+test('normalizeState drops malformed schedule and to-do items with a warning', () => {
+  const warns: unknown[][] = [];
+  const good = { id: 1, kind: 'remind', threadId: 'main', due: 5, text: 't', status: 'open' };
+  const s = normalizeState(
+    {
+      schedules: {
+        nextId: 9,
+        items: [
+          good,
+          null,
+          'x',
+          { ...good, id: 'a' },
+          { ...good, due: Infinity },
+          { ...good, threadId: 7 },
+          { ...good, text: undefined },
+          { ...good, status: 'weird' },
+          { ...good, kind: 'nope' },
+        ],
+      },
+      todos: {
+        nextId: 4,
+        items: [
+          { id: 3, threadId: 'main', text: 'y', created: 2 },
+          { id: 3 },
+          { id: 4, threadId: 'm', text: 'z', created: NaN },
+        ],
+      },
+    },
+    (...a) => warns.push(a),
+  );
+  assert.deepEqual(s.schedules.items, [good]);
+  assert.equal(s.todos.items.length, 1);
+  assert.equal(s.schedules.nextId, 9);
+  assert.equal(warns.length, 2);
 });

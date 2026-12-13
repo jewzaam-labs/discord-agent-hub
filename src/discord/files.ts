@@ -18,7 +18,8 @@ export const EXT = new Set([
   '.zip',
   '.mp4',
 ]);
-const DENY_DIR = /(^|[\\/])(\.ssh|\.gnupg|\.git|\.claude|channels|node_modules)([\\/]|$)/i;
+const DENY_DIR =
+  /(^|[\\/])(\.ssh|\.aws|\.azure|\.kube|\.docker|\.gnupg|\.git|\.claude|\.config[\\/]gh|secrets|channels|node_modules)([\\/]|$)/i;
 const DENY_NAME = new RegExp(
   [
     'secret',
@@ -63,6 +64,13 @@ const inside = (root: string, p: string): boolean => {
   return !!r && !r.startsWith('..') && !path.isAbsolute(r);
 };
 const mb = (n: number): string => (n / 1048576).toFixed(n % 1048576 ? 1 : 0);
+
+// DENY_NAME against every segment below the matching root (a secret-looking folder name hides its whole subtree; the root itself is trusted config).
+function secretSegment(real: string, roots: string[]): boolean {
+  const root = roots.find((r) => inside(r, real));
+  const rel = root ? path.relative(norm(root), norm(real)) : path.basename(real);
+  return rel.split(/[\/]/).some((s) => DENY_NAME.test(s));
+}
 
 export function validate(requested: string[], o: FileOptions): Validated {
   const ok: Validated['ok'] = [];
@@ -112,7 +120,7 @@ export function validate(requested: string[], o: FileOptions): Validated {
     else if (!EXT.has(ext) && !(ext === '.gz' && realGz && inside(realGz, real)))
       no(`type ${ext || '(none)'} not allowed`);
     else if (!realRoots.some((r) => inside(r, real))) no('outside the allowed folders');
-    else if (DENY_DIR.test(real) || DENY_NAME.test(path.basename(real)) || denied(real))
+    else if (DENY_DIR.test(real) || secretSegment(real, realRoots) || denied(real))
       no('looks like a secret or system file');
     else if (st.size > o.maxBytes) no(`larger than ${mb(o.maxBytes)} MB (goes to the drop)`);
     else if (st.size === 0) no('empty file');

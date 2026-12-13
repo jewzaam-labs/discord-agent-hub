@@ -5,7 +5,7 @@ import { denyList, hubGzDir } from './discord/files.ts';
 import { configDir, loadConfig, loadSettings, loadToken } from './config.ts';
 import { DiscordAdapter } from './discord/adapter.ts';
 import type { DClient } from './discord/adapter.ts';
-import { createClient } from './discord/client.ts';
+import { createClient, detachBootLog } from './discord/client.ts';
 import { loadSecret } from './drop/config.ts';
 import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
@@ -94,6 +94,7 @@ export async function start(
   let chat: ChatPort & AuthNotifier;
   let discord: { destroy(): unknown } | null = null;
   let adapter: DiscordAdapter | null = null;
+  let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
   if (ports.chat) chat = ports.chat;
   else {
     const cfg = loadConfig(dir);
@@ -119,6 +120,7 @@ export async function start(
       deps: { log: err },
     });
     chat = adapter;
+    bootClient = client;
   }
 
   const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
@@ -140,6 +142,7 @@ export async function start(
   await hub.start();
   if (adapter) {
     adapter.attach(hub, auth);
+    if (bootClient) detachBootLog(bootClient);
     hub.setDiscordUp(true);
   }
 

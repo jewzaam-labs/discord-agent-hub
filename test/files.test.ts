@@ -150,3 +150,29 @@ describe('files.denyList: whole state folder except out/', () => {
     assert.match(validate([w('out/gz/g-1/b.exe')], o).rejected[0]!.reason, /not allowed/);
   });
 });
+
+describe('files.validate: secret folders', () => {
+  it('denies a secret-looking folder segment and credential folders', (t) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seg-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const w = (rel: string): string => {
+      const f = path.join(root, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, 'x');
+      return f;
+    };
+    const o = { roots: [root], maxBytes: 100 };
+    for (const rel of [
+      'my-secrets/notes.txt',
+      'tokens/a/b.txt',
+      '.aws/out.txt',
+      '.kube/out.txt',
+      '.azure/out.txt',
+      '.docker/out.txt',
+      '.config/gh/out.txt',
+      'secrets/out.txt',
+    ])
+      assert.match(validate([w(rel)], o).rejected[0]?.reason ?? '', /secret/, rel);
+    assert.equal(validate([w('fine/notes.txt')], o).ok.length, 1);
+  });
+});

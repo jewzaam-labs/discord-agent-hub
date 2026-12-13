@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
-import { RateLimit, sniffAudio, MAX_AUDIO_BYTES } from '../service/media.ts';
+import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
 import { Auth } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
 
@@ -43,7 +44,6 @@ const STATIC: Record<string, [string, string]> = {
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
 };
 
-const AUDIO_MIME = { webm: 'audio/webm', ogg: 'audio/ogg', mp4: 'audio/mp4', wav: 'audio/wav', mp3: 'audio/mpeg' };
 const ID = /^[\w-]{1,64}$/;
 
 function bool(v: unknown): boolean {
@@ -85,7 +85,6 @@ export function createServer(o: ServerOptions) {
     "form-action 'self'",
   ].join('; ');
 
-  const voiceLimit = new RateLimit(6, 10 * 60_000, now);
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
   const authLimit = new RateLimit(30, 60_000, now);
   const decodeSegment = (s: string): string => {
@@ -254,10 +253,11 @@ export function createServer(o: ServerOptions) {
       const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES);
       if (body.length === 0) throw new HttpError(400, 'empty body');
       if (voice) {
-        const kind = sniffAudio(body);
-        if (!kind) throw new HttpError(415, 'unsupported audio');
-        if (!voiceLimit.take(sid)) throw new HttpError(429, 'rate limit');
-        await hub.voice(threadId, body, AUDIO_MIME[kind]);
+        try {
+          await hub.voice(threadId, body); // sniffing and the rate limit live in the hub
+        } catch (e) {
+          throw e instanceof VoiceError ? new HttpError(e.status, e.message) : e;
+        }
         return send(res, 200, { ok: true });
       }
       if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit');

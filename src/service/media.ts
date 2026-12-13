@@ -149,12 +149,16 @@ export class RateLimit {
     this.windowMs = windowMs;
     this.now = now;
   }
+  get size(): number {
+    return this.hits.size;
+  }
   take(key: string): boolean {
     const t = this.now();
+    for (const [k, v] of this.hits) if (v.every((x) => t - x >= this.windowMs)) this.hits.delete(k); // bounded by live keys
     const live = (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs);
     const ok = live.length < this.max;
     if (ok) live.push(t);
-    this.hits.set(key, live);
+    if (live.length) this.hits.set(key, live);
     return ok;
   }
 }

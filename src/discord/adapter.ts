@@ -227,8 +227,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     c.on('messageUpdate', (_o: unknown, n: DMessage) => this.pollEnded(n));
     c.on('interactionCreate', (i: DInteraction) => this.interaction(i));
     c.on('error', (e: unknown) => this.log('discord client error', msgOf(e)));
-    c.on('shardDisconnect', (_e: unknown, id: unknown) => {
-      this.log('discord shard disconnect', id);
+    c.on('shardError', (e: unknown, id: unknown) => this.log('discord shard error', id, msgOf(e)));
+    c.on('shardDisconnect', (e: { code?: unknown } | undefined, id: unknown) => {
+      this.log('discord shard disconnect', id, `code ${String(e?.code)}`);
       this.hub?.setDiscordUp(false);
     });
     c.on('shardReconnecting', (id: unknown) => this.log('discord shard reconnecting', id));

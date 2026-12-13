@@ -33,11 +33,14 @@ export interface RunnerClientOptions {
   log?: (...a: unknown[]) => void;
 }
 
+const SSE_MAX = 4 * 1024 * 1024; // chars, per line buffer and per joined event
+
 /** Incremental Server-Sent Events parser: feed text in any chunking, get one callback per dispatched event. */
 export function sseParser(onData: (data: string, id: string | undefined) => void): (chunk: string) => void {
   let buf = '';
   let data: string[] = [];
   let id: string | undefined;
+  let size = 0;
   const line = (l: string) => {
     if (l === '') {
       if (data.length) onData(data.join('\n'), id);
@@ -49,11 +52,15 @@ export function sseParser(onData: (data: string, id: string | undefined) => void
     const field = i < 0 ? l : l.slice(0, i);
     let value = i < 0 ? '' : l.slice(i + 1);
     if (value.startsWith(' ')) value = value.slice(1);
-    if (field === 'data') data.push(value);
-    else if (field === 'id') id = value;
+    if (field === 'data') {
+      size += value.length;
+      if (size > SSE_MAX) throw new RunnerError(0, 'event too large');
+      data.push(value);
+    } else if (field === 'id') id = value;
   };
   return (chunk) => {
     buf += chunk;
+    if (buf.length > SSE_MAX) throw new RunnerError(0, 'event line too large');
     for (;;) {
       const m = /\r\n|\n|\r/.exec(buf);
       // a trailing \r may be the first half of \r\n
@@ -263,7 +270,13 @@ export class RunnerClient implements RunnerPort {
             finish(err instanceof Error ? err : new Error(String(err))); // streamLoop logs it and backs off
           }
         });
-        res.on('data', (c: Buffer) => feed(dec.write(c)));
+        res.on('data', (c: Buffer) => {
+          try {
+            feed(dec.write(c));
+          } catch (err) {
+            finish(err instanceof Error ? err : new Error(String(err))); // overflow: caller reconnects with backoff
+          }
+        });
         res.on('end', () => finish());
         res.on('close', () => finish());
         res.on('error', (e) => {

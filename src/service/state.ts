@@ -48,7 +48,7 @@ export const emptyState = (): PersistedState => ({
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // A hand-edited or older file must not crash the start: take what is well-formed, default the rest.
-export function normalizeState(raw: unknown): PersistedState {
+export function normalizeState(raw: unknown, warn: (...a: unknown[]) => void = () => {}): PersistedState {
   const s = emptyState();
   if (!isObj(raw)) return s;
   if (isObj(raw['threads']))
@@ -66,12 +66,27 @@ export function normalizeState(raw: unknown): PersistedState {
     }
   if (isObj(raw['folders']))
     for (const [k, v] of Object.entries(raw['folders'])) if (typeof v === 'string') s.folders[k] = v;
-  const list = <T>(o: unknown): { nextId: number; items: T[] } | null =>
-    isObj(o) && Array.isArray(o['items']) && typeof o['nextId'] === 'number'
-      ? { nextId: o['nextId'], items: o['items'] as T[] }
-      : null;
-  s.schedules = list<ScheduleItem>(raw['schedules']) ?? s.schedules;
-  s.todos = list<TodoItem>(raw['todos']) ?? s.todos;
+  const num = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+  const KINDS = ['session', 'remind'];
+  const STATUSES = ['open', 'fired', 'cancelled', 'failed'];
+  const goodSchedule = (x: unknown): boolean =>
+    isObj(x) &&
+    num(x['id']) &&
+    num(x['due']) &&
+    typeof x['threadId'] === 'string' &&
+    typeof x['text'] === 'string' &&
+    KINDS.includes(x['kind'] as string) &&
+    STATUSES.includes(x['status'] as string);
+  const goodTodo = (x: unknown): boolean =>
+    isObj(x) && num(x['id']) && num(x['created']) && typeof x['threadId'] === 'string' && typeof x['text'] === 'string';
+  const list = <T>(o: unknown, what: string, ok: (x: unknown) => boolean): { nextId: number; items: T[] } | null => {
+    if (!(isObj(o) && Array.isArray(o['items']) && typeof o['nextId'] === 'number')) return null;
+    const items = o['items'].filter(ok) as T[];
+    if (items.length < o['items'].length) warn(`state: dropped ${o['items'].length - items.length} malformed ${what}`);
+    return { nextId: o['nextId'], items };
+  };
+  s.schedules = list<ScheduleItem>(raw['schedules'], 'schedule(s)', goodSchedule) ?? s.schedules;
+  s.todos = list<TodoItem>(raw['todos'], 'to-do(s)', goodTodo) ?? s.todos;
   if (typeof raw['lastSeq'] === 'number') s.lastSeq = raw['lastSeq'];
   if (Array.isArray(raw['announcedPrs'])) s.announcedPrs = raw['announcedPrs'].filter((x) => typeof x === 'string');
   if (isObj(raw['prOrigin']))
@@ -96,11 +111,11 @@ export class StateVersionError extends Error {
 }
 
 /** Version dispatch: the one place a future format change adds a `case` that upgrades an older file. A newer file is refused. */
-export function migrate(raw: unknown): PersistedState {
+export function migrate(raw: unknown, warn?: (...a: unknown[]) => void): PersistedState {
   const v = isObj(raw) && typeof raw['version'] === 'number' ? raw['version'] : STATE_VERSION; // no version: hand-written, treat as current
   switch (v) {
     case 1:
-      return normalizeState(raw);
+      return normalizeState(raw, warn);
     default:
       throw new StateVersionError(v);
   }
@@ -171,7 +186,7 @@ export class HubStore {
       throw new Error(`cannot read ${this.file}: ${(e as Error).message}`);
     }
     try {
-      this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')));
+      this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')), this.log);
     } catch (e) {
       if (e instanceof StateVersionError) {
         // written by a newer hub: keep a copy, refuse to start, never rewrite it
