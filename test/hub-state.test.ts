@@ -481,3 +481,56 @@ test('normalizeState drops malformed schedule and to-do items with a warning', (
   assert.equal(s.schedules.nextId, 9);
   assert.equal(warns.length, 2);
 });
+
+test('lastSeq moves past an event only after its handler finished', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  await h.hub.start();
+  const id = await h.thread('Slow');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const say = h.chat.say.bind(h.chat);
+  h.chat.say = async (...a: Parameters<typeof say>) => {
+    await gate;
+    return say(...a);
+  };
+  const seqBefore = h.runner.seq;
+  h.runner.emit({ type: 'assistant.text', key: id, text: 'done', final: true });
+  await new Promise((r) => setTimeout(r, 20));
+  const saved = (): number | null => {
+    return (h.hub as unknown as { store: { state: { lastSeq: number | null } } }).store.state.lastSeq;
+  };
+  assert.ok((saved() ?? -1) <= seqBefore, 'not advanced while the handler is pending');
+  release();
+  await h.settle();
+  assert.equal(saved(), h.runner.seq);
+});
+
+test('final replies Discord refused survive a restart', async (t) => {
+  const dir = tmp(t);
+  const a = makeHub({ dir });
+  await a.hub.start();
+  const id = await a.thread('Down');
+  a.chat.failSayAll = new Error('down');
+  a.runner.emit({ type: 'assistant.text', key: id, text: 'later', final: true });
+  let done = false;
+  const settled = a.settle().then(() => void (done = true));
+  while (!done) {
+    await new Promise((r) => setImmediate(r)); // the retry back-off runs on the fake clock
+    a.clock.advance(5000);
+  }
+  await settled;
+  await a.hub.stop();
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'hub.json'), 'utf8'));
+  assert.equal(saved.pendingFinals[id][0].text, 'later');
+  const b = makeHub({ dir }); // not started: the new runner knows no sessions yet
+  b.hub.setDiscordUp(false);
+  b.hub.setDiscordUp(true);
+  await b.settle();
+  assert.deepEqual(
+    b.chat.said.map((s) => [s.target, s.text]),
+    [[id, 'later']],
+  );
+  await b.cleanup();
+  await a.cleanup();
+});

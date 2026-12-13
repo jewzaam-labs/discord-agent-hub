@@ -38,7 +38,7 @@ class HttpError extends Error {
   }
 }
 
-const CLIENT_ABORT = new Set(['ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ECONNABORTED']);
+const CLIENT_ABORT = new Set(['ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ECONNABORTED', 'EPIPE']);
 const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SESSION_COOKIE = 'drop_session';
 const eq = (a: string, b: string): boolean =>
@@ -214,8 +214,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
           final = path.join(dir, name);
         }
       }
-      await fs.promises.rm(tmp, { force: true });
-      commit(c);
+      commit(c); // the file is stored: burn the token before anything that could fail
+      await fs.promises.rm(tmp, { force: true }).catch(() => {}); // best-effort; the sweep reaps leftovers
       log('drop: stored', { kind, thread: c.thread, folder: c.folder, name, size, jti: c.jti });
       return { path: final, size, sha256: sha256!.toLowerCase(), name, folder: c.folder };
     } catch (e) {
@@ -316,7 +316,12 @@ export function createDropServer(o: DropServerOptions): http.Server {
       'Content-Length': st.size,
       'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`,
     });
-    await pipeline(fs.createReadStream(file), res);
+    try {
+      await pipeline(fs.createReadStream(file), res);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (!CLIENT_ABORT.has(code)) throw e;
+    }
   }
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

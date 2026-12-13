@@ -267,9 +267,13 @@ export function createServer(o: ServerOptions) {
         }
         return send(res, 200, { ok: true });
       }
-      const saved = await hub.saveUpload(threadId, name, body);
       if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit'); // concurrent uploads can pass the early check
-      return send(res, 200, saved);
+      try {
+        return send(res, 200, await hub.saveUpload(threadId, name, body));
+      } catch (e) {
+        uploadLimit.refund(sid); // a failed save costs no quota
+        throw e;
+      }
     }
 
     const b = await readJson(req);
@@ -325,6 +329,18 @@ export function createServer(o: ServerOptions) {
     throw new HttpError(404, 'not found');
   }
 
+  // 401 refusals are logged at most once per source address per minute; the map is bounded (oldest evicted).
+  const last401 = new Map<string, number>();
+  const log401 = (addr: string): boolean => {
+    const t = now();
+    const prev = last401.get(addr);
+    if (prev !== undefined && t - prev < 60_000) return false;
+    last401.delete(addr);
+    last401.set(addr, t);
+    if (last401.size > 1000) last401.delete(last401.keys().next().value!);
+    return true;
+  };
+
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -332,6 +348,7 @@ export function createServer(o: ServerOptions) {
     res.setHeader('X-Frame-Options', 'DENY');
     if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
     res.on('finish', () => {
+      if (res.statusCode === 401 && !log401(req.socket.remoteAddress ?? '')) return;
       if ([401, 403, 429].includes(res.statusCode))
         o.log?.(
           'web refused',

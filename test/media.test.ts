@@ -218,3 +218,11 @@ test('RateLimit: expired keys are dropped, the map does not grow', () => {
   assert.equal(rl.take('fresh'), true);
   assert.equal(rl.size, 1);
 });
+
+test('RateLimit.refund gives back the most recent hit', () => {
+  const r = new RateLimit(1, 1000, () => 0);
+  assert.ok(r.take('a'));
+  assert.equal(r.take('a'), false);
+  r.refund('a');
+  assert.ok(r.take('a'));
+});
