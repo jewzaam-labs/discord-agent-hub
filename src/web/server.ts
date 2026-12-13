@@ -331,8 +331,8 @@ export function createServer(o: ServerOptions) {
     throw new HttpError(404, 'not found');
   }
 
-  // 401 refusals are logged at most once per source address per minute.
-  const log401 = makeLogGate(now);
+  // 401/403/429 refusals are logged at most once per status and source address per minute.
+  const logRefusal = makeLogGate(now);
 
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.setHeader('Content-Security-Policy', csp);
@@ -341,8 +341,7 @@ export function createServer(o: ServerOptions) {
     res.setHeader('X-Frame-Options', 'DENY');
     if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
     res.on('finish', () => {
-      if (res.statusCode === 401 && !log401(req.socket.remoteAddress ?? '')) return;
-      if ([401, 403, 429].includes(res.statusCode))
+      if ([401, 403, 429].includes(res.statusCode) && logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`))
         o.log?.(
           'web refused',
           res.statusCode,

@@ -69,7 +69,7 @@ const mb = (n: number): string => (n / 1048576).toFixed(n % 1048576 ? 1 : 0);
 function secretSegment(real: string, roots: string[]): boolean {
   const root = roots.find((r) => inside(r, real));
   const rel = root ? path.relative(norm(root), norm(real)) : path.basename(real);
-  return rel.split(/[\/]/).some((s) => DENY_NAME.test(s));
+  return rel.split(/[\\/]/).some((s) => DENY_NAME.test(s)); // both separators: Windows relative paths use '\'
 }
 
 export function validate(requested: string[], o: FileOptions): Validated {

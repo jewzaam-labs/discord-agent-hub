@@ -171,6 +171,9 @@ describe('files.validate: secret folders', () => {
       '.docker/out.txt',
       '.config/gh/out.txt',
       'secrets/out.txt',
+      // anchored patterns on a folder segment; path.join gives backslash paths on Windows
+      'tls/server.pem/out.txt',
+      'id.key/out.txt',
     ])
       assert.match(validate([w(rel)], o).rejected[0]?.reason ?? '', /secret/, rel);
     assert.equal(validate([w('fine/notes.txt')], o).ok.length, 1);
