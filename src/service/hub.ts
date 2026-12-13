@@ -84,6 +84,7 @@ const WEB_COMMANDS = new Set([
   'discard',
 ]);
 const MAX_UPLOAD_HANDLES = 2000;
+const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 
 // Ported unchanged from the router's dump.js.
 export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
@@ -281,11 +282,30 @@ export class Hub implements HubApi {
   }
 
   // ---------- lifecycle ----------
+  /** Removes upload directories (quarantineRoot/hub-upload-*) untouched for UPLOAD_MAX_AGE_MS. */
+  private pruneUploads(): void {
+    try {
+      const root = this.settings.quarantineRoot;
+      for (const d of fs.readdirSync(root)) {
+        if (!d.startsWith('hub-upload-')) continue;
+        const p = path.join(root, d);
+        try {
+          if (Date.now() - fs.statSync(p).mtimeMs > UPLOAD_MAX_AGE_MS) fs.rmSync(p, { recursive: true, force: true });
+        } catch (e) {
+          this.log('upload cleanup', d, full(e));
+        }
+      }
+    } catch {
+      // no quarantine root yet: nothing to clean
+    }
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
     this.stopped = false;
     this.rulesSeen = this.curRules().hash;
+    this.pruneUploads();
     await this.safe('health', async () => {
       this.runnerUp = await this.runner.health();
     });
@@ -694,6 +714,7 @@ export class Hub implements HubApi {
   private recordPrOrigin(meta: ThreadMeta, t: string): void {
     if (meta.review) return; // a review thread talks about other people's PRs
     const o = this.store.state.prOrigin;
+    // shortcut: the first thread to mention a URL keeps it (never overwritten); approvedGreen also requires the agent as author
     for (const m of t.matchAll(PR_URL)) {
       const key = `${m[1]}#${m[2]}`;
       if (!o[key]) {
@@ -813,6 +834,7 @@ export class Hub implements HubApi {
         const paths = i.attachments.map((h) => this.uploads.get(h));
         if (!paths.every((p): p is string => p !== undefined))
           return text('Unknown attachment: upload the file again.');
+        for (const h of i.attachments) this.uploads.delete(h); // single-use; the file stays, the session reads it later
         i = { ...i, attachments: paths };
       }
       const tid = i.threadId;
@@ -1486,6 +1508,15 @@ export class Hub implements HubApi {
   }
 
   private async approvedGreen(p: RawPr): Promise<void> {
+    // Only the agent account's PRs are merged by a session; anyone else's PR is the user's call.
+    if (String(p.author ?? '').toLowerCase() !== this.settings.agentUser.toLowerCase()) {
+      await this.notify(
+        'main',
+        `PR ${p.url} is approved and all required checks are green, but it is not authored by ${this.settings.agentUser}. Merge it yourself.`,
+        true,
+      );
+      return;
+    }
     const origin = this.store.state.prOrigin[`${p.repo}#${p.number}`];
     const meta = origin ? this.live(origin) : null;
     if (!meta) {
@@ -1616,7 +1647,12 @@ export class Hub implements HubApi {
     );
     const handle = crypto.randomUUID();
     this.uploads.set(handle, saved);
-    if (this.uploads.size > MAX_UPLOAD_HANDLES) this.uploads.delete(this.uploads.keys().next().value!);
+    if (this.uploads.size > MAX_UPLOAD_HANDLES) {
+      const old = this.uploads.keys().next().value!;
+      const f = this.uploads.get(old)!;
+      this.uploads.delete(old);
+      fs.rmSync(f, { force: true }); // evicted unused: nobody can attach it any more
+    }
     return { handle, ...info };
   }
 

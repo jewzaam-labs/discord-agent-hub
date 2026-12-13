@@ -304,7 +304,13 @@ test('limit.reached and session.error notices carry a mention and no raw detail'
 });
 
 test('PR urls in a final reply register the authoring thread; review threads do not', async (t) => {
-  const approved: RawPr = { repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5', headSha: 'abc' } as RawPr;
+  const approved: RawPr = {
+    repo: 'o/r',
+    number: 5,
+    author: 'agent',
+    url: 'https://github.com/o/r/pull/5',
+    headSha: 'abc',
+  } as RawPr;
   const feed = { cards: () => [], lastError: null, announced: () => ['o/r#5@abc'], poll: async () => {} };
   const h = await started(t, {
     hub: {
@@ -351,7 +357,13 @@ test('approved-and-green starts a stopped authoring session', async (t) => {
   await h.settle();
   const k = h.hub.snapshot().sessions[0]!.lastUserMessageAt;
   h.clock.advance(1000);
-  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5', headSha: 'x' } as RawPr);
+  h.hub.onApprovedGreen({
+    repo: 'o/r',
+    number: 5,
+    author: 'agent',
+    url: 'https://github.com/o/r/pull/5',
+    headSha: 'x',
+  } as RawPr);
   await h.settle();
   assert.equal(h.runner.sessions.get(id)!.state, 'running');
   assert.match(h.runner.sent.at(-1)!.text, /merge it with a rebase merge/);
@@ -367,7 +379,7 @@ test('the PR feed is polled at start and every minute; announced keys are kept',
   h.clock.advance(60_000);
   await h.settle();
   assert.equal(polls, 2);
-  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, url: 'u', headSha: 'abc' } as RawPr);
+  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, author: 'agent', url: 'u', headSha: 'abc' } as RawPr);
   await h.hub.stop();
   const saved = JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'hub.json'), 'utf8'));
   assert.deepEqual(saved.announcedPrs, ['o/r#5@abc']);

@@ -244,13 +244,20 @@ export class RunnerClient implements RunnerPort {
         req.setTimeout(this.sseIdleMs); // keeps the idle timer for the open stream
         const dec = new StringDecoder('utf8');
         const feed = sseParser((data) => {
-          let e: RunnerEvent;
+          let e: unknown;
           try {
-            e = JSON.parse(data) as RunnerEvent;
+            e = JSON.parse(data);
           } catch {
             return; // malformed event: skip it, keep the stream
           }
-          if (!done) onEvent(e);
+          const o = e as Partial<RunnerEvent> | null;
+          if (typeof o !== 'object' || o === null || typeof o.seq !== 'number' || typeof o.type !== 'string') return;
+          if (done) return;
+          try {
+            onEvent(o as RunnerEvent);
+          } catch (err) {
+            finish(err instanceof Error ? err : new Error(String(err))); // streamLoop logs it and backs off
+          }
         });
         res.on('data', (c: Buffer) => feed(dec.write(c)));
         res.on('end', () => finish());

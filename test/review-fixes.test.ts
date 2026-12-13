@@ -221,6 +221,10 @@ const started = async (t: { after(f: () => unknown): void }, o?: Parameters<type
   await h.hub.start();
   return h;
 };
+const final = async (h: Harness, key: string, text: string) => {
+  h.runner.emit({ type: 'assistant.text', key, text, final: true });
+  await h.settle();
+};
 const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
 
 test('C0: the board cannot send signin or signout-all; the others still work', async (t) => {
@@ -312,7 +316,13 @@ test('I2: a failed merge instruction mentions the user and lets the next poll si
   await h.settle();
   const said = h.chat.said.length;
   h.runner.failNext('send', 500);
-  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5', headSha: 'abc' } as never);
+  h.hub.onApprovedGreen({
+    repo: 'o/r',
+    number: 5,
+    author: 'agent',
+    url: 'https://github.com/o/r/pull/5',
+    headSha: 'abc',
+  } as never);
   await h.settle();
   assert.deepEqual(forgotten, ['o/r#5@abc']);
   const note = h.chat.said.slice(said);
@@ -355,4 +365,64 @@ test('drop config rejects non-positive or non-finite rate and ttl values', () =>
   ])
     assert.throws(() => parseConfig({ ...base, ...bad }), /drop config: /);
   assert.equal(parseConfig({ ...base, sessionTtlMs: 5 }).sessionTtlMs, 5);
+});
+
+test('C0: an approved PR by another author gets no merge instruction; a later thread cannot take over the origin', async (t) => {
+  const h = await started(t);
+  const a = await h.thread('a');
+  const b = await h.thread('b');
+  await final(h, a, 'Opened https://github.com/o/r/pull/5');
+  await final(h, b, 'see https://github.com/o/r/pull/5');
+  const sent = h.runner.sent.length;
+  h.hub.onApprovedGreen({
+    repo: 'o/r',
+    number: 5,
+    author: 'someone',
+    url: 'https://github.com/o/r/pull/5',
+    headSha: 'abc',
+  } as never);
+  await h.settle();
+  assert.equal(h.runner.sent.length, sent);
+  assert.match(h.chat.said.at(-1)!.text, /not authored by agent/);
+  assert.equal(h.chat.said.at(-1)!.target, 'main');
+  h.hub.onApprovedGreen({
+    repo: 'o/r',
+    number: 5,
+    author: 'Agent',
+    url: 'https://github.com/o/r/pull/5',
+    headSha: 'abc',
+  } as never);
+  await h.settle();
+  assert.equal(h.runner.sent.at(-1)!.key, a, 'the first thread keeps the origin');
+});
+
+test('I1: handles are single-use but keep the file; evicted handles delete theirs; old upload dirs go at start', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  const up = await h.hub.saveUpload(id, 'a.txt', new TextEncoder().encode('data'));
+  await h.hub.incoming({ threadId: id, text: 'x', origin: 'web', attachments: [up.handle] });
+  const p = h.runner.sent.at(-1)!.attachments![0]!;
+  assert.ok(fs.existsSync(p), 'file kept after consume');
+  const again = (await h.hub.incoming({ threadId: id, text: 'y', origin: 'web', attachments: [up.handle] })) as {
+    text: string;
+  };
+  assert.match(again.text, /Unknown attachment/);
+  // eviction: the first unused handle's file is deleted once the map overflows
+  await h.hub.saveUpload(id, 'first.txt', new TextEncoder().encode('1'));
+  const firstPath = path.join(h.settings.quarantineRoot, `hub-upload-${id}`);
+  for (let i = 0; i < 2000; i++) await h.hub.saveUpload(id, `f${i}.txt`, new Uint8Array(1));
+  assert.ok(!fs.existsSync(path.join(firstPath, 'first.txt')), 'evicted file removed');
+  // start-up cleanup
+  const root = h.settings.quarantineRoot;
+  const oldDir = path.join(root, 'hub-upload-old');
+  const newDir = path.join(root, 'hub-upload-new');
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.mkdirSync(newDir, { recursive: true });
+  const old = new Date(Date.now() - 31 * 24 * 3600_000);
+  fs.utimesSync(oldDir, old, old);
+  const h2 = makeHub({ settings: { quarantineRoot: root } });
+  t.after(h2.cleanup);
+  await h2.hub.start();
+  assert.ok(!fs.existsSync(oldDir));
+  assert.ok(fs.existsSync(newDir));
 });

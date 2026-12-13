@@ -252,3 +252,31 @@ test('events: 401 rejects', async () => {
     (e: RunnerError) => e.status === 401,
   );
 });
+
+test('events: invalid events are skipped; a throwing handler destroys the stream with its error', async () => {
+  sseChunks = [
+    'data: null\n\n',
+    'data: {"seq":"1","type":"x"}\n\n',
+    'data: {"seq":2}\n\n',
+    `data: ${JSON.stringify(ev(3))}\n\n`,
+  ];
+  const got: number[] = [];
+  await client().events(undefined, (e) => void got.push(e.seq), new AbortController().signal);
+  assert.deepEqual(got, [3]);
+  sseChunks = [`data: ${JSON.stringify(ev(1))}\n\n`];
+  sseHold = true;
+  try {
+    await assert.rejects(
+      client().events(
+        undefined,
+        () => {
+          throw new Error('boom');
+        },
+        new AbortController().signal,
+      ),
+      /boom/,
+    );
+  } finally {
+    sseHold = false;
+  }
+});
