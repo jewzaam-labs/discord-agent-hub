@@ -196,12 +196,12 @@ export interface HubApi {
   setTodoDone(id: number, done: boolean): boolean;
   /** Voice recorded in the browser: shows a pending bubble, transcribes, delivers. Rejects over the limits. */
   voice(threadId: string, bytes: Uint8Array, mime: string): Promise<void>;
-  /** A file from the composer: saved under the quarantine folder; the path goes with the next message. */
+  /** A file from the composer: saved under the quarantine folder; the opaque handle goes with the next message (as `attachments`, origin web). */
   saveUpload(
     threadId: string,
     name: string,
     bytes: Uint8Array,
-  ): Promise<{ path: string; name: string; size: number; sha256: string }>;
+  ): Promise<{ handle: string; name: string; size: number; sha256: string }>;
   /** Token + URL for the browser to talk to the drop (upload or read), or null when no drop is configured. */
   dropToken(
     threadId: string,

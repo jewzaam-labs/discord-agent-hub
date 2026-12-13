@@ -11,6 +11,7 @@ import { parseConfig } from '../src/drop/config.ts';
 import { createDropServer } from '../src/drop/server.ts';
 import { RunnerClient } from '../src/runner/client.ts';
 import { DEFAULT_TRANSCRIBE } from '../src/service/media.ts';
+import { HubStore, loadAnnounced } from '../src/service/state.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from '../src/util/store.ts';
 import { loadSettings } from '../src/config.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -209,4 +210,131 @@ test('I2: a failed send does not record the new rules fingerprint', async (t) =>
   await say(h, id, 'wake').catch(() => {});
   await say(h, id, 'again');
   assert.match(h.runner.sent.at(-1)!.text, /RULE THREE/);
+});
+
+// ---------- second review round ----------
+const sayAs = (h: Harness, threadId: string, text: string, origin: 'web' | 'discord') =>
+  h.hub.incoming({ threadId, text, origin });
+const started = async (t: { after(f: () => unknown): void }, o?: Parameters<typeof makeHub>[0]) => {
+  const h = makeHub(o);
+  t.after(h.cleanup);
+  await h.hub.start();
+  return h;
+};
+const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+
+test('C0: the board cannot send signin or signout-all; the others still work', async (t) => {
+  const h = await started(t);
+  for (const c of ['!signin', '!signout-all']) {
+    const web = (await sayAs(h, 'main', c, 'web')) as { text: string };
+    assert.match(web.text, /cannot be sent from the board.*Discord/);
+    const dc = (await sayAs(h, 'main', c, 'discord')) as { text: string };
+    assert.match(dc.text, /not configured/);
+  }
+  assert.match(((await sayAs(h, 'main', '!help', 'web')) as { text: string }).text, /!new/);
+});
+
+test('C1: a hub.json from a newer version is refused, kept and never rewritten', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-ver-'));
+  try {
+    const file = path.join(dir, 'hub.json');
+    const body = JSON.stringify({ version: 2, threads: {}, shiny: true });
+    fs.writeFileSync(file, body);
+    const store = new HubStore({ dir });
+    assert.throws(() => store.load(), /version 2/);
+    store.save();
+    store.flush();
+    assert.equal(fs.readFileSync(file, 'utf8'), body);
+    assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('hub.json.newer-')));
+    assert.deepEqual(loadAnnounced(dir), []);
+    fs.writeFileSync(file, JSON.stringify({ version: 1, announcedPrs: ['k'] }));
+    new HubStore({ dir }).load();
+    assert.deepEqual(loadAnnounced(dir), ['k']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('I0: a failing rules send posts nothing, repeats nothing, and notifies once on success', async (t) => {
+  const h = await started(t);
+  const id = await h.thread('live');
+  await sayAs(h, id, 'go', 'discord');
+  await h.settle();
+  const said = h.chat.said.length;
+  fs.writeFileSync(bootFile(h), 'BOOT RULE ONE: be brief.\nNEW RULE TWO: always test.');
+  h.runner.failNext('send', 500);
+  h.runner.failNext('send', 500);
+  await h.hub.checkRules(true);
+  await h.hub.checkRules(true);
+  assert.equal(h.chat.said.length, said, 'no Discord note while delivery fails');
+  assert.ok(!h.hub.history(id).some((m) => m.role === 'inject'), 'no board entry while delivery fails');
+  await h.hub.checkRules(true);
+  assert.equal(h.chat.said.slice(said).filter((s) => /rules changed/.test(s.text)).length, 1);
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
+});
+
+test('I1: a scheduled item that fails to reach the session posts its note once, on success', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  await sayAs(h, id, '!in 1m check the build', 'discord');
+  h.runner.failNext('send', 500);
+  const said = h.chat.said.length;
+  h.clock.advance(61_000);
+  await h.settle();
+  assert.equal(h.chat.said.length, said, 'nothing posted after the failed try');
+  assert.ok(!h.hub.history(id).some((m) => m.role === 'inject'));
+  h.clock.advance(30_000);
+  await h.settle();
+  assert.equal(h.chat.said.slice(said).filter((s) => /check the build/.test(s.text)).length, 1);
+  assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
+});
+
+test('I2: a failed merge instruction mentions the user and lets the next poll signal again', async (t) => {
+  const forgotten: string[] = [];
+  const feed = {
+    cards: () => [],
+    lastError: null,
+    announced: () => [],
+    poll: async () => {},
+    forget: (k: string) => void forgotten.push(k),
+  };
+  const h = await started(t, {
+    hub: {
+      prFeed: feed as never,
+      deps: { checkout: async () => ({ ok: true, path: '/co', sha: 'a'.repeat(40), base: 'main' }) },
+    },
+  });
+  const id = await h.thread('author');
+  h.runner.emit({ type: 'assistant.text', key: id, text: 'Opened https://github.com/o/r/pull/5', final: true });
+  await h.settle();
+  const said = h.chat.said.length;
+  h.runner.failNext('send', 500);
+  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5', headSha: 'abc' } as never);
+  await h.settle();
+  assert.deepEqual(forgotten, ['o/r#5@abc']);
+  const note = h.chat.said.slice(said);
+  assert.equal(note.length, 1);
+  assert.equal(note[0]!.mention, true);
+  assert.match(note[0]!.text, /Merge it yourself/);
+  assert.ok(!note.some((s) => /asked this session to merge/.test(s.text)));
+});
+
+test('I3: the board attaches by handle only; a raw path is refused', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  const saved = await h.hub.saveUpload(id, 'a.txt', new TextEncoder().encode('data'));
+  assert.ok(!('path' in saved) && saved.handle.length >= 32);
+  const sent = h.runner.sent.length;
+  const raw = (await h.hub.incoming({ threadId: id, text: 'x', origin: 'web', attachments: ['/etc/passwd'] })) as {
+    text: string;
+  };
+  assert.match(raw.text, /Unknown attachment/);
+  assert.equal(h.runner.sent.length, sent);
+  await h.hub.incoming({ threadId: id, text: 'x', origin: 'web', attachments: [saved.handle] });
+  const att = h.runner.sent.at(-1)!.attachments!;
+  assert.equal(att.length, 1);
+  assert.ok(att[0]!.startsWith(h.settings.quarantineRoot) && att[0]!.endsWith('a.txt'), att[0]);
+  // Discord attachments are saved by the adapter and stay paths
+  await h.hub.incoming({ threadId: id, text: 'y', origin: 'discord', attachments: ['/a/b.txt'] });
+  assert.deepEqual(h.runner.sent.at(-1)!.attachments, ['/a/b.txt']);
 });

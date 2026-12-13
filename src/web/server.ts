@@ -86,7 +86,13 @@ export function createServer(o: ServerOptions) {
   const voiceLimit = new RateLimit(6, 10 * 60_000, now);
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
   const authLimit = new RateLimit(30, 60_000, now);
-  const uploaded = new Set<string>(); // paths this server handed out; only these may be attached to a message
+  const decodeSegment = (s: string): string => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      throw new HttpError(400, 'bad url');
+    }
+  };
   let streams = 0;
 
   const allowedOrigins = (req: http.IncomingMessage): string[] => {
@@ -229,7 +235,7 @@ export function createServer(o: ServerOptions) {
       if (p === '/api/state') return send(res, 200, hub.snapshot());
       if (p === '/api/events') return events(req, res, token);
       const m = /^\/api\/chat\/([^/]+)$/.exec(p);
-      if (m) return send(res, 200, hub.history(await requireThread(decodeURIComponent(m[1]!))));
+      if (m) return send(res, 200, hub.history(await requireThread(decodeSegment(m[1]!))));
       throw new HttpError(404, 'not found');
     }
     if (method !== 'POST') throw new HttpError(404, 'not found');
@@ -248,8 +254,6 @@ export function createServer(o: ServerOptions) {
         return send(res, 200, { ok: true });
       }
       const saved = await hub.saveUpload(threadId, name, body);
-      uploaded.add(saved.path);
-      if (uploaded.size > 2000) uploaded.delete(uploaded.values().next().value!);
       return send(res, 200, saved);
     }
 
@@ -261,7 +265,6 @@ export function createServer(o: ServerOptions) {
       if (b.attachments !== undefined) {
         if (!Array.isArray(b.attachments) || b.attachments.length > 20) throw new HttpError(400, 'invalid attachments');
         attachments = b.attachments.map((a) => str(a, 1024));
-        if (!attachments.every((a) => uploaded.has(a))) throw new HttpError(400, 'unknown attachment');
       }
       const result = await hub.incoming({ threadId, text, origin: 'web', attachments });
       return send(res, 200, { ok: true, result });

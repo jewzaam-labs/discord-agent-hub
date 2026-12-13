@@ -1,5 +1,6 @@
 // The state and command service: owns threads, schedules, to-dos and the board model; drives the runner and the chat port.
 // Everything else (Discord adapter, web server, main) is a client of this class. See docs/architecture/design.md sections 2, 6, 7, 8, 12, 13.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,6 +58,31 @@ const MAIN_COMMANDS = new Set([
   'signin',
   'signout-all',
 ]);
+// What the board may issue. signin and signout-all are owner-only out-of-band commands: Discord only.
+const WEB_COMMANDS = new Set([
+  'error',
+  'help',
+  'new',
+  'rule',
+  'review',
+  'sessions',
+  'prs',
+  'todo',
+  'in',
+  'at',
+  'remind',
+  'schedules',
+  'cancel',
+  'stop',
+  'model',
+  'close',
+  'dump',
+  'pause',
+  'resume',
+  'peek',
+  'discard',
+]);
+const MAX_UPLOAD_HANDLES = 2000;
 
 // Ported unchanged from the router's dump.js.
 export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
@@ -151,6 +177,7 @@ export class Hub implements HubApi {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
+  private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
   private tracked: Clock;
@@ -702,6 +729,13 @@ export class Hub implements HubApi {
 
   private async handle(i: Incoming, record: boolean): Promise<CommandResult> {
     try {
+      if (i.origin === 'web' && i.attachments?.length) {
+        // the board sends upload handles, never paths
+        const paths = i.attachments.map((h) => this.uploads.get(h));
+        if (!paths.every((p): p is string => p !== undefined))
+          return text('Unknown attachment: upload the file again.');
+        i = { ...i, attachments: paths };
+      }
       const tid = i.threadId;
       const t = String(i.text ?? '');
       let meta: ThreadMeta | null = null;
@@ -716,9 +750,11 @@ export class Hub implements HubApi {
       let r: CommandResult;
       if (parsed) {
         r =
-          tid === 'main' && parsed.name !== 'error' && !MAIN_COMMANDS.has(parsed.name)
-            ? text(`!${parsed.name} works in a thread. ${MAIN_HINT}`)
-            : await this.command(tid, meta, parsed);
+          i.origin === 'web' && !WEB_COMMANDS.has(parsed.name)
+            ? text(`!${parsed.name} cannot be sent from the board: send it from Discord.`)
+            : tid === 'main' && parsed.name !== 'error' && !MAIN_COMMANDS.has(parsed.name)
+              ? text(`!${parsed.name} works in a thread. ${MAIN_HINT}`)
+              : await this.command(tid, meta, parsed);
       } else if (meta) r = await this.userText(meta, i);
       else r = text(MAIN_HINT);
       if (r.kind === 'text') this.addChat({ threadId: tid, role: 'system', text: r.text });
@@ -885,13 +921,18 @@ export class Hub implements HubApi {
           meta.rulesHash = snap.hash;
           continue;
         }
+        this.ackPending.add(meta.id); // before the send: the session's acknowledgement may arrive at once
+        try {
+          await this.runner.send(meta.id, rules.bundle(ch, { ack: true }));
+        } catch (e) {
+          this.ackPending.delete(meta.id);
+          throw e; // nothing is posted until delivery succeeds, so a failing send does not repeat the notice every tick
+        }
+        meta.rulesHash = snap.hash;
         this.addChat({ threadId: meta.id, role: 'inject', text: `Rules updated: ${ch.slice(0, 300)}` });
-        this.ackPending.add(meta.id);
         await this.safe('rules note', () =>
           this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
         );
-        await this.runner.send(meta.id, rules.bundle(ch, { ack: true }));
-        meta.rulesHash = snap.hash;
       } catch (e) {
         this.log('rules delivery', meta.id, short(e));
       }
@@ -1297,9 +1338,10 @@ export class Hub implements HubApi {
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
         return;
       }
-      await this.chat.say(tid, { text: `⏰ #${it.id}${tag}: ${it.text}`.slice(0, 1900) }); // context for the user; the session gets the bare text
-      this.addChat({ threadId: tid, role: 'inject', text: `⏰ #${it.id}${tag}: ${it.text}` });
-      await this.toSession(meta!, it.text, { typing: true });
+      await this.toSession(meta!, it.text, { typing: true }); // a failure retries with nothing posted yet
+      const note = `⏰ #${it.id}${tag}: ${it.text}`;
+      this.addChat({ threadId: tid, role: 'inject', text: note });
+      await this.safe('schedule note', () => this.chat.say(tid, { text: note.slice(0, 1900) })); // context for the user; the session got the bare text
     } catch (e) {
       if (goneError(e)) return 'drop';
       throw e;
@@ -1343,11 +1385,24 @@ export class Hub implements HubApi {
       return;
     }
     const msg = `PR ${p.url} is approved and all required checks are green: merge it with a rebase merge.`;
+    try {
+      await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
+    } catch (e) {
+      this.log('merge instruction', meta.id, short(e));
+      this.prFeed?.forget(`${p.repo}#${p.number}@${p.headSha}`); // the next poll signals again
+      this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
+      this.store.save();
+      await this.notify(
+        meta.id,
+        `Could not reach the session to merge ${p.url} (approved, checks green). Merge it yourself; I will try again on the next poll.`,
+        true,
+      );
+      return;
+    }
     this.addChat({ threadId: meta.id, role: 'inject', text: msg });
     await this.safe('say', () =>
       this.chat.say(meta.id, { text: `🔀 ${p.url} is approved and green: asked this session to merge it.` }),
     );
-    await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
   }
 
   private async checkDrop(): Promise<void> {
@@ -1430,10 +1485,18 @@ export class Hub implements HubApi {
     threadId: string,
     name: string,
     bytes: Uint8Array,
-  ): Promise<{ path: string; name: string; size: number; sha256: string }> {
+  ): Promise<{ handle: string; name: string; size: number; sha256: string }> {
     if (!this.hasThread(threadId)) throw new Error('unknown thread');
     if (bytes.length > MAX_UPLOAD_BYTES) throw new Error('file too large for the hub: use the drop');
-    return media.saveBytes(media.quarantineDir(this.settings.quarantineRoot, `upload-${threadId}`), name, bytes);
+    const { path: saved, ...info } = media.saveBytes(
+      media.quarantineDir(this.settings.quarantineRoot, `upload-${threadId}`),
+      name,
+      bytes,
+    );
+    const handle = crypto.randomUUID();
+    this.uploads.set(handle, saved);
+    if (this.uploads.size > MAX_UPLOAD_HANDLES) this.uploads.delete(this.uploads.keys().next().value!);
+    return { handle, ...info };
   }
 
   dropToken(
