@@ -107,3 +107,29 @@ test('makePrFeed wires remembered announcements and the late-bound merge signal'
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('start() cleans up the hub when a later step fails', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ stateDir: path.join(dir, 'state') }));
+  const blocker = http.createServer();
+  await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r));
+  const port = (blocker.address() as { port: number }).port;
+  let sig: AbortSignal | undefined;
+  const runner = new FakeRunner();
+  const orig = runner.events.bind(runner);
+  runner.events = (since, onEvent, signal, onOpen) => {
+    sig = signal;
+    return orig(since, onEvent, signal, onOpen);
+  };
+  try {
+    await assert.rejects(
+      start({ devInsecureLoopback: true, configDir: dir, port }, { runner, chat: new NullChat() }),
+      /EADDRINUSE/,
+    );
+    assert.ok(sig, 'hub stream was opened');
+    assert.equal(sig.aborted, true, 'hub was stopped');
+  } finally {
+    await new Promise((r) => blocker.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

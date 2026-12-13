@@ -91,87 +91,103 @@ export async function start(
   settings.runner.tokenFile ??= defaultTokenFile();
   const runner: RunnerPort = ports.runner ?? new RunnerClient({ ...settings.runner, log: err });
 
-  let chat: ChatPort & AuthNotifier;
-  let discord: { destroy(): unknown } | null = null;
-  let adapter: DiscordAdapter | null = null;
-  let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
-  if (ports.chat) chat = ports.chat;
-  else {
-    const cfg = loadConfig(dir);
-    const client = await createClient(loadToken(dir));
-    discord = client;
-    adapter = new DiscordAdapter({
-      client: client as unknown as DClient,
-      config: {
-        mainChannelId: cfg.mainChannelId,
-        userId: cfg.userId,
-        guildId: cfg.guildId,
-        fileRoots: settings.fileRoots,
-        deny: denyList({
-          stateDir: settings.stateDir,
-          tokenFile: settings.runner.tokenFile,
-          secretFile: settings.drop?.secretFile,
-          configDir: dir,
-        }),
-        gzDir: hubGzDir(settings.stateDir),
-        quarantineRoot: settings.quarantineRoot,
-        transcribeCommand: settings.transcribeCommand,
-      },
-      deps: { log: err },
+  // Undo steps for what start() has built so far; run in reverse if a later step throws.
+  const undo: Array<() => unknown> = [];
+  try {
+    let chat: ChatPort & AuthNotifier;
+    let discord: { destroy(): unknown } | null = null;
+    let adapter: DiscordAdapter | null = null;
+    let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
+    if (ports.chat) chat = ports.chat;
+    else {
+      const cfg = loadConfig(dir);
+      const client = await createClient(loadToken(dir));
+      discord = client;
+      undo.push(() => client.destroy());
+      adapter = new DiscordAdapter({
+        client: client as unknown as DClient,
+        config: {
+          mainChannelId: cfg.mainChannelId,
+          userId: cfg.userId,
+          guildId: cfg.guildId,
+          fileRoots: settings.fileRoots,
+          deny: denyList({
+            stateDir: settings.stateDir,
+            tokenFile: settings.runner.tokenFile,
+            secretFile: settings.drop?.secretFile,
+            configDir: dir,
+          }),
+          gzDir: hubGzDir(settings.stateDir),
+          quarantineRoot: settings.quarantineRoot,
+          transcribeCommand: settings.transcribeCommand,
+        },
+        deps: { log: err },
+      });
+      chat = adapter;
+      bootClient = client;
+    }
+
+    const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
+    let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
+    const prFeed = dev ? null : makePrFeed(settings, () => hubRef);
+    const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
+    const hub = new Hub({
+      runner,
+      chat,
+      settings,
+      prFeed,
+      quota: () => readQuota(settings.quotaFile, Date.now()),
+      auth,
+      log: err,
+      dropSecret,
+      configDir: dir,
     });
-    chat = adapter;
-    bootClient = client;
-  }
+    hubRef = hub;
+    undo.push(() => hub.stop());
+    await hub.start();
+    if (adapter) {
+      adapter.attach(hub, auth);
+      if (bootClient) detachBootLog(bootClient);
+      hub.setDiscordUp(true);
+    }
 
-  const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
-  let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
-  const prFeed = dev ? null : makePrFeed(settings, () => hubRef);
-  const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
-  const hub = new Hub({
-    runner,
-    chat,
-    settings,
-    prFeed,
-    quota: () => readQuota(settings.quotaFile, Date.now()),
-    auth,
-    log: err,
-    dropSecret,
-    configDir: dir,
-  });
-  hubRef = hub;
-  await hub.start();
-  if (adapter) {
-    adapter.attach(hub, auth);
-    if (bootClient) detachBootLog(bootClient);
-    hub.setDiscordUp(true);
-  }
+    const web = createServer({
+      hub,
+      auth,
+      settings: settings.board,
+      log: err,
+      devInsecureLoopback: dev,
+      dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
+    });
+    undo.push(() => web.close());
+    const address = await web.listen();
+    err(`board listening on ${dev ? 'http' : 'https'}://${address.host}:${address.port}`);
 
-  const web = createServer({
-    hub,
-    auth,
-    settings: settings.board,
-    log: err,
-    devInsecureLoopback: dev,
-    dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
-  });
-  const address = await web.listen();
-  err(`board listening on ${dev ? 'http' : 'https'}://${address.host}:${address.port}`);
-
-  let stopping: Promise<void> | null = null;
-  const stop = (): Promise<void> =>
-    (stopping ??= (async () => {
-      const errs: unknown[] = [];
-      for (const step of [() => web.close(), () => hub.stop(), () => discord?.destroy()]) {
-        try {
-          await step();
-        } catch (e) {
-          errs.push(e); // a failing step must not skip the ones after it
-          err('shutdown step failed:', (e as Error).message);
+    let stopping: Promise<void> | null = null;
+    const stop = (): Promise<void> =>
+      (stopping ??= (async () => {
+        const errs: unknown[] = [];
+        for (const step of [() => web.close(), () => hub.stop(), () => discord?.destroy()]) {
+          try {
+            await step();
+          } catch (e) {
+            errs.push(e); // a failing step must not skip the ones after it
+            err('shutdown step failed:', (e as Error).message);
+          }
         }
+        if (errs.length) throw errs[0];
+      })());
+    return { stop, address, hub };
+  } catch (e) {
+    for (const u of undo.reverse()) {
+      try {
+        await u();
+      } catch (e2) {
+        err('startup cleanup failed:', (e2 as Error).message);
       }
-      if (errs.length) throw errs[0];
-    })());
-  return { stop, address, hub };
+    }
+    throw e;
+  }
 }
 
 async function cli(): Promise<void> {
