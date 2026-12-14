@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyPr, PrFeed, ghFetch, toRawPr } from '../src/service/prs.ts';
@@ -561,7 +562,7 @@ test('toRawPr: approvals keep each author latest APPROVED review with its commit
 });
 
 test('PrFeed logs when the error changes and when it recovers', async () => {
-  const logs: string[] = [];
+  const rec: unknown[][] = [];
   let mode: 'a' | 'b' | 'ok' = 'a';
   const feed = new PrFeed({
     githubUser: 'u',
@@ -571,7 +572,7 @@ test('PrFeed logs when the error changes and when it recovers', async () => {
       if (mode === 'ok') return [];
       throw new Error(mode === 'a' ? 'boom a' : 'boom b');
     },
-    log: (w, d) => void logs.push(`${w}: ${d}`),
+    log: recordingLogger(rec),
   });
   await feed.poll();
   await feed.poll(); // same error: not logged again
@@ -580,6 +581,7 @@ test('PrFeed logs when the error changes and when it recovers', async () => {
   mode = 'ok';
   await feed.poll();
   await feed.poll();
+  const logs = rec.map((a) => a.join(': '));
   assert.equal(logs.length, 3);
   assert.match(logs[0]!, /boom a/);
   assert.match(logs[1]!, /boom b/);

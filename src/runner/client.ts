@@ -9,6 +9,7 @@ import { isLoopbackHost } from '../config.ts';
 import { RunnerError } from '../service/types.ts';
 import type { RunnerEvent, RunnerPort, RunnerSession } from '../service/types.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import type { Logger } from '../util/logger.ts';
 
 /** %APPDATA%\discord-agent-runner\token on Windows, ~/.config/discord-agent-runner/token elsewhere. */
 export function defaultTokenFile(
@@ -31,7 +32,7 @@ export interface RunnerClientOptions {
   timeoutMs?: number; // per command, default 15 s
   sseIdleMs?: number; // silence on the event stream before it is dropped, default 90 s
   /** Optional sink for stream errors and the reason a stream closed (never carries the token). */
-  log?: (...a: unknown[]) => void;
+  log?: Logger;
 }
 
 const SSE_MAX = 4 * 1024 * 1024; // chars, per line buffer and per joined event
@@ -81,7 +82,7 @@ export class RunnerClient implements RunnerPort {
   private tokenFile: string;
   private timeoutMs: number;
   private sseIdleMs: number;
-  private log?: (...a: unknown[]) => void;
+  private log?: Logger;
   private healthGate = makeLogGate(Date.now);
 
   constructor(o: RunnerClientOptions) {
@@ -187,7 +188,7 @@ export class RunnerClient implements RunnerPort {
       return (r.json as { ok?: unknown } | null)?.ok === true;
     } catch (e) {
       const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-      if (this.healthGate(msg)) this.log?.('health probe failed', msg); // the probe runs every 30 s: once a minute per distinct failure
+      if (this.healthGate(msg)) this.log?.warn('health probe failed', { detail: msg }); // the probe runs every 30 s: once a minute per distinct failure
       return false;
     }
   }
@@ -296,13 +297,13 @@ export class RunnerClient implements RunnerPort {
         res.on('close', () => finish());
         res.on('error', (e) => {
           if (done) return; // the client ended the stream itself: not an error worth logging
-          this.log?.('events stream error', e.message);
+          this.log?.warn('events stream error', { detail: e.message });
           finish(new RunnerError(0, `event stream error: ${e.message}`)); // an error close must back off, not look clean
         });
       });
       // idle stream: drop it and resolve, the caller reconnects with the last seq
       req.on('timeout', () => {
-        if (connected) this.log?.('events stream idle, reconnecting', `${this.sseIdleMs} ms`);
+        if (connected) this.log?.info('events stream idle, reconnecting', { detail: `${this.sseIdleMs} ms` });
         finish(connected ? undefined : new RunnerError(0, `runner request timed out after ${this.timeoutMs} ms`));
       });
       req.on('error', (e) => finish(e instanceof RunnerError ? e : new RunnerError(0, e.message)));

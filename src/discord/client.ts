@@ -1,5 +1,6 @@
 // The only place that creates the real discord.js client (everything else talks to the minimal shape the adapter declares).
 import { Client, GatewayIntentBits as I } from 'discord.js';
+import type { Logger } from '../util/logger.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type BootFn = (...a: any[]) => void;
@@ -12,7 +13,10 @@ export function detachBootLog(client: Client): void {
 }
 
 /** Logs in and resolves once the gateway is ready. The token is never logged. */
-export async function createClient(token: string, log: (...a: unknown[]) => void = console.error): Promise<Client> {
+export async function createClient(
+  token: string,
+  log: Pick<Logger, 'warn'> = { warn: (m, x) => console.error(m, x) },
+): Promise<Client> {
   // rest timeout: uploads crawl on a slow uplink; the 15 s default aborted small screenshots
   const client = new Client({
     intents: [I.Guilds, I.GuildMessages, I.MessageContent, I.GuildMessagePolls],
@@ -20,11 +24,11 @@ export async function createClient(token: string, log: (...a: unknown[]) => void
   });
   // Logs only until the adapter attaches and takes over the same events (see detachBootLog).
   const boot: [string, BootFn][] = [
-    ['error', (e: Error) => log('discord client error:', e.message)],
-    ['shardError', (e: Error, id: number) => log(`discord shard ${id} error:`, e.message)],
+    ['error', (e: Error) => log.warn('discord client error', { detail: e.message })],
+    ['shardError', (e: Error, id: number) => log.warn('discord shard error', { shard: id, detail: e.message })],
     [
       'shardDisconnect',
-      (ev: { code: number }, id: number) => log(`discord shard ${id} disconnected (code ${ev.code})`),
+      (ev: { code: number }, id: number) => log.warn('discord shard disconnected', { shard: id, code: ev.code }),
     ],
   ];
   for (const [ev, fn] of boot) client.on(ev, fn);

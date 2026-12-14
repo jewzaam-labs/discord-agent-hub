@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import type { Quota } from './types.ts';
+import type { Logger } from '../util/logger.ts';
 
 export interface QuotaFile {
   percentLeft: number;
@@ -11,13 +12,13 @@ const STALE_MS = 15 * 60_000;
 
 // null hides the chip: no file, unreadable, older than 15 minutes (the writer is gone) or invalid.
 // log gets read and parse failures (not stale files) so a bad path is visible; the caller rate-limits it.
-export function readQuota(file: string | undefined, now: number, log?: (msg: string) => void): Quota | null {
+export function readQuota(file: string | undefined, now: number, log?: Pick<Logger, 'warn'>): Quota | null {
   if (!file) return null;
   try {
     if (now - fs.statSync(file).mtimeMs > STALE_MS) return null;
     const q = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')) as Partial<QuotaFile> | null;
     if (typeof q?.percentLeft !== 'number' || !Number.isFinite(q.percentLeft)) {
-      log?.(`quota file ${file}: percentLeft must be a finite number`);
+      log?.warn(`quota file ${file}: percentLeft must be a finite number`);
       return null;
     }
     let resetsAt: number | null = null;
@@ -31,7 +32,7 @@ export function readQuota(file: string | undefined, now: number, log?: (msg: str
     };
   } catch (e) {
     // a SyntaxError message can quote file content (see util/store.ts): log only that it is not JSON
-    log?.(`quota file ${file}: ${e instanceof SyntaxError ? 'not valid JSON' : (e as Error).message}`);
+    log?.warn(`quota file ${file}: ${e instanceof SyntaxError ? 'not valid JSON' : (e as Error).message}`);
     return null;
   }
 }

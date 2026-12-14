@@ -13,7 +13,7 @@ import { PrFeed, ghFetch } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import { makeLogGate } from './util/log-dedupe.ts';
-import { createLogger, installCrashHandlers, takeLogFlag } from './util/logger.ts';
+import { createLogger, installCrashHandlers, nullLogger, takeLogFlag } from './util/logger.ts';
 import type { Logger } from './util/logger.ts';
 import type { RawPr } from './service/prs.ts';
 import type { AuthNotifier, ChatPort, RunnerPort } from './service/types.ts';
@@ -64,7 +64,7 @@ export function makePrFeed(
   hub: () => { onApprovedGreen(p: RawPr): void } | null,
   fetch: () => Promise<RawPr[]> = () =>
     ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners }),
-  log: (what: string, detail: string) => void = () => {},
+  log: Pick<Logger, 'info' | 'warn'> = nullLogger,
 ): PrFeed {
   return new PrFeed({
     githubUser: settings.githubUser,
@@ -95,7 +95,7 @@ export async function start(
   const dev = opts.devInsecureLoopback;
   if (!dev && (!settings.board.tlsCert || !settings.board.tlsKey)) throw new Error(TLS_REQUIRED);
   if (dev) log.warn('DEV MODE: plain HTTP on 127.0.0.1 only, do not expose');
-  setStoreWarn(log.child('hub.store'));
+  setStoreWarn((m, f) => log.child('hub.store').warn(m, f));
   ensureOwnerOnlyDir(settings.stateDir);
   ensureOwnerOnlyDir(path.join(settings.stateDir, 'out')); // default fileRoots
 
@@ -159,7 +159,10 @@ export async function start(
       chat,
       settings,
       prFeed,
-      quota: () => readQuota(settings.quotaFile, Date.now(), (msg) => quotaGate(msg) && log.child('hub.quota')(msg)),
+      quota: () =>
+        readQuota(settings.quotaFile, Date.now(), {
+          warn: (msg) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)),
+        }),
       auth,
       log,
       dropSecret,

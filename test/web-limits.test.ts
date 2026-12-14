@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -26,7 +27,7 @@ const srv = createServer({
   settings: { host: '127.0.0.1', port: 0 },
   devInsecureLoopback: true,
   now: () => clock,
-  log: (...a) => logs.push(a),
+  log: recordingLogger(logs),
 });
 let base = 0;
 let origin = '';

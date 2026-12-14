@@ -1,4 +1,5 @@
 // In-memory RunnerPort for tests and for the hub's dev mode. No processes, no network. testkit/, not test/: `node --test test/**` must not run it.
+import { recordingLogger } from './recording-logger.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -373,7 +374,7 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     chat,
     settings,
     clock,
-    log: (...a) => logs.push(a),
+    log: recordingLogger(logs),
     ...o.hub,
     deps: { homeDir: path.join(dir, 'home'), ...o.hub?.deps },
   });

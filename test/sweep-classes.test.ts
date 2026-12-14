@@ -1,4 +1,5 @@
 // Class-wide fixes from the defect-class sweep: one focused test per class instance not covered elsewhere.
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ test('auth: unauthenticated refusals are logged once a minute per reason and add
   const auth = new Auth({
     notifier: { postRequest: async () => 'ref', deleteRequest: async () => {}, notify: async () => {} },
     now: () => clock.t,
-    log: (...a) => void logs.push(a),
+    log: recordingLogger(logs),
   });
   await auth.request('10.0.0.1', 'UA'); // accepted
   for (let i = 0; i < 5; i++) await auth.request('10.0.0.1', 'UA'); // "a request is already open", five times
@@ -42,7 +43,7 @@ test('state: a failing save is retried every debounce but logged once a minute',
     setTimeout: ((fn: () => void) => (timers.push(fn), timers.length)) as unknown as typeof setTimeout,
     clearTimeout: (() => {}) as typeof clearTimeout,
   };
-  const st = new HubStore({ dir, clock, delayMs: 500, log: (...a) => void logs.push(a) });
+  const st = new HubStore({ dir, clock, delayMs: 500, log: recordingLogger(logs) });
   st.load();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.writeFileSync(dir, 'a file where the state folder should be'); // every write now fails
@@ -96,7 +97,7 @@ test('prs: a throwing approved-green consumer is logged, and the signal is still
       calls++;
       throw new Error('consumer broke');
     },
-    log: (w: string, d: string) => void logs.push([w, d]),
+    log: recordingLogger(logs),
   } as unknown as ConstructorParameters<typeof PrFeed>[0]);
   const signal = (f as unknown as { signal(p: RawPr): void }).signal.bind(f);
   signal(pr);

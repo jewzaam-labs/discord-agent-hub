@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
 import type { ChatMessage, ScheduleItem, TodoItem } from './types.ts';
 
@@ -52,7 +54,7 @@ export const emptyState = (): PersistedState => ({
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // A hand-edited or older file must not crash the start: take what is well-formed, default the rest.
-export function normalizeState(raw: unknown, warn: (...a: unknown[]) => void = () => {}): PersistedState {
+export function normalizeState(raw: unknown, warn: (msg: string) => void = () => {}): PersistedState {
   const s = emptyState();
   if (!isObj(raw)) return s;
   if (isObj(raw['threads']))
@@ -129,7 +131,7 @@ export class StateVersionError extends Error {
 }
 
 /** Version dispatch: the one place a future format change adds a `case` that upgrades an older file. A newer file is refused. */
-export function migrate(raw: unknown, warn?: (...a: unknown[]) => void): PersistedState {
+export function migrate(raw: unknown, warn?: (msg: string) => void): PersistedState {
   const v = isObj(raw) && typeof raw['version'] === 'number' ? raw['version'] : STATE_VERSION; // no version: hand-written, treat as current
   switch (v) {
     case 1:
@@ -166,7 +168,7 @@ export class HubStore {
   private dir: string;
   private clock: Clock;
   private delay: number;
-  private log: (...a: unknown[]) => void;
+  private log: Logger;
   private saveGate: (key: string) => boolean; // flush retries after every debounce: its failures are logged once a minute
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
@@ -175,11 +177,11 @@ export class HubStore {
   private dirtyChats = new Set<string>();
   private droppedChats = new Set<string>(); // threads whose chat was dropped: addChat ignores them
 
-  constructor(o: { dir: string; clock?: Clock; delayMs?: number; log?: (...a: unknown[]) => void }) {
+  constructor(o: { dir: string; clock?: Clock; delayMs?: number; log?: Logger }) {
     this.dir = o.dir;
     this.clock = o.clock ?? realClock;
     this.delay = o.delayMs ?? 500;
-    this.log = o.log ?? (() => {});
+    this.log = o.log ?? nullLogger;
     this.saveGate = makeLogGate(() => this.clock.now());
   }
 
@@ -202,24 +204,27 @@ export class HubStore {
       }
       // Unreadable (permissions, I/O): fail safe. Starting empty would let the next save overwrite good state.
       this.aside('unreadable');
-      this.log('state unreadable', (e as Error).message);
+      this.log.warn('state unreadable', { detail: (e as Error).message });
       throw new Error(`cannot read ${this.file}: ${(e as Error).message}`);
     }
     try {
-      this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')), this.log);
+      this.state = migrate(JSON.parse(raw.replace(/^﻿/, '')), (m) => this.log.warn(m));
     } catch (e) {
       if (e instanceof StateVersionError) {
         // written by a newer hub: keep a copy, refuse to start, never rewrite it
         this.aside('newer');
         this.locked = true;
-        this.log('state version unsupported', e.message);
+        this.log.warn('state version unsupported', { detail: e.message });
         throw e;
       }
       // corrupt: keep it for the user, start empty. If the copy cannot be kept, never overwrite the original.
-      if (this.aside('bad', true)) this.log('state corrupt, set aside', this.file, errClass(e));
+      if (this.aside('bad', true)) this.log.warn('state corrupt, set aside', { id: this.file, detail: errClass(e) });
       else {
         this.locked = true;
-        this.log('state corrupt and could not be set aside; hub.json will not be overwritten', this.file, errClass(e));
+        this.log.warn('state corrupt and could not be set aside; hub.json will not be overwritten', {
+          id: this.file,
+          detail: errClass(e),
+        });
       }
       this.state = emptyState();
     }
@@ -233,7 +238,7 @@ export class HubStore {
       return true;
     } catch (e) {
       const err = e as NodeJS.ErrnoException;
-      this.log(`could not set aside ${this.file} (${kind}): ${err.code ?? 'unknown errno'} ${err.message}`);
+      this.log.warn(`could not set aside ${this.file} (${kind}): ${err.code ?? 'unknown errno'} ${err.message}`);
       return false;
     }
   }
@@ -264,7 +269,7 @@ export class HubStore {
         this.dirty = false;
       } catch (e) {
         failed = true;
-        if (this.saveGate('state')) this.log('state save failed', (e as Error).message);
+        if (this.saveGate('state')) this.log.warn('state save failed', { detail: (e as Error).message });
       }
     }
     for (const id of [...this.dirtyChats]) {
@@ -274,7 +279,7 @@ export class HubStore {
         this.dirtyChats.delete(id); // only after the write succeeded
       } catch (e) {
         failed = true;
-        if (this.saveGate(`chat ${id}`)) this.log('chat save failed', id, (e as Error).message);
+        if (this.saveGate(`chat ${id}`)) this.log.warn('chat save failed', { id, detail: (e as Error).message });
       }
     }
     if (failed) this.arm(); // retry after the debounce
@@ -289,7 +294,7 @@ export class HubStore {
           const raw = readJson<unknown>(this.chatFile(threadId));
           if (Array.isArray(raw)) c = raw.filter((m) => isObj(m) && typeof m['id'] === 'string') as ChatMessage[];
         } catch (e) {
-          this.log('chat load failed', threadId, (e as NodeJS.ErrnoException).code ?? errClass(e));
+          this.log.warn('chat load failed', { id: threadId, detail: (e as NodeJS.ErrnoException).code ?? errClass(e) });
         }
       }
       this.chats.set(threadId, c);

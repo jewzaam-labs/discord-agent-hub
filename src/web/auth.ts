@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { AuthNotifier, AuthPort } from '../service/types.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 import { readJson, writeJsonAtomic } from '../util/store.ts';
 
 const MIN = 60_000;
@@ -26,7 +28,7 @@ export interface AuthOptions {
   store?: string;
   sessionMaxMs?: number;
   idleMs?: number;
-  log?: (...a: unknown[]) => void; // diagnostics sink; never receives codes or tokens
+  log?: Logger; // diagnostics sink; never receives codes or tokens
 }
 
 interface Req {
@@ -63,7 +65,7 @@ export class Auth implements AuthPort {
   private store?: string;
   readonly maxMs: number; // session lifetime: the board cookie's Max-Age is derived from it
   private idleMs: number;
-  private log: (...a: unknown[]) => void;
+  private log: Logger;
   private reqs = new Map<string, Req>();
   private sessions = new Map<string, Session>(); // key: sha256 of the token
   private revokeWatchers = new Set<() => void>();
@@ -81,7 +83,7 @@ export class Auth implements AuthPort {
     this.store = o.store;
     this.maxMs = o.sessionMaxMs ?? 7 * 24 * HOUR;
     this.idleMs = o.idleMs ?? 12 * HOUR;
-    this.log = o.log ?? (() => {});
+    this.log = o.log ?? nullLogger;
     this.refusedGate = makeLogGate(this.now); // unauthenticated callers drive refusals: once a minute per reason and address
     if (this.store) {
       const d = readJson<{ sessions?: unknown }>(this.store);
@@ -134,7 +136,9 @@ export class Auth implements AuthPort {
     const ref = r.ref;
     if (ref === undefined) return;
     r.ref = undefined;
-    this.notifier.deleteRequest(ref).catch((e) => this.log('sign-in request message delete failed', r.id, msgOf(e)));
+    this.notifier
+      .deleteRequest(ref)
+      .catch((e) => this.log.warn('sign-in request message delete failed', { id: r.id, detail: msgOf(e) }));
   }
 
   /** Expires requests and sessions; the server calls it on a timer, tests call it after moving the clock. */
@@ -164,7 +168,7 @@ export class Auth implements AuthPort {
       const sessions = [...this.sessions].map(([h, s]) => ({ h, c: s.created, l: s.last }));
       writeJsonAtomic(this.store, { sessions });
     } catch (e) {
-      this.log('board sessions save failed', msgOf(e));
+      this.log.warn('board sessions save failed', { detail: msgOf(e) });
       this.dirty = true; // retried on the next sweep; sessions stay valid in memory
     }
   }
@@ -225,19 +229,20 @@ export class Auth implements AuthPort {
       r.ref = ref;
       if (r.status !== 'pending') this.unpost(r); // resolved or ended while the post was in flight
     } catch (e) {
-      this.log('sign-in request post failed', r.id, msgOf(e));
+      this.log.warn('sign-in request post failed', { id: r.id, detail: msgOf(e) });
       this.reserved ||= wasReserved; // the owner-recovery slot is spent only by a request that reached Discord
       this.reqs.delete(r.id);
       const i = this.bySource.indexOf(entry);
       if (i >= 0) this.bySource.splice(i, 1);
       return this.refuse(source, 503, 'could not reach the owner', 30);
     }
-    this.log('sign-in request accepted', r.id, source);
+    this.log.info('sign-in request accepted', { id: r.id, source });
     return { ok: true, requestId: r.id, pairingCode: code, expiresAt: r.expiresAt, nonce };
   }
 
   private refuse(source: string, status: 423 | 429 | 503, error: string, ms: number, locked?: true): RequestResult {
-    if (status !== 503 && this.refusedGate(`${error}|${source}`)) this.log('sign-in request refused', error, source); // 503 is already logged as a post failure
+    if (status !== 503 && this.refusedGate(`${error}|${source}`))
+      this.log.warn('sign-in request refused', { error, source }); // 503 is already logged as a post failure
     const r: RequestResult = { ok: false, status, error, retryAfterS: Math.max(1, Math.ceil(ms / 1000)) };
     if (locked) r.locked = true;
     return r;
@@ -260,7 +265,7 @@ export class Auth implements AuthPort {
     const t = this.now();
     const h = sha(token);
     this.sessions.set(h, { created: t, last: t });
-    this.log('sign-in session minted', h.slice(0, 8));
+    this.log.info('sign-in session minted', { session: h.slice(0, 8) });
     this.dirty = true;
     this.persist(true);
     return { status: 'approved', token };
@@ -280,11 +285,14 @@ export class Auth implements AuthPort {
       return;
     }
     this.lockedUntil = this.now() + HOUR;
-    this.log('sign-in locked after a wrong code', requestId, `until ${new Date(this.lockedUntil).toISOString()}`);
+    this.log.warn('sign-in locked after a wrong code', {
+      id: requestId,
+      detail: `until ${new Date(this.lockedUntil).toISOString()}`,
+    });
     for (const p of this.pending()) this.end(p, 'locked');
     await this.notifier
       .notify('Board sign-in: wrong code picked, sign-in is locked for one hour. Send !signin to unlock.')
-      .catch((e) => this.log('sign-in lock notice failed', requestId, msgOf(e)));
+      .catch((e) => this.log.warn('sign-in lock notice failed', { id: requestId, detail: msgOf(e) }));
   }
 
   /** Owner `!signin`: clears the lockout, resets the per-hour request counters, and reserves a slot so the next request may replace the oldest open one even before the busy wait is over (the slot is spent only by a request that reached Discord). */
@@ -316,7 +324,7 @@ export class Auth implements AuthPort {
 
   signOut(token: string | undefined): void {
     if (token && this.sessions.delete(sha(token))) {
-      this.log('sign-out', sha(token).slice(0, 8));
+      this.log.info('sign-out', { session: sha(token).slice(0, 8) });
       this.dirty = true;
       this.persist(true);
       for (const fn of [...this.revokeWatchers]) fn();
@@ -325,7 +333,7 @@ export class Auth implements AuthPort {
 
   signOutAll(): number {
     const n = this.sessions.size;
-    this.log('sign-out-all', n);
+    this.log.info('sign-out-all', { sessions: n });
     this.sessions.clear();
     this.dirty = true;
     this.persist(true);

@@ -9,6 +9,7 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { Auth, REQUEST_TTL } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
 import { full } from '../util/errors.ts';
+import type { Logger } from '../util/logger.ts';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_SSE = 50;
@@ -35,7 +36,7 @@ export interface ServerOptions {
   dropOrigin?: string;
   now?: () => number;
   /** Unexpected request failures (method and path only; never query or cookies). */
-  log?: (...a: unknown[]) => void;
+  log?: Logger;
 }
 
 const STATIC: Record<string, [string, string]> = {
@@ -134,7 +135,7 @@ export function createServer(o: ServerOptions) {
 
   function events(req: http.IncomingMessage, res: http.ServerResponse, token: string | undefined) {
     if (streams >= MAX_SSE) {
-      if (logRefusal('sse cap')) o.log?.('sse refused: stream cap reached', streams, MAX_SSE);
+      if (logRefusal('sse cap')) o.log?.warn('sse refused: stream cap reached', { streams, max: MAX_SSE });
       return send(res, 503, { error: 'too many streams' });
     }
     res.writeHead(200, {
@@ -147,7 +148,7 @@ export function createServer(o: ServerOptions) {
     const write = (s: string) => {
       if (closed) return;
       if (res.writableLength > 1024 * 1024) {
-        if (logRefusal('sse backpressure')) o.log?.('sse stopped: client not reading (backpressure)', streams);
+        if (logRefusal('sse backpressure')) o.log?.warn('sse stopped: client not reading (backpressure)', { streams });
         return stop(); // client is not reading
       }
       res.write(s);
@@ -363,23 +364,23 @@ export function createServer(o: ServerOptions) {
         res.statusCode < 500 &&
         logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`)
       )
-        o.log?.(
-          'web refused',
-          res.statusCode,
-          req.method,
-          (req.url ?? '').split('?')[0],
-          req.socket.remoteAddress ?? '',
-        );
+        o.log?.warn('web refused', {
+          status: res.statusCode,
+          method: req.method,
+          path: (req.url ?? '').split('?')[0],
+          addr: req.socket.remoteAddress ?? '',
+        });
     });
     route(req, res).catch((e: unknown) => {
       const path = (req.url ?? '').split('?')[0];
       if (res.headersSent) {
         // failed mid-response (SSE, streamed body): the client sees a cut connection, the log says why
-        if (logRefusal(`500 ${path}`)) o.log?.('request failed after headers were sent', req.method, path, full(e));
+        if (logRefusal(`500 ${path}`))
+          o.log?.error('request failed after headers were sent', { method: req.method, path, detail: full(e) });
         return res.destroy();
       }
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });
-      if (logRefusal(`500 ${path}`)) o.log?.('request failed', req.method, path, full(e));
+      if (logRefusal(`500 ${path}`)) o.log?.error('request failed', { method: req.method, path, detail: full(e) });
       send(res, 500, { error: 'internal error' });
     });
   };

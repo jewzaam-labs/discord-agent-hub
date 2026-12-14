@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -41,7 +42,7 @@ async function start(): Promise<void> {
     secret,
     now: () => clock,
     statfs: async () => free,
-    log: (...a) => dropLog.push(a),
+    log: recordingLogger(dropLog),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -592,7 +593,7 @@ test('refusals are logged with address, method, path and status; 401 deduped per
   const refused = dropLog.filter((l) => l[0] === 'drop: request refused');
   assert.equal(refused.length, 1);
   assert.deepEqual(refused[0]!.slice(1, 4), ['GET', '/file/111/in/log.txt', 401]);
-  assert.ok(String(refused[0]!.at(-1)).includes('127.0.0.1'));
+  assert.ok(String(refused[0]![4]).includes('127.0.0.1')); // method, path, status, addr, reason
   assert.ok(!JSON.stringify(dropLog).includes('SECRETTOKEN'));
   assert.ok(!refused[0]!.some((x) => x instanceof Error));
   clock += 61_000;

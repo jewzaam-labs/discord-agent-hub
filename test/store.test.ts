@@ -146,7 +146,7 @@ test('ensureOwnerOnlyDir runs the ACL step once per dir and retries after a fail
 test('readJson: logs path and error class when setting a corrupt file aside, never its content', () => {
   const d = tmp();
   const logs: string[] = [];
-  setStoreWarn((...a) => logs.push(a.join(' ')));
+  setStoreWarn((m, f) => logs.push(`${m} ${Object.values(f ?? {}).join(' ')}`));
   try {
     const f = path.join(d, 'bad.json');
     fs.writeFileSync(f, '{"secret-token-xyz": nope');
