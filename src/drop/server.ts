@@ -180,11 +180,19 @@ export function createDropServer(o: DropServerOptions): http.Server {
     const declared = req.headers['content-length'];
     if (declared !== undefined && Number(declared) !== size)
       throw new HttpError(Number(declared) > size ? 413 : 400, 'size mismatch');
-    const dir = await resolveDir(kind, c.folder, true);
-    if (!dir) throw new HttpError(500, 'no folder');
+    // Every check before anything is created on disk: a refused request must leave no folder behind.
+    if (!isSafeSegment(c.folder)) throw new HttpError(403, 'bad folder');
     await checkFloor(size);
     if (kind === 'in' && !rateOk(c.thread)) throw new HttpError(429, 'too many uploads');
     if (!claim(c)) throw new HttpError(401, 'token already used');
+    let dir: string | undefined;
+    try {
+      dir = await resolveDir(kind, c.folder, true);
+      if (!dir) throw new HttpError(500, 'no folder');
+    } catch (e) {
+      release(c);
+      throw e;
+    }
     if (kind === 'in') rateHit(c.thread);
     const tmp = path.join(dir, `.upload-${crypto.randomBytes(8).toString('hex')}.part`);
     const hash = crypto.createHash('sha256');
@@ -232,7 +240,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
       await cleanup().catch(() => {}); // a cleanup failure must not mask the original error
       if (e instanceof HttpError) throw e;
       // a client that hung up is a client fault; anything else (ENOSPC, EIO, EPERM) is ours and becomes a 500
-      if (CLIENT_ABORT.has((e as NodeJS.ErrnoException).code ?? '')) throw new HttpError(400, 'upload failed');
+      if (CLIENT_ABORT.has((e as NodeJS.ErrnoException).code ?? ''))
+        throw new HttpError(400, 'upload aborted by the client');
       throw e;
     }
   }
@@ -408,19 +417,15 @@ export function createDropServer(o: DropServerOptions): http.Server {
     throw new HttpError(404, 'not found');
   }
 
-  const logRefusal = makeLogGate(now); // 401/403/429: once per status and address per minute
+  const logRefusal = makeLogGate(now); // every refusal: once per status, reason and address per minute
   const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     route(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
-      if (
-        !(e instanceof HttpError) ||
-        status >= 500 ||
-        [401, 403, 422, 429].includes(status) ||
-        e.message === 'token already used'
-      ) {
+      {
+        // every refusal is logged (the log is the operator's view); repeats are gated, server errors never
         try {
           const addr = req.socket.remoteAddress ?? '';
-          if (![401, 403, 429].includes(status) || logRefusal(`${status} ${addr}`)) {
+          if (status >= 500 || logRefusal(`${status} ${(e as Error).message} ${addr}`)) {
             // pathname only: the query string may carry a token
             const where = [req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status];
             if (e instanceof HttpError && status < 500) log('drop: request refused', ...where, e.message, addr);

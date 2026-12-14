@@ -602,3 +602,20 @@ test('refusals are logged with address, method, path and status; 401 deduped per
   for (let i = 0; i < 4; i++) await fetch(`${base}/upload`, { method: 'POST', body: 'x', headers: evil });
   assert.equal(n403() - before, 1);
 });
+
+test('a refused upload creates no folder; size refusals are logged', async () => {
+  const t = tok('x', { folder: 'Fresh Folder' });
+  assert.equal((await upload(t, 'x')).status, 200);
+  fs.rmSync(path.join(tmp, 'in', 'Fresh Folder'), { recursive: true, force: true });
+  assert.equal((await upload(t, 'x')).status, 401, 'token already used');
+  assert.ok(!fs.existsSync(path.join(tmp, 'in', 'Fresh Folder')), 'the refused request created nothing');
+  const before = dropLog.length;
+  const big = tok('abc', { folder: 'Size Folder' });
+  assert.equal((await upload(big, 'abcdef', { 'Content-Length': '6' })).status, 413);
+  assert.ok(!fs.existsSync(path.join(tmp, 'in', 'Size Folder')));
+  assert.ok(
+    dropLog
+      .slice(before)
+      .some((l) => l[0] === 'drop: request refused' && l.includes(413) && l.includes('size mismatch')),
+  );
+});
