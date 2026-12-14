@@ -33,7 +33,7 @@ Then follow [Discord bot setup](docs/setup/discord-bot.md).
 ```bash
 npm run check:discord
 node testkit/dev-main.ts   # board on http://127.0.0.1:8443, development only
-node src/main.ts                                                       # production: needs board.tlsCert/tlsKey
+node src/main.ts [--config-dir <dir>] [--port <n>] [--dev-insecure-loopback]   # production: needs board.tlsCert/tlsKey
 node src/drop/main.ts [drop.json]                                      # drop endpoint (Pi)
 ```
 

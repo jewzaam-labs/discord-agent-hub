@@ -103,3 +103,14 @@ test('gzipFile round trips', async () => {
   assert.ok(gz.length < 1000);
   assert.equal(zlib.gunzipSync(gz).toString(), 'line\n'.repeat(10_000));
 });
+
+test('putToDrop gives up on a stalled drop and rejects an unreadable reply', async () => {
+  const f = path.join(tmp, 'src', 'a.txt');
+  fs.writeFileSync(f, 'abc');
+  const base = { url: 'http://drop.invalid', secret, thread: '1', folder: 'F', file: { name: 'a.txt', path: f } };
+  const hang = ((_u: unknown, init: RequestInit) =>
+    new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)))) as typeof fetch;
+  await assert.rejects(putToDrop({ ...base, fetchFn: hang, timeoutMs: 20 }), /timed? ?out|TimeoutError|aborted/i);
+  const junk = (async () => new Response('<html>not json')) as unknown as typeof fetch;
+  await assert.rejects(putToDrop({ ...base, fetchFn: junk }), /unreadable reply/);
+});

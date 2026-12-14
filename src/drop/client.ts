@@ -45,6 +45,7 @@ export async function putToDrop(o: {
   file: { name: string; path: string };
   fetchFn?: typeof fetch;
   now?: number;
+  timeoutMs?: number; // whole transfer; default 30 minutes, so a stalled drop cannot hang the hub's delivery
 }): Promise<{ path: string; size: number; sha256: string }> {
   const size = (await fs.promises.stat(o.file.path)).size;
   const sha256 = await sha256File(o.file.path);
@@ -58,10 +59,15 @@ export async function putToDrop(o: {
     },
     body: Readable.toWeb(fs.createReadStream(o.file.path)) as unknown as BodyInit,
     duplex: 'half',
+    signal: AbortSignal.timeout(o.timeoutMs ?? 30 * 60_000),
   } as RequestInit);
   const text = await res.text();
   if (!res.ok) throw new Error(`drop put failed: ${res.status} ${text.slice(0, 200)}`);
-  return JSON.parse(text) as { path: string; size: number; sha256: string };
+  try {
+    return JSON.parse(text) as { path: string; size: number; sha256: string };
+  } catch {
+    throw new Error('drop put returned an unreadable reply'); // never the body: a parse error can quote it
+  }
 }
 
 export async function gzipFile(src: string, dest: string): Promise<void> {

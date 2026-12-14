@@ -446,3 +446,20 @@ test('non-dev server without board.origin refuses to start (no Host fallback)', 
     /board\.origin is required/,
   );
 });
+
+test('SSE: sign-out and sign-out-all end the open stream at once', { timeout: 10_000 }, async () => {
+  for (const out of [(s: string) => post('/auth/signout', {}, s), async () => void auth.signOutAll()]) {
+    auth.ownerRecover(); // earlier tests used up the per-source hourly request cap
+    const sess = await signIn();
+    const res = await new Promise<http.IncomingMessage>((resolve) => {
+      http.request({ host: '127.0.0.1', port: base, path: '/api/events', headers: { cookie: sess } }, resolve).end();
+    });
+    const ended = new Promise<void>((resolve) => {
+      res.on('end', resolve);
+      res.on('close', resolve);
+    });
+    res.resume();
+    await out(sess);
+    await ended; // bounded by the test timeout
+  }
+});

@@ -17,6 +17,8 @@ import {
   transcribe,
 } from '../src/service/media.ts';
 import type { Run } from '../src/service/review.ts';
+import { execFileSync } from 'node:child_process';
+import { setAclRunner } from '../src/util/store.ts';
 
 process.env['HUB_SKIP_ACL'] = '1'; // no icacls in unit tests
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
@@ -225,4 +227,26 @@ test('RateLimit.refund gives back the most recent hit', () => {
   assert.equal(r.take('a'), false);
   r.refund('a');
   assert.ok(r.take('a'));
+});
+
+test('quarantineDir: the ACL step runs once for the root, not once per message dir', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'acl-'));
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const skip = process.env['HUB_SKIP_ACL'];
+  delete process.env['HUB_SKIP_ACL'];
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  const dirs: string[] = [];
+  setAclRunner(((_cmd: string, args: string[]) => {
+    dirs.push(args[0]!);
+    return Buffer.alloc(0);
+  }) as never);
+  try {
+    for (const id of ['1', '2', '3']) quarantineDir(root, id);
+    assert.deepEqual(dirs, [root]);
+    assert.ok(fs.statSync(path.join(root, 'hub-3')).isDirectory());
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    process.env['HUB_SKIP_ACL'] = skip;
+    setAclRunner(execFileSync);
+  }
 });

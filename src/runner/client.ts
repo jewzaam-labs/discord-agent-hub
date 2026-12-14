@@ -76,6 +76,7 @@ export class RunnerClient implements RunnerPort {
   private base: URL;
   private lib: typeof http | typeof https;
   private token?: string;
+  private tokenFromFile = false; // a literal token stays; one read from the file is dropped on a 401 (it may have been rotated)
   private tokenFile: string;
   private timeoutMs: number;
   private sseIdleMs: number;
@@ -103,6 +104,7 @@ export class RunnerClient implements RunnerPort {
         throw new RunnerError(0, `cannot read runner token file ${this.tokenFile}`);
       }
       if (!this.token) throw new RunnerError(0, `runner token file ${this.tokenFile} is empty`);
+      this.tokenFromFile = true;
     }
     return this.token;
   }
@@ -125,6 +127,10 @@ export class RunnerClient implements RunnerPort {
   }
 
   private errorFrom(status: number, text: string): RunnerError {
+    if (status === 401 && this.tokenFromFile) {
+      this.token = undefined; // the next request re-reads the token file
+      this.tokenFromFile = false;
+    }
     let msg = '';
     try {
       msg = String((JSON.parse(text) as { error?: unknown }).error ?? '');
@@ -252,7 +258,11 @@ export class RunnerClient implements RunnerPort {
           res.on('error', () => finish(this.errorFrom(status, '')));
           return;
         }
-        onOpen?.();
+        try {
+          onOpen?.();
+        } catch (err) {
+          return finish(err instanceof Error ? err : new Error(String(err)));
+        }
         req.setTimeout(this.sseIdleMs); // keeps the idle timer for the open stream
         const dec = new StringDecoder('utf8');
         const feed = sseParser((data) => {
@@ -281,6 +291,7 @@ export class RunnerClient implements RunnerPort {
         res.on('end', () => finish());
         res.on('close', () => finish());
         res.on('error', (e) => {
+          if (done) return; // the client ended the stream itself: not an error worth logging
           this.log?.('events stream error', e.message);
           finish(new RunnerError(0, `event stream error: ${e.message}`)); // an error close must back off, not look clean
         });

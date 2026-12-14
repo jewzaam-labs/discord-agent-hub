@@ -43,7 +43,7 @@ import type {
 } from './types.ts';
 
 const MAX_MERGE_TRIES = 10;
-export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (design.md section 13)
+export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (docs/architecture/design.md section 13)
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the hub; larger ones use the drop directly
 export const DEFAULT_MODEL = 'sonnet';
 export const MAIN_HINT = 'Start a thread with !new <title> (or !new <title> in <folder>). !help lists the commands.';
@@ -87,6 +87,7 @@ const WEB_COMMANDS = new Set([
 ]);
 const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
+const STATE_RETENTION_MS = 30 * 24 * 3600_000; // closed thread records, unused rules snapshots
 
 // Ported from the router's dump.js; machine paths and accounts are filled in from the settings by dumpPrompt().
 export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
@@ -222,6 +223,7 @@ export class Hub implements HubApi {
   private runnerUp = false;
   private dropUp: boolean | null = null;
   private rulesSeen = '';
+  private lastRules: rules.RulesSnapshot | undefined; // last snapshot taken: stands in for a file that cannot be read now
   private started = false;
   private stopped = false;
   private stopAc = new AbortController(); // aborted by stop(): sleeps resolve so handlers fall through
@@ -317,17 +319,36 @@ export class Hub implements HubApi {
     }
   }
 
-  /** Removes hub-* directories (uploads, review checkouts, Discord attachments) directly under quarantineRoot untouched for UPLOAD_MAX_AGE_MS. */
+  /**
+   * hub-* directories (uploads, review checkouts, Discord attachments) directly under quarantineRoot: one untouched for
+   * UPLOAD_MAX_AGE_MS is removed; in a newer one (an upload folder in use) the entries older than that are removed. A directory
+   * that is the working folder of an open thread (a review checkout) is never touched.
+   */
   private pruneUploads(): void {
+    const norm = (x: string): string =>
+      process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x);
+    const busy = Object.values(this.store.state.threads)
+      .filter((m) => !m.closed && m.cwd)
+      .map((m) => norm(m.cwd));
     try {
       const root = this.settings.quarantineRoot;
+      const cutoff = Date.now() - UPLOAD_MAX_AGE_MS;
       for (const d of fs.readdirSync(root)) {
         if (!d.startsWith('hub-')) continue;
         const p = path.join(root, d);
         try {
           const st = fs.statSync(p);
-          if (st.isDirectory() && Date.now() - st.mtimeMs > UPLOAD_MAX_AGE_MS)
+          if (!st.isDirectory()) continue;
+          const me = norm(p);
+          if (busy.some((c) => c === me || c.startsWith(me + path.sep))) continue;
+          if (st.mtimeMs < cutoff) {
             fs.rmSync(p, { recursive: true, force: true });
+            continue;
+          }
+          for (const f of fs.readdirSync(p)) {
+            const fp = path.join(p, f);
+            if (fs.statSync(fp).mtimeMs < cutoff) fs.rmSync(fp, { recursive: true, force: true });
+          }
         } catch (e) {
           this.log('upload cleanup', d, full(e));
         }
@@ -337,12 +358,28 @@ export class Hub implements HubApi {
     }
   }
 
+  /** Drops closed thread records a month after they closed (older records without a date start their month now) and old rules snapshots no open thread uses. */
+  private pruneState(): void {
+    const now = this.clock.now();
+    const threads = this.store.state.threads;
+    for (const [id, m] of Object.entries(threads)) {
+      if (!m.closed) continue;
+      m.closedAt ??= now;
+      if (now - m.closedAt > STATE_RETENTION_MS) delete threads[id];
+    }
+    const keep = new Set<string>([this.curRules().hash]);
+    for (const m of Object.values(threads)) if (!m.closed && m.rulesHash) keep.add(m.rulesHash);
+    rules.prune(this.settings.stateDir, keep, STATE_RETENTION_MS, now);
+    this.store.save();
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
     this.stopped = false;
     this.rulesSeen = this.curRules().hash;
     this.pruneUploads();
+    this.pruneState();
     await this.safe('health', async () => {
       this.runnerUp = await this.runner.health();
     });
@@ -498,7 +535,7 @@ export class Hub implements HubApi {
 
   // lastSeq only moves past events whose handler finished, so a crash replays the unfinished ones.
   private completeSeq(seq: number): void {
-    this.inflight.delete(seq);
+    if (!this.inflight.delete(seq)) return; // cleared by a stream reset: a late completion must not move the cursor
     const upTo = this.inflight.size ? Math.min(...this.inflight) - 1 : this.maxSeq;
     const st = this.store.state;
     if (st.lastSeq === null || upTo > st.lastSeq) {
@@ -696,7 +733,13 @@ export class Hub implements HubApi {
     const out = [body, ...lines].filter(Boolean).join('\n') || (attach.length ? '📎' : '(empty reply)');
     this.addChat({ threadId: id, role: 'assistant', text: out, ...(chatFiles.length ? { files: chatFiles } : {}) });
     let sent = 0; // chunks already delivered: a retry resumes after them instead of repeating them
+    let behind = false;
     try {
+      // earlier finals of this thread are still queued: this one goes behind them, never ahead
+      if (this.pendingFinals.get(id)?.length) {
+        behind = true;
+        throw new Error('earlier final replies are still queued');
+      }
       const say = async (m: { text: string; files?: string[]; mention: boolean }): Promise<void> => {
         try {
           await this.chat.say(id, { ...m, ...(sent ? { skip: sent } : {}) });
@@ -730,7 +773,7 @@ export class Hub implements HubApi {
         }
       }
     } catch (e) {
-      this.log('say final', id, full(e));
+      if (!behind) this.log('say final', id, full(e));
       // keep it for when Discord is back (setDiscordUp(true)); the files are not re-sent
       const q = this.pendingFinals.get(id) ?? [];
       q.push({
@@ -1059,7 +1102,10 @@ export class Hub implements HubApi {
 
   // ---------- sending to the runner ----------
   private curRules(): rules.RulesSnapshot {
-    const snap = rules.snapshot(this.rulesCfg.files);
+    const snap = rules.snapshot(this.rulesCfg.files, this.lastRules?.map, (f, code) =>
+      this.logOnce('rules file unreadable', f, code),
+    );
+    this.lastRules = snap;
     try {
       rules.store(this.settings.stateDir, snap);
     } catch (e) {
@@ -1459,6 +1505,7 @@ export class Hub implements HubApi {
   // Ends a thread's bookkeeping (not the chat thread): used by !close and when a thread turns out to be deleted.
   private forget(meta: ThreadMeta): void {
     meta.closed = true;
+    meta.closedAt = this.clock.now();
     this.rmReviewCheckout(meta.cwd);
     this.schedules.dropThread(meta.id);
     this.todos.dropThread(meta.id);
@@ -1516,16 +1563,18 @@ export class Hub implements HubApi {
       case 'resume': {
         if (!meta.paused) return 'Not paused.';
         if (n) {
+          // Take the batch before the await: a second !resume (Discord and board at once) then finds nothing to send twice.
+          meta.held = [];
           try {
             await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
           } catch (e) {
+            meta.held = [...held, ...(meta.held ?? [])]; // back in front of anything that arrived meanwhile
             return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
           }
         }
-        // Drop only the n messages sent. Any that arrived during the await stay held and the thread stays
-        // paused (nothing is lost, nothing is sent out of the user's sight); the next !resume sends them.
-        meta.held = (meta.held ?? []).slice(n);
-        const left = meta.held.length;
+        // Messages that arrived during the await stay held and the thread stays paused (nothing is lost,
+        // nothing is sent out of the user's sight); the next !resume sends them.
+        const left = (meta.held ?? []).length;
         if (!left) meta.paused = false;
         this.store.save();
         this.syncStatus(meta.id);
@@ -1669,7 +1718,7 @@ export class Hub implements HubApi {
       this.addChat({ threadId: tid, role: 'inject', text: note });
       await this.safe('schedule note', () => this.chat.say(tid, { text: note })); // context for the user; the session got the bare text
     } catch (e) {
-      if (goneError(e)) return 'drop';
+      if (!(e instanceof RunnerError) && goneError(e)) return 'drop'; // a runner 404 is not a deleted thread: retry
       this.log('scheduled delivery failed', it.id, full(e));
       throw e;
     }

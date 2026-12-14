@@ -81,3 +81,22 @@ test('nextId defaults from the highest stored id', () => {
   const t = new Todos({ items: [{ id: 7, threadId: 'x', text: 'a', created: 1 }] });
   assert.equal(t.add('x', 'b'), 8);
 });
+
+test('done to-dos older than a month are dropped; recent done and open ones stay', () => {
+  const day = 24 * 3_600_000;
+  let now = 100 * day;
+  const t = new Todos({ now: () => now });
+  const old = t.add('main', 'old');
+  const fresh = t.add('main', 'fresh');
+  const open = t.add('main', 'open');
+  t.complete(old);
+  now += 20 * day;
+  t.complete(fresh);
+  now += 15 * day; // old finished 35 days ago, fresh 15
+  t.add('main', 'trigger');
+  assert.deepEqual(
+    t.list('main', true).map((i) => i.id),
+    [fresh],
+  );
+  assert.ok(t.has(open));
+});

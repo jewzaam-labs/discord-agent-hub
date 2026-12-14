@@ -1,4 +1,4 @@
-// The drop endpoint (design.md section 13): token-authenticated streaming upload/put, cookie-authenticated listing and download.
+// The drop endpoint (docs/architecture/design.md section 13): token-authenticated streaming upload/put, cookie-authenticated listing and download.
 // The folder of a request comes only from signed token claims, never from a client path.
 import crypto from 'node:crypto';
 import fs from 'node:fs';

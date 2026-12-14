@@ -42,7 +42,6 @@ export type RunnerEvent = { seq: number; t: string; key: string } & (
   | { type: 'session.error'; code: string; logRef: string }
 );
 
-/** HTTP error from the runner (status 409 = no such open question, 410 = replay buffer too old, ...). */
 /** A rejected browser voice upload; status is the HTTP status the web layer answers with. */
 export class VoiceError extends Error {
   status: number;
@@ -52,6 +51,7 @@ export class VoiceError extends Error {
   }
 }
 
+/** HTTP error from the runner (status 409 = no such open question, 410 = replay buffer too old, ...). */
 export class RunnerError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -112,7 +112,7 @@ export interface TodoItem {
   threadId: string; // a thread id, or 'main'
   text: string;
   created: number;
-  done?: number; // ms epoch when completed (kept one hour for the popover, forever for `!todo done`)
+  done?: number; // ms epoch when completed (kept one hour for the popover, 30 days for `!todo done`)
 }
 
 export type PrState = 'ready' | 'pending' | 'reviewing' | 'editing' | 'approved';
@@ -225,7 +225,7 @@ export interface HubApi {
     op: 'upload' | 'read',
     file?: { name: string; size: number; sha256: string },
   ): { url: string; token: string; folder: string } | null;
-  /** Thread id for a thread name or id, for the "thread headings are clickable" feature. */
+  /** True when threadId is "main" or a live thread id. */
   hasThread(threadId: string): boolean;
   dropConfigured(): boolean;
 }

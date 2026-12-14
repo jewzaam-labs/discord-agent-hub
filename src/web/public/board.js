@@ -10,7 +10,7 @@ function h(tag, cls, text) {
 }
 const on = (e, ev, fn) => (e.addEventListener(ev, fn), e);
 
-const MAX_HUB_UPLOAD = 19 * 1024 * 1024;
+const MAX_HUB_UPLOAD = 19 * 1024 * 1024; // the hub takes 20 MiB; 1 MiB margin. Above this: gzip if it then fits, else the drop
 const MIMES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const PR_GROUPS = [
   ['ready', 'Ready', 'green'],
@@ -572,8 +572,11 @@ function qCard(m) {
       note.textContent = 'Answered';
       root.classList.add('done');
       root.querySelectorAll('input').forEach((i) => (i.disabled = true));
-    } else {
+    } else if (r.ok) {
       note.textContent = 'No longer open';
+    } else {
+      note.textContent = errText(r); // refused or not delivered: the question may still be open, so allow a retry
+      submit.disabled = false;
     }
   });
   row.append(submit, note);
@@ -648,7 +651,6 @@ async function addFile(tid, file) {
         op: 'upload',
         file: { name: file.name, size: file.size, sha256 },
       });
-      if (t.status === 404) throw new Error('too large for the hub and no drop is configured');
       if (!t.ok) throw new Error(errText(t));
       const res = await fetch(String(t.data.url).replace(/\/+$/, '') + '/upload', {
         method: 'POST',
@@ -690,7 +692,8 @@ async function doSend() {
   const tid = sel;
   const list = chipsFor(tid);
   if (list.some((c) => c.kind === 'busy')) return;
-  let text = ui.ta.value.trim();
+  const typed = ui.ta.value.trim();
+  let text = typed;
   const paths = list.filter((c) => c.kind === 'file').map((c) => c.handle);
   for (const c of list.filter((x) => x.kind === 'drop')) {
     const ref = c.ref;
@@ -714,8 +717,11 @@ async function doSend() {
     localMsg(tid, resultText(r.data.result) || 'Send failed.');
     return;
   }
-  drafts.delete(tid);
-  if (sel === tid) ui.ta.value = '';
+  // clear the composer only if it still holds what was sent (the user may have typed more while it was in flight)
+  if ((sel === tid ? ui.ta.value : (drafts.get(tid) ?? '')).trim() === typed) {
+    drafts.delete(tid);
+    if (sel === tid) ui.ta.value = '';
+  }
   const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');
   const cur = chipsFor(tid);
   for (const c of sent) {
@@ -733,25 +739,38 @@ function fmtClock(ms) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 const recMs = () => rec.acc + (rec.paused ? 0 : Date.now() - rec.since);
+let startingRec = false; // a start is in flight (the permission prompt can take a while): ignore further clicks
 async function onMic() {
   if (rec) return rec.uploading ? undefined : stopRec();
+  if (startingRec) return;
   if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     localMsg(sel, 'Recording is not available in this browser (needs https or localhost).');
     return;
   }
+  startingRec = true;
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
+    startingRec = false;
     localMsg(sel, 'Microphone unavailable: ' + (e && e.name ? e.name : e));
     return;
   }
-  const mime = MIMES.find((m) => MediaRecorder.isTypeSupported(m));
-  const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-  const ctx = new AudioContext();
-  const an = ctx.createAnalyser();
-  an.fftSize = 256;
-  ctx.createMediaStreamSource(stream).connect(an);
+  let mr, ctx, an;
+  try {
+    const mime = MIMES.find((m) => MediaRecorder.isTypeSupported(m));
+    mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    ctx = new AudioContext();
+    an = ctx.createAnalyser();
+    an.fftSize = 256;
+    ctx.createMediaStreamSource(stream).connect(an);
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop()); // do not leave the microphone open
+    if (ctx) ctx.close().catch(() => {});
+    startingRec = false;
+    localMsg(sel, 'Recording could not start: ' + (e && e.name ? e.name : e));
+    return;
+  }
   const r = {
     tid: sel,
     mr,
@@ -767,6 +786,7 @@ async function onMic() {
     level: new Array(60).fill(0),
   };
   rec = r;
+  startingRec = false;
   mr.ondataavailable = (e) => e.data.size && r.chunks.push(e.data);
   mr.onstop = () => onRecStop(r);
   mr.start(1000);
@@ -895,9 +915,9 @@ function parse(e) {
     return null;
   }
 }
+let dropped = false; // an error since the last open (survives reconnects, including recheck())
 function connect() {
   if (es) es.close();
-  let dropped = false;
   es = new EventSource('/api/events');
   es.addEventListener('state', (e) => {
     const s = parse(e);

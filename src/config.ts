@@ -29,8 +29,8 @@ export function configDir(
   return path.posix.join(env.XDG_CONFIG_HOME || path.posix.join(home, '.config'), 'discord-agent-hub');
 }
 
-// Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
 const GH_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+// Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
 /** Parses config.json. IDs must be strings of digits (they exceed JavaScript's safe integer range). */
@@ -127,7 +127,7 @@ function optUrl(o: Obj | undefined, key: string, label: string, loopbackOnly = f
 /** pack-findings.ps1 is vendored in this repo's scripts folder. */
 export const defaultReviewScriptsDir = path.resolve(import.meta.dirname, '..', 'scripts');
 
-/** Default folder of the runner repo: its config port is 8420. */
+/** Default runner URL: the runner's config port is 8420. */
 export const DEFAULT_RUNNER_URL = 'http://127.0.0.1:8420';
 
 export function stateDirDefault(
