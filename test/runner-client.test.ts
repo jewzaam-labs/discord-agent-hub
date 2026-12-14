@@ -77,6 +77,17 @@ after(() => {
 const client = (o: Partial<ConstructorParameters<typeof RunnerClient>[0]> = {}) =>
   new RunnerClient({ url, token: TOKEN, ...o });
 
+test('a failed health probe logs its error, once a minute per distinct failure', async () => {
+  const logs: unknown[][] = [];
+  const c = new RunnerClient({ url: 'http://127.0.0.1:1', token: 'x', log: (...a) => logs.push(a) });
+  assert.equal(await c.health(), false);
+  assert.equal(await c.health(), false);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]![0], 'health probe failed');
+  assert.match(String(logs[0]![1]), /ECONNREFUSED|Error/);
+  assert.ok(!JSON.stringify(logs).includes('x"'), 'no token in the log');
+});
+
 test('health needs no token and is false when unreachable', async () => {
   seen = [];
   assert.equal(await new RunnerClient({ url, token: 'x' }).health(), true);

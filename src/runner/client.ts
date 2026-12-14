@@ -8,6 +8,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { isLoopbackHost } from '../config.ts';
 import { RunnerError } from '../service/types.ts';
 import type { RunnerEvent, RunnerPort, RunnerSession } from '../service/types.ts';
+import { makeLogGate } from '../util/log-dedupe.ts';
 
 /** %APPDATA%\discord-agent-runner\token on Windows, ~/.config/discord-agent-runner/token elsewhere. */
 export function defaultTokenFile(
@@ -81,6 +82,7 @@ export class RunnerClient implements RunnerPort {
   private timeoutMs: number;
   private sseIdleMs: number;
   private log?: (...a: unknown[]) => void;
+  private healthGate = makeLogGate(Date.now);
 
   constructor(o: RunnerClientOptions) {
     this.base = new URL(o.url);
@@ -183,7 +185,9 @@ export class RunnerClient implements RunnerPort {
     try {
       const r = await this.call('GET', '/v1/health', undefined, false);
       return (r.json as { ok?: unknown } | null)?.ok === true;
-    } catch {
+    } catch (e) {
+      const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      if (this.healthGate(msg)) this.log?.('health probe failed', msg); // the probe runs every 30 s: once a minute per distinct failure
       return false;
     }
   }

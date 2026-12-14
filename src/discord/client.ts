@@ -12,7 +12,7 @@ export function detachBootLog(client: Client): void {
 }
 
 /** Logs in and resolves once the gateway is ready. The token is never logged. */
-export async function createClient(token: string): Promise<Client> {
+export async function createClient(token: string, log: (...a: unknown[]) => void = console.error): Promise<Client> {
   // rest timeout: uploads crawl on a slow uplink; the 15 s default aborted small screenshots
   const client = new Client({
     intents: [I.Guilds, I.GuildMessages, I.MessageContent, I.GuildMessagePolls],
@@ -20,11 +20,11 @@ export async function createClient(token: string): Promise<Client> {
   });
   // Logs only until the adapter attaches and takes over the same events (see detachBootLog).
   const boot: [string, BootFn][] = [
-    ['error', (e: Error) => console.error('discord client error:', e.message)],
-    ['shardError', (e: Error, id: number) => console.error(`discord shard ${id} error:`, e.message)],
+    ['error', (e: Error) => log('discord client error:', e.message)],
+    ['shardError', (e: Error, id: number) => log(`discord shard ${id} error:`, e.message)],
     [
       'shardDisconnect',
-      (ev: { code: number }, id: number) => console.error(`discord shard ${id} disconnected (code ${ev.code})`),
+      (ev: { code: number }, id: number) => log(`discord shard ${id} disconnected (code ${ev.code})`),
     ],
   ];
   for (const [ev, fn] of boot) client.on(ev, fn);

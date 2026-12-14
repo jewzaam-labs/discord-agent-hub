@@ -75,8 +75,6 @@ export function createServer(o: ServerOptions) {
         'board.origin is required (the exact https origin users open, e.g. https://hub.example:8443) unless --dev-insecure-loopback',
       );
     tls = { cert: fs.readFileSync(o.settings.tlsCert), key: fs.readFileSync(o.settings.tlsKey) };
-  } else {
-    console.warn('WARNING: board running over plain HTTP on 127.0.0.1 (--dev-insecure-loopback); development only.');
   }
   const host = dev ? '127.0.0.1' : o.settings.host;
   const publicDir = o.publicDir ?? path.resolve(import.meta.dirname, 'public');

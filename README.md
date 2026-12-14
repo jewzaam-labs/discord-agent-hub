@@ -8,6 +8,7 @@ The hub for Claude Code agent sessions: a browser board, a state and command ser
 ## Documentation
 
 - **[Discord bot setup](docs/setup/discord-bot.md)** — create the bot, invite it, store the token, check the setup
+- **[Architecture](docs/architecture/README.md)** — design, dependencies and rebuild, build readiness, UI mock
 - **[Operations](docs/operations.md)** — install, configure, run the hub and the drop endpoint, dev mode, troubleshooting
 
 ## Overview
@@ -33,15 +34,15 @@ Then follow [Discord bot setup](docs/setup/discord-bot.md).
 ```bash
 npm run check:discord
 node testkit/dev-main.ts   # board on http://127.0.0.1:8443, development only
-node src/main.ts [--config-dir <dir>] [--port <n>] [--dev-insecure-loopback]   # production: needs board.tlsCert/tlsKey
-node src/drop/main.ts [drop.json]                                      # drop endpoint (Pi)
+node src/main.ts [--config-dir <dir>] [--port <n>] [--dev-insecure-loopback] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]   # production: needs board.tlsCert/tlsKey
+node src/drop/main.ts [drop.json] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]                                              # drop endpoint (Pi)
 ```
 
 ## Development
 
 ```bash
 make help       # list targets
-make check      # format check, type check, unit tests with 80% line coverage
+make check      # format check, lint (oxlint), type check, unit tests with 80% line coverage
 make format     # rewrite sources with prettier
 ```
 

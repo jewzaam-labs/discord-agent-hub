@@ -1,4 +1,4 @@
-// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
+// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { denyList, hubGzDir } from './discord/files.ts';
@@ -13,6 +13,8 @@ import { PrFeed, ghFetch } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import { makeLogGate } from './util/log-dedupe.ts';
+import { createLogger, installCrashHandlers, takeLogFlag } from './util/logger.ts';
+import type { Logger } from './util/logger.ts';
 import type { RawPr } from './service/prs.ts';
 import type { AuthNotifier, ChatPort, RunnerPort } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
@@ -23,7 +25,15 @@ export interface Args {
   devInsecureLoopback: boolean;
   configDir?: string;
   port?: number;
+  /** Validate the configuration and exit; the daemon listens on nothing and writes nothing. */
+  dryrun?: boolean;
+  debug?: boolean;
+  quiet?: boolean;
+  logFile?: string;
 }
+
+const TLS_REQUIRED =
+  'HTTPS is required: set board.tlsCert and board.tlsKey in config.json (or use --dev-insecure-loopback for local development)';
 
 export function parseArgs(argv: string[]): Args {
   const a: Args = { devInsecureLoopback: false };
@@ -34,7 +44,9 @@ export function parseArgs(argv: string[]): Args {
       if (v === undefined || v.startsWith('--')) throw new Error(`${x} needs a value`);
       return v;
     };
+    if (takeLogFlag(x, a, value)) continue;
     if (x === '--dev-insecure-loopback') a.devInsecureLoopback = true;
+    else if (x === '--dryrun') a.dryrun = true;
     else if (x === '--config-dir') a.configDir = value();
     else if (x === '--port') {
       const v = value();
@@ -45,8 +57,6 @@ export function parseArgs(argv: string[]): Args {
   }
   return a;
 }
-
-const err = (...a: unknown[]) => console.error(...a);
 
 /** The PR feed with its remembered announcements and the late-bound merge signal. */
 export function makePrFeed(
@@ -69,6 +79,7 @@ export function makePrFeed(
 
 /** Ports a caller may inject instead of the real runner client and Discord adapter (used by testkit/dev-main.ts). */
 export interface Ports {
+  log?: Logger;
   runner?: RunnerPort;
   chat?: ChatPort & AuthNotifier;
 }
@@ -77,23 +88,20 @@ export async function start(
   opts: Args,
   ports: Ports = {},
 ): Promise<{ stop(): Promise<void>; address: { host: string; port: number }; hub: Hub }> {
+  const log = ports.log ?? createLogger({ name: 'hub', debug: opts.debug, quiet: opts.quiet, file: opts.logFile });
   const dir = opts.configDir ?? configDir();
-  const settings = loadSettings(dir);
+  const settings = loadSettings(dir, process.env, (m) => log.child('hub.config').warn(m));
   if (opts.port !== undefined) settings.board.port = opts.port;
   const dev = opts.devInsecureLoopback;
-  if (!dev && (!settings.board.tlsCert || !settings.board.tlsKey)) {
-    throw new Error(
-      'HTTPS is required: set board.tlsCert and board.tlsKey in config.json (or use --dev-insecure-loopback for local development)',
-    );
-  }
-  if (dev) console.warn('DEV MODE: plain HTTP on 127.0.0.1 only, do not expose');
-  setStoreWarn(err);
+  if (!dev && (!settings.board.tlsCert || !settings.board.tlsKey)) throw new Error(TLS_REQUIRED);
+  if (dev) log.warn('DEV MODE: plain HTTP on 127.0.0.1 only, do not expose');
+  setStoreWarn(log.child('hub.store'));
   ensureOwnerOnlyDir(settings.stateDir);
   ensureOwnerOnlyDir(path.join(settings.stateDir, 'out')); // default fileRoots
 
   // One effective token path for the client and every deny list (hub included), so the default can never differ.
   settings.runner.tokenFile ??= defaultTokenFile();
-  const runner: RunnerPort = ports.runner ?? new RunnerClient({ ...settings.runner, log: err });
+  const runner: RunnerPort = ports.runner ?? new RunnerClient({ ...settings.runner, log: log.child('hub.runner') });
 
   // Undo steps for what start() has built so far; run in reverse if a later step throws.
   const undo: Array<() => unknown> = [];
@@ -105,7 +113,7 @@ export async function start(
     if (ports.chat) chat = ports.chat;
     else {
       const cfg = loadConfig(dir);
-      const client = await createClient(loadToken(dir));
+      const client = await createClient(loadToken(dir), log.child('hub.discord'));
       discord = client;
       undo.push(() => client.destroy());
       adapter = new DiscordAdapter({
@@ -125,31 +133,35 @@ export async function start(
           quarantineRoot: settings.quarantineRoot,
           transcribeCommand: settings.transcribeCommand,
         },
-        deps: { log: err },
+        deps: { log: log.child('hub.discord') },
       });
       chat = adapter;
       bootClient = client;
     }
 
-    const auth = new Auth({ notifier: chat, store: path.join(settings.stateDir, 'sessions.json'), log: err });
+    const auth = new Auth({
+      notifier: chat,
+      store: path.join(settings.stateDir, 'sessions.json'),
+      log: log.child('hub.auth'),
+    });
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
     const { githubUser, agentUser } = settings;
     if (!dev && !(githubUser && agentUser))
-      console.warn('PR feed off: set githubUser and agentUser in config.json to enable it');
+      log.warn('PR feed off: set githubUser and agentUser in config.json to enable it');
     const prFeed =
       dev || !githubUser || !agentUser
         ? null
-        : makePrFeed({ ...settings, githubUser, agentUser }, () => hubRef, undefined, err);
+        : makePrFeed({ ...settings, githubUser, agentUser }, () => hubRef, undefined, log.child('hub.prs'));
     const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
     const hub = new Hub({
       runner,
       chat,
       settings,
       prFeed,
-      quota: () => readQuota(settings.quotaFile, Date.now(), (msg) => quotaGate(msg) && err(msg)),
+      quota: () => readQuota(settings.quotaFile, Date.now(), (msg) => quotaGate(msg) && log.child('hub.quota')(msg)),
       auth,
-      log: err,
+      log,
       dropSecret,
       configDir: dir,
     });
@@ -166,13 +178,13 @@ export async function start(
       hub,
       auth,
       settings: settings.board,
-      log: err,
+      log: log.child('hub.web'),
       devInsecureLoopback: dev,
       dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
     });
     undo.push(() => web.close());
     const address = await web.listen();
-    err(`board listening on ${dev ? 'http' : 'https'}://${address.host}:${address.port}`);
+    log.info('board listening', { url: `${dev ? 'http' : 'https'}://${address.host}:${address.port}` });
 
     let stopping: Promise<void> | null = null;
     const stop = (): Promise<void> =>
@@ -183,7 +195,7 @@ export async function start(
             await step();
           } catch (e) {
             errs.push(e); // a failing step must not skip the ones after it
-            err('shutdown step failed:', (e as Error).message);
+            log.error('shutdown step failed', { detail: (e as Error).message });
           }
         }
         if (errs.length) throw errs[0];
@@ -194,25 +206,37 @@ export async function start(
       try {
         await u();
       } catch (e2) {
-        err('startup cleanup failed:', (e2 as Error).message);
+        log.error('startup cleanup failed', { detail: (e2 as Error).message });
       }
     }
     throw e;
   }
 }
 
+/** --dryrun: everything start() needs to read and check, nothing it would listen on, create or write. */
+export function dryRun(opts: Args, out: (line: string) => void = (l) => console.log(l)): void {
+  const dir = opts.configDir ?? configDir();
+  const settings = loadSettings(dir);
+  const port = opts.port ?? settings.board.port;
+  if (!opts.devInsecureLoopback && (!settings.board.tlsCert || !settings.board.tlsKey)) throw new Error(TLS_REQUIRED);
+  loadConfig(dir);
+  loadToken(dir);
+  out(`[DRYRUN] Configuration in ${dir} is valid; would listen on ${settings.board.host}:${port}`);
+}
+
 async function cli(): Promise<void> {
+  let log = createLogger({ name: 'hub' });
   let svc: Awaited<ReturnType<typeof start>>;
   try {
-    svc = await start(parseArgs(process.argv.slice(2)));
+    const args = parseArgs(process.argv.slice(2));
+    log = createLogger({ name: 'hub', debug: args.debug, quiet: args.quiet, file: args.logFile });
+    if (args.dryrun) return dryRun(args);
+    svc = await start(args, { log });
   } catch (e) {
-    err(`error: ${(e as Error).message}`);
+    log.error(`Error: ${(e as Error).message}`);
     process.exit(1);
   }
-  // last resort for a stray rejection in a long-running service: log it (class and message only), keep running
-  process.on('unhandledRejection', (r) =>
-    err('unhandled rejection:', r instanceof Error ? `${r.name}: ${r.message}` : String(r)),
-  );
+  installCrashHandlers(log, () => svc.stop());
   let down = false;
   const shutdown = () => {
     if (down) return;
@@ -222,7 +246,7 @@ async function cli(): Promise<void> {
     svc.stop().then(
       () => process.exit(0),
       (e) => {
-        err('shutdown error:', (e as Error).message);
+        log.error('shutdown error', { detail: (e as Error).message });
         process.exit(1);
       },
     );

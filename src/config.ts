@@ -141,7 +141,11 @@ export function stateDirDefault(
 }
 
 /** Reads the optional settings from config.json (missing file or keys: defaults); throws a named error on a bad value. */
-export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv = process.env): LoadedSettings {
+export function loadSettings(
+  dir: string = configDir(),
+  env: NodeJS.ProcessEnv = process.env,
+  warn: (msg: string) => void = console.warn,
+): LoadedSettings {
   let root: Obj = {};
   try {
     const raw = parseJsonFile(stripBom(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')), 'config.json');
@@ -192,7 +196,7 @@ export function loadSettings(dir: string = configDir(), env: NodeJS.ProcessEnv =
       ] as const) {
         const rel = path.relative(r.toLowerCase(), p.toLowerCase());
         if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)))
-          console.warn(`config.json: fileRoots entry ${r} contains ${what} (${p}); secrets there can be attached`);
+          warn(`config.json: fileRoots entry ${r} contains ${what} (${p}); secrets there can be attached`);
       }
   }
   const quotaFile = optPath(root, 'quotaFile', 'quotaFile');

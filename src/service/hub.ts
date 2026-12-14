@@ -8,6 +8,7 @@ import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import { logAt } from '../util/logger.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
@@ -95,7 +96,7 @@ export const DUMP_PROMPT = `The owner sent !dump: persist all context from this 
 1. Run the dump skill.
 2. Record non-obvious facts, decisions and gotchas in the shared memory repo: {memory} add "<title>" "<body>" -Kind <fact|decision|gotcha|preference>, then run {memory} sync (commits all notes and pushes them to the memory remote; report if it says FAILED).
 3. Update .agent/NEXT.md and STATUS.md of every project you touched so a fresh session can resume.
-4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (Conventional Commits, Assisted-by footer), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.
+4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (use the commit skill), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
 
 /**
@@ -297,6 +298,7 @@ export class Hub implements HubApi {
   }
   setDiscordUp(up: boolean): void {
     if (this.discordUp === up) return;
+    this.healthEdge('discord', up);
     this.discordUp = up;
     if (up) this.track(this.repostFinals());
     if (up) this.track(this.schedules.tick()); // items that waited for Discord
@@ -380,7 +382,9 @@ export class Hub implements HubApi {
     this.pruneUploads();
     this.pruneState();
     await this.safe('health', async () => {
-      this.runnerUp = await this.runner.health();
+      const up = await this.runner.health();
+      if (up !== this.runnerUp) this.healthEdge('runner', up);
+      this.runnerUp = up;
     });
     await this.relist();
     this.schedules.start();
@@ -389,6 +393,7 @@ export class Hub implements HubApi {
       await this.safe('health', async () => {
         const up = await this.runner.health();
         if (up !== this.runnerUp) {
+          this.healthEdge('runner', up);
           this.runnerUp = up;
           this.publish();
         }
@@ -448,6 +453,12 @@ export class Hub implements HubApi {
       const h = this.tracked.setTimeout(done, ms);
       sig.addEventListener('abort', done, { once: true });
     });
+  }
+
+  /** One timestamped line per runner/drop/discord up/down transition (the reason for a failure is logged where it happens). */
+  private healthEdge(what: 'runner' | 'drop' | 'discord', up: boolean): void {
+    if (up) logAt(this.log, 'info', `${what} up`);
+    else logAt(this.log, 'warn', `${what} down`);
   }
 
   private track<T>(p: Promise<T>): void {
@@ -527,6 +538,7 @@ export class Hub implements HubApi {
 
   private setRunnerUp(up: boolean): void {
     if (this.runnerUp === up) return;
+    this.healthEdge('runner', up);
     this.runnerUp = up;
     if (up) this.track(this.schedules.tick()); // items that waited for the runner
     this.publish();
@@ -1819,6 +1831,7 @@ export class Hub implements HubApi {
       this.deps.dropHealth ?? (async () => (await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3000) })).ok);
     const up = (await this.safe('drop health', probe)) ?? false;
     if (up !== this.dropUp) {
+      this.healthEdge('drop', up);
       this.dropUp = up;
       this.publish();
     }

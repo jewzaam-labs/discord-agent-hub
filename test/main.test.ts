@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { parseArgs, start } from '../src/main.ts';
+import { dryRun, parseArgs, start } from '../src/main.ts';
 import { FakeRunner } from '../testkit/fake-runner.ts';
 import { startDev } from '../testkit/dev-main.ts';
 import { NullChat } from '../testkit/null-chat.ts';
@@ -130,6 +130,37 @@ test('start() cleans up the hub when a later step fails', async () => {
     assert.equal(sig.aborted, true, 'hub was stopped');
   } finally {
     await new Promise((r) => blocker.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseArgs: logging and dry-run flags', () => {
+  const a = parseArgs(['--debug', '-q', '--dryrun', '--log-file', 'x.log']);
+  assert.equal(a.debug, true);
+  assert.equal(a.quiet, true);
+  assert.equal(a.dryrun, true);
+  assert.ok(path.isAbsolute(a.logFile!));
+  assert.throws(() => parseArgs(['--log-file']), /needs a value/);
+});
+
+test('--dryrun validates the configuration and creates nothing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-dry-'));
+  try {
+    const ids = {
+      applicationId: '100000000000000001',
+      guildId: '100000000000000002',
+      mainChannelId: '100000000000000003',
+      userId: '100000000000000004',
+    };
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ...ids, stateDir: path.join(dir, 'state') }));
+    assert.throws(() => dryRun({ devInsecureLoopback: false, configDir: dir }), /HTTPS is required/);
+    assert.throws(() => dryRun({ devInsecureLoopback: true, configDir: dir }), /no secrets.env/);
+    fs.writeFileSync(path.join(dir, 'secrets.env'), 'DISCORD_BOT_TOKEN=abc\n');
+    const out: string[] = [];
+    dryRun({ devInsecureLoopback: true, configDir: dir, port: 1234 }, (l) => out.push(l));
+    assert.match(out[0]!, /^\[DRYRUN\] .*would listen on 127\.0\.0\.1:1234/);
+    assert.ok(!fs.existsSync(path.join(dir, 'state')), 'dry run creates nothing');
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
