@@ -1,4 +1,4 @@
-// Thread folder names for the drop (design.md section 13). Pure functions; the state service owns the map.
+// Thread folder names for the drop (docs/architecture/design.md section 13). Pure functions; the state service owns the map.
 
 // Leading status icons and other pictographs (hourglass etc.), joiners, selectors and spaces.
 const EMOJI_PREFIX = /^(?:[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}️‍⃣\s])+/u;

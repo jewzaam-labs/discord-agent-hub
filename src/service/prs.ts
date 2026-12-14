@@ -1,4 +1,4 @@
-// Pull request chips (design.md sections 2, 8, 12): classifies PRs into Ready / Pending / Reviewing / Editing / Approved.
+// Pull request chips (docs/architecture/design.md sections 2, 8, 12): classifies PRs into Ready / Pending / Reviewing / Editing / Approved.
 import type { PrCard, PrState } from './types.ts';
 import { run as realRun } from './review.ts';
 import type { Run } from './review.ts';

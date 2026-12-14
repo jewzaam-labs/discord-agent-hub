@@ -558,3 +558,26 @@ test('pending finals are retried by the periodic timer while Discord stays up, n
   await a.hub.stop();
   await a.cleanup();
 });
+
+test('normalizeState drops malformed optional thread fields', () => {
+  const s = normalizeState({
+    threads: {
+      a: {
+        name: 'A',
+        held: [{ t: 1, text: 'ok' }, { t: 'x', text: 'bad' }, 'junk'],
+        paused: 'yes',
+        closed: true,
+        review: 5,
+        rulesHash: 'abc',
+      },
+      b: { name: 'B', held: 'nope' },
+    },
+  });
+  const a = s.threads['a']!;
+  assert.deepEqual(a.held, [{ t: 1, text: 'ok' }]);
+  assert.equal(a.paused, undefined);
+  assert.equal(a.closed, true);
+  assert.equal(a.review, undefined);
+  assert.equal(a.rulesHash, 'abc');
+  assert.equal(s.threads['b']!.held, undefined);
+});

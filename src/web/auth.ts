@@ -66,6 +66,7 @@ export class Auth implements AuthPort {
   private log: (...a: unknown[]) => void;
   private reqs = new Map<string, Req>();
   private sessions = new Map<string, Session>(); // key: sha256 of the token
+  private revokeWatchers = new Set<() => void>();
   private lockedUntil = 0;
   private reserved = false;
   private bySource: { source: string; t: number }[] = [];
@@ -286,6 +287,7 @@ export class Auth implements AuthPort {
       .catch((e) => this.log('sign-in lock notice failed', requestId, msgOf(e)));
   }
 
+  /** Owner `!signin`: clears the lockout, resets the per-hour request counters, and reserves a slot so the next request may replace the oldest open one even before the busy wait is over (the slot is spent only by a request that reached Discord). */
   ownerRecover(): void {
     this.lockedUntil = 0;
     this.bySource = [];
@@ -306,11 +308,18 @@ export class Auth implements AuthPort {
     return h.slice(0, 16);
   }
 
+  /** Calls fn after every sign-out; open streams use it to re-check their session at once. Returns the unsubscribe. */
+  onRevoke(fn: () => void): () => void {
+    this.revokeWatchers.add(fn);
+    return () => void this.revokeWatchers.delete(fn);
+  }
+
   signOut(token: string | undefined): void {
     if (token && this.sessions.delete(sha(token))) {
       this.log('sign-out', sha(token).slice(0, 8));
       this.dirty = true;
       this.persist(true);
+      for (const fn of [...this.revokeWatchers]) fn();
     }
   }
 
@@ -320,6 +329,7 @@ export class Auth implements AuthPort {
     this.sessions.clear();
     this.dirty = true;
     this.persist(true);
+    for (const fn of [...this.revokeWatchers]) fn();
     return n;
   }
 }

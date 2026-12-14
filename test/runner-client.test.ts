@@ -322,3 +322,55 @@ test('sseParser: the size cap is per event, not cumulative', () => {
     for (let i = 0; i < 5; i++) feed(`data: ${'y'.repeat(1024 * 1024)}\n`);
   });
 });
+
+test('a 401 drops a token read from the file, so the next request re-reads it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rc-'));
+  try {
+    const f = path.join(dir, 'token');
+    fs.writeFileSync(f, 'stale');
+    const c = new RunnerClient({ url, tokenFile: f });
+    await assert.rejects(c.listSessions(), (e: RunnerError) => e.status === 401);
+    fs.writeFileSync(f, TOKEN); // rotated
+    assert.equal((await c.listSessions()).length, 1);
+    // a literal token is never dropped
+    const lit = client({ token: 'bad' });
+    await assert.rejects(lit.listSessions(), (e: RunnerError) => e.status === 401);
+    await assert.rejects(lit.listSessions(), (e: RunnerError) => e.status === 401);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('events: a throwing onOpen ends the stream with its error', async () => {
+  sseChunks = [': hello\n\n'];
+  sseHold = true;
+  try {
+    await assert.rejects(
+      client().events(
+        undefined,
+        () => {},
+        new AbortController().signal,
+        () => {
+          throw new Error('open boom');
+        },
+      ),
+      /open boom/,
+    );
+  } finally {
+    sseHold = false;
+  }
+});
+
+test('events: ending the stream on purpose logs no stream error', async () => {
+  sseChunks = [`data: ${JSON.stringify(ev(1))}\n\n`];
+  sseHold = true;
+  const logs: unknown[][] = [];
+  const ac = new AbortController();
+  try {
+    await client({ log: (...a: unknown[]) => void logs.push(a) }).events(undefined, () => ac.abort(), ac.signal);
+    await new Promise((r) => setTimeout(r, 50)); // let a late socket error surface
+    assert.equal(logs.filter((l) => l[0] === 'events stream error').length, 0);
+  } finally {
+    sseHold = false;
+  }
+});

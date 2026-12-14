@@ -22,6 +22,7 @@ export interface ThreadMeta {
   paused?: boolean;
   rulesHash?: string;
   closed?: boolean;
+  closedAt?: number; // ms epoch; the record is dropped a month after it
 }
 
 export interface PersistedState {
@@ -66,6 +67,14 @@ export function normalizeState(raw: unknown, warn: (...a: unknown[]) => void = (
         created: typeof m['created'] === 'number' ? m['created'] : 0,
         lastUserMessageAt: typeof m['lastUserMessageAt'] === 'number' ? m['lastUserMessageAt'] : null,
       };
+      // optional fields: keep only a well-formed value, drop the rest
+      const t = s.threads[id] as unknown as Record<string, unknown>;
+      for (const k of ['review', 'rulesHash']) if (typeof t[k] !== 'string') delete t[k];
+      if (typeof t['closedAt'] !== 'number') delete t['closedAt'];
+      for (const k of ['paused', 'closed']) if (typeof t[k] !== 'boolean') delete t[k];
+      if (Array.isArray(t['held']))
+        t['held'] = t['held'].filter((h) => isObj(h) && typeof h['t'] === 'number' && typeof h['text'] === 'string');
+      else delete t['held'];
     }
   if (isObj(raw['folders']))
     for (const [k, v] of Object.entries(raw['folders'])) if (typeof v === 'string') s.folders[k] = v;
@@ -280,7 +289,7 @@ export class HubStore {
           const raw = readJson<unknown>(this.chatFile(threadId));
           if (Array.isArray(raw)) c = raw.filter((m) => isObj(m) && typeof m['id'] === 'string') as ChatMessage[];
         } catch (e) {
-          this.log('chat load failed', threadId, (e as Error).message);
+          this.log('chat load failed', threadId, (e as NodeJS.ErrnoException).code ?? errClass(e));
         }
       }
       this.chats.set(threadId, c);

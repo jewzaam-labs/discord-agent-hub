@@ -160,6 +160,9 @@ export function createServer(o: ServerOptions) {
       else write(`event: typing\ndata: ${JSON.stringify({ threadId: e.threadId, on: e.on })}\n\n`);
     };
     const unsub = hub.subscribe(emit);
+    const unwatch = auth.onRevoke(() => {
+      if (!auth.validate(token, false)) stop(); // sign-out ends the stream now, not at the next ping
+    });
     const timer = setInterval(() => {
       if (!auth.validate(token, false)) return stop();
       write(': ping\n\n');
@@ -171,6 +174,7 @@ export function createServer(o: ServerOptions) {
       streams--;
       clearInterval(timer);
       unsub();
+      unwatch();
       res.end();
     }
     req.on('close', stop);

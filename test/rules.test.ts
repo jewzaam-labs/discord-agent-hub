@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bundle, curatorPrompt, defaultRulesConfig, diff, full, load, snapshot, store } from '../src/service/rules.ts';
+import {
+  bundle,
+  curatorPrompt,
+  defaultRulesConfig,
+  diff,
+  full,
+  load,
+  prune,
+  snapshot,
+  store,
+} from '../src/service/rules.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -88,4 +98,31 @@ test('curatorPrompt: embeds the rule (capped), the files and the user rules file
   for (const f of cfg.files) assert.ok(p.includes(f));
   assert.ok(p.includes(`New rules go in ${cfg.userRulesFile}`));
   assert.ok(p.includes('AskUserQuestion'));
+});
+
+test('snapshot: an unreadable file keeps its previous text and is reported; only a missing file is empty', () => {
+  const a = path.join(tmp, 'unreadable-a.md');
+  fs.writeFileSync(a, 'rules');
+  const prev = snapshot([a]);
+  fs.rmSync(a);
+  fs.mkdirSync(a); // reading a directory fails with EISDIR, not ENOENT
+  const warned: string[] = [];
+  const s = snapshot([a], prev.map, (f, code) => warned.push(`${f} ${code}`));
+  assert.equal(s.hash, prev.hash);
+  assert.deepEqual(warned, [`${a} EISDIR`]);
+  assert.equal(snapshot([a]).map[a], '');
+});
+
+test('prune: removes old snapshots not in keep, leaves recent and kept ones', () => {
+  const d = fs.mkdtempSync(path.join(tmp, 'prune-'));
+  const mk = (hash: string, ageMs: number) => {
+    store(d, { hash, map: { f: hash } });
+    const t = new Date(1_000_000_000_000 - ageMs);
+    fs.utimesSync(path.join(d, 'rules', `${hash}.json`), t, t);
+  };
+  mk('aaaaaaaaaaaa', 100 * 1000); // old, unused
+  mk('bbbbbbbbbbbb', 100 * 1000); // old, kept
+  mk('cccccccccccc', 1000); // recent
+  prune(d, new Set(['bbbbbbbbbbbb']), 10_000, 1_000_000_000_000);
+  assert.deepEqual(fs.readdirSync(path.join(d, 'rules')).sort(), ['bbbbbbbbbbbb.json', 'cccccccccccc.json']);
 });

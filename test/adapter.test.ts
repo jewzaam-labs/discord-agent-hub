@@ -746,6 +746,16 @@ describe('DiscordAdapter', () => {
       assert.deepEqual(hub.answers[0]!.answers, { 'Which?': 'Beta' });
     });
 
+    it('a poll that cannot be ended is logged and cancelAsk still completes', async () => {
+      await a.ask(th.id, Q1());
+      th.sent[0]!.poll!.end = async () => {
+        throw new Error('Unknown Message');
+      };
+      await a.cancelAsk(th.id);
+      await a.idle();
+      assert.ok(logs.some((l) => l[0] === 'poll end failed' && l[1] === th.id));
+    });
+
     it('cancelAsk ends the poll and later votes or replies go nowhere as answers', async () => {
       await a.ask(th.id, Q1());
       await a.cancelAsk(th.id);

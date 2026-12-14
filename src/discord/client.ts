@@ -29,6 +29,11 @@ export async function createClient(token: string): Promise<Client> {
   ];
   for (const [ev, fn] of boot) client.on(ev, fn);
   bootLogs.set(client, boot);
-  await client.login(token);
+  try {
+    await client.login(token);
+  } catch (e) {
+    await client.destroy(); // a failed login must not leave the client (and its sockets and timers) alive
+    throw e;
+  }
   return client;
 }

@@ -209,6 +209,10 @@ async function cli(): Promise<void> {
     err(`error: ${(e as Error).message}`);
     process.exit(1);
   }
+  // last resort for a stray rejection in a long-running service: log it (class and message only), keep running
+  process.on('unhandledRejection', (r) =>
+    err('unhandled rejection:', r instanceof Error ? `${r.name}: ${r.message}` : String(r)),
+  );
   let down = false;
   const shutdown = () => {
     if (down) return;

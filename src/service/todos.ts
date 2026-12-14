@@ -1,6 +1,7 @@
 import type { TodoItem } from './types.ts';
 
 const KEEP_MS = 3_600_000; // completed items stay on the board for an hour
+const DONE_RETENTION_MS = 30 * 24 * 3_600_000; // and in `!todo done` for a month, then they are dropped
 
 export interface TodosOptions {
   items?: TodoItem[];
@@ -22,6 +23,12 @@ export class Todos {
     this.items = o.items ?? [];
     this.nextId = o.nextId ?? 1 + this.items.reduce((m, i) => Math.max(m, i.id), 0);
     this.now = o.now ?? Date.now;
+    this.prune();
+  }
+
+  private prune(): void {
+    const cut = this.now() - DONE_RETENTION_MS;
+    this.items = this.items.filter((i) => !i.done || i.done > cut);
   }
 
   private changed(threadId: string): void {
@@ -30,6 +37,7 @@ export class Todos {
   }
 
   add(threadId: string, text: string): number {
+    this.prune();
     const id = this.nextId++;
     this.items.push({ id, threadId, text, created: this.now() });
     this.changed(threadId);

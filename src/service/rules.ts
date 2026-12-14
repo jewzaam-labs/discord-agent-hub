@@ -31,17 +31,26 @@ export function defaultRulesConfig(sourceRoot: string, homeDir: string): RulesCo
   };
 }
 
-const read = (f: string): string => {
+// A missing file is an empty file; any other failure (permissions, I/O) is reported as its error code and returns null.
+const read = (f: string, onError: (code: string) => void): string | null => {
   try {
     return fs.readFileSync(f, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim();
-  } catch {
-    return ''; // a missing file is an empty file
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? (e as Error).name;
+    if (code === 'ENOENT') return '';
+    onError(code);
+    return null;
   }
 };
 
-export function snapshot(files: string[]): RulesSnapshot {
+/** An unreadable file keeps its text from prev (the last good snapshot) and is reported via warn, so the hash does not flip to "empty". */
+export function snapshot(
+  files: string[],
+  prev?: Record<string, string>,
+  warn?: (file: string, code: string) => void,
+): RulesSnapshot {
   const map: Record<string, string> = {};
-  for (const f of files) map[f] = read(f);
+  for (const f of files) map[f] = read(f, (code) => warn?.(f, code)) ?? prev?.[f] ?? '';
   const hash = crypto.createHash('sha256').update(JSON.stringify(map)).digest('hex').slice(0, 12);
   return { hash, map };
 }
@@ -64,6 +73,26 @@ export function load(stateDir: string, hash: string): Record<string, string> | n
     return JSON.parse(fs.readFileSync(path.join(dir(stateDir), `${hash}.json`), 'utf8')) as Record<string, string>;
   } catch {
     return null;
+  }
+}
+
+/** Deletes snapshot files older than maxAgeMs whose hash is not in keep (a thread may still diff against it). */
+export function prune(stateDir: string, keep: Set<string>, maxAgeMs: number, now: number): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir(stateDir));
+  } catch {
+    return; // no snapshots yet
+  }
+  for (const n of names) {
+    const m = /^([0-9a-f]{12}).json$/.exec(n);
+    if (!m || keep.has(m[1]!)) continue;
+    try {
+      const f = path.join(dir(stateDir), n);
+      if (now - fs.statSync(f).mtimeMs > maxAgeMs) fs.rmSync(f, { force: true });
+    } catch {
+      /* best effort */
+    }
   }
 }
 

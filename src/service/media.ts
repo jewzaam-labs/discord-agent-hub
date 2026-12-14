@@ -99,7 +99,9 @@ export function quarantineDir(root: string, id: string): string {
         .slice(0, 80) || 'x'
     }`,
   );
-  ensureOwnerOnlyDir(dir);
+  // The root is locked down once (its ACL inherits); per-message dirs only need a mkdir, not a blocking ACL call each.
+  ensureOwnerOnlyDir(root);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 

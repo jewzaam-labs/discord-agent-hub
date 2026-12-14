@@ -612,9 +612,14 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     if (!pq) return;
     if (pq.cur) {
       this.clock.clearTimeout(pq.cur.timer);
-      void pq.cur.msg?.poll?.end().catch(() => {});
+      this.endPoll(tid, pq.cur.msg);
     }
     this.pq.delete(tid);
+  }
+
+  // A poll Discord refused to close stays open in the channel: log it, never throw (the callers go on).
+  private endPoll(tid: string, msg: DMessage | null | undefined): void {
+    void msg?.poll?.end().catch((e) => this.log('poll end failed', tid, msgOf(e)));
   }
 
   private async askCurrent(tid: string): Promise<void> {
@@ -634,7 +639,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       throw e;
     }
-    if (this.pq.get(tid) !== pq) return void cur.msg?.poll?.end().catch(() => {}); // cancelled while posting
+    if (this.pq.get(tid) !== pq) return this.endPoll(tid, cur.msg); // cancelled while posting
     pq.cur = cur;
     // nobody answering must not block the turn forever
     cur.timer = this.clock.setTimeout(() => {
@@ -649,7 +654,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const cur = pq.cur;
     this.clock.clearTimeout(cur.timer);
     pq.answers[cur.q.question] = answerValue(value);
-    void cur.msg?.poll?.end().catch(() => {}); // already ended is fine
+    this.endPoll(tid, cur.msg);
     pq.cur = null;
     if (pq.i + 1 < pq.qs.length) {
       pq.i++;

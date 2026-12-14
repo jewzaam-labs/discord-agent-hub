@@ -1,4 +1,4 @@
-// Entry: node src/drop/main.ts [config.json]. Refuses plain HTTP unless the config sets devInsecureLoopback.
+// Entry: node src/drop/main.ts [drop.json]. Refuses plain HTTP unless the config sets devInsecureLoopback.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
