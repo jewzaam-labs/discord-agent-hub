@@ -185,6 +185,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
     await checkFloor(size);
     if (kind === 'in' && !rateOk(c.thread)) throw new HttpError(429, 'too many uploads');
     if (!claim(c)) throw new HttpError(401, 'token already used');
+    // counted in the same synchronous step as the check: parallel uploads cannot all pass rateOk before any is recorded
+    if (kind === 'in') rateHit(c.thread);
     let dir: string | undefined;
     try {
       dir = await resolveDir(kind, c.folder, true);
@@ -193,7 +195,6 @@ export function createDropServer(o: DropServerOptions): http.Server {
       release(c);
       throw e;
     }
-    if (kind === 'in') rateHit(c.thread);
     const tmp = path.join(dir, `.upload-${crypto.randomBytes(8).toString('hex')}.part`);
     const hash = crypto.createHash('sha256');
     let n = 0;

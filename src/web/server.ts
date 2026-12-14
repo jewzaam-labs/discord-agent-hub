@@ -139,7 +139,6 @@ export function createServer(o: ServerOptions) {
       if (logRefusal('sse cap')) o.log?.('sse refused: stream cap reached', streams, MAX_SSE);
       return send(res, 503, { error: 'too many streams' });
     }
-    streams++;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-store',
@@ -161,6 +160,7 @@ export function createServer(o: ServerOptions) {
       else write(`event: typing\ndata: ${JSON.stringify({ threadId: e.threadId, on: e.on })}\n\n`);
     };
     const unsub = hub.subscribe(emit);
+    streams++; // only once subscribed: a throwing subscribe must not leak a stream slot
     const unwatch = auth.onRevoke(() => {
       if (!auth.validate(token, false)) stop(); // sign-out ends the stream now, not at the next ping
     });
@@ -374,9 +374,13 @@ export function createServer(o: ServerOptions) {
         );
     });
     route(req, res).catch((e: unknown) => {
-      if (res.headersSent) return res.destroy();
-      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
       const path = (req.url ?? '').split('?')[0];
+      if (res.headersSent) {
+        // failed mid-response (SSE, streamed body): the client sees a cut connection, the log says why
+        if (logRefusal(`500 ${path}`)) o.log?.('request failed after headers were sent', req.method, path, full(e));
+        return res.destroy();
+      }
+      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
       if (logRefusal(`500 ${path}`)) o.log?.('request failed', req.method, path, full(e));
       send(res, 500, { error: 'internal error' });
     });
