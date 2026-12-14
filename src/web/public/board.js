@@ -612,10 +612,6 @@ function renderChips() {
   }
   ui.send.disabled = list.some((c) => c.kind === 'busy');
 }
-async function sha256Hex(blob) {
-  const d = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 async function addFile(tid, file) {
   const list = chipsFor(tid);
   const it = { kind: 'busy', name: file.name, note: 'uploading' };
@@ -644,12 +640,11 @@ async function addFile(tid, file) {
       if (!r.ok) throw new Error(errText(r));
       Object.assign(it, { kind: 'file', handle: r.data.handle, name: r.data.name });
     } else {
-      // shortcut: hashes the whole file in memory (crypto.subtle has no streaming digest); fine up to ~1 GB
-      const sha256 = await sha256Hex(file);
+      // no client hash: the drop computes sha256 while receiving and returns it
       const t = await post('/api/drop-token', {
         threadId: tid,
         op: 'upload',
-        file: { name: file.name, size: file.size, sha256 },
+        file: { name: file.name, size: file.size },
       });
       if (!t.ok) throw new Error(errText(t));
       const res = await fetch(String(t.data.url).replace(/\/+$/, '') + '/upload', {
@@ -667,7 +662,7 @@ async function addFile(tid, file) {
       Object.assign(it, {
         kind: 'drop',
         name: (ref && ref.name) || file.name,
-        ref: { size: file.size, sha256, folder: t.data.folder },
+        ref: { size: file.size, sha256: ref && ref.sha256, folder: t.data.folder },
       });
     }
   } catch (e) {

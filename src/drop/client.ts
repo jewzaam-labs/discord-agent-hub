@@ -13,7 +13,7 @@ export function issueDropToken(o: {
   op: DropOp;
   thread: string;
   folder: string;
-  file?: { name: string; size: number; sha256: string };
+  file?: { name: string; size: number; sha256?: string };
   origin?: string;
   ttlMs?: number;
   now?: number;
@@ -25,7 +25,7 @@ export function issueDropToken(o: {
     folder: o.folder,
     exp: (o.now ?? Date.now()) + (o.ttlMs ?? 5 * 60_000),
     jti: newJti(),
-    ...(o.file && { size: o.file.size, sha256: o.file.sha256, name: o.file.name }),
+    ...(o.file && { size: o.file.size, name: o.file.name, ...(o.file.sha256 && { sha256: o.file.sha256 }) }),
     ...(o.origin && { origin: o.origin }),
   };
   return { url: o.url, token: signToken(claims, o.secret), folder: o.folder };

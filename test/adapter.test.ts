@@ -203,6 +203,9 @@ describe('DiscordAdapter', () => {
       d.say(th, 'x');
       await a.idle();
       assert.match(th.texts[0]!, /could not process that: boom/);
+      const l = logs.find((x) => x[0] === 'process');
+      assert.match(String(l?.[2]), /Error: boom\n\s+at /, 'the log keeps the stack');
+      assert.doesNotMatch(th.texts[0]!, /\n\s+at /, 'the reply stays short');
     });
 
     it('messages in one thread are handled in order', async () => {
@@ -499,6 +502,16 @@ describe('DiscordAdapter', () => {
       await a.setThreadStatus(th.id, { name: '🟢 work', state: 'running', asking: false });
       await a.idle();
       assert.deepEqual(th.renames, ['🟢 work']);
+    });
+
+    it('keeps the hub pause marker after the state icon', async () => {
+      await a.setThreadStatus(th.id, { name: '⏸ work', state: 'running', asking: false });
+      await a.setThreadStatus(th.id, { name: '⏸️ work', state: 'running', asking: false }); // with the variation selector: same name
+      await a.idle();
+      assert.deepEqual(th.renames, ['🟢 ⏸ work']);
+      await a.setThreadStatus(th.id, { name: '⏸ work', state: 'stopped', asking: true });
+      await a.idle();
+      assert.equal(th.name, '⏳ ⚪ ⏸ work');
     });
 
     it('never renames an archived thread, and logs a rename failure and rejects it', async () => {

@@ -59,7 +59,7 @@ export function parseConfig(raw: unknown, baseDir = process.cwd()): DropConfig {
   if (!Number.isInteger(max) || max <= 0) throw new Error('drop config: uploadRate.max must be a positive integer');
   if (!Number.isInteger(windowMs) || windowMs <= 0)
     throw new Error('drop config: uploadRate.windowMs must be a positive integer');
-  const ttl = r.sessionTtlMs === undefined ? 15 * 60_000 : r.sessionTtlMs;
+  const ttl = r.sessionTtlMs === undefined ? 5 * 60_000 : r.sessionTtlMs;
   if (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0)
     throw new Error('drop config: sessionTtlMs must be a positive number');
   const out: DropConfig = {

@@ -256,6 +256,32 @@ test('over the limit with no drop: a gzip copy is attached when it fits, a note 
   assert.match(h.chat.said[1]!.text, /\(not attached: noise\.zip: file too large and no drop reachable\)/);
 });
 
+test('files that only overflow the 25 MiB message total are not sent to the drop or gzip', async (t) => {
+  const puts: string[] = [];
+  const h = await started(t, {
+    settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },
+    hub: {
+      dropSecret: Buffer.from('k'.repeat(32)),
+      deps: {
+        dropHealth: async () => true,
+        putToDrop: async (o) => (puts.push(o.file.name), { path: 'x', size: 1, sha256: 'ab' }),
+      },
+    },
+  });
+  const id = await h.thread();
+  const mk = (n: string): string => {
+    const p = path.join(h.settings.sourceRoot, n);
+    fs.writeFileSync(p, Buffer.alloc(12 * 1024 * 1024, 1));
+    return p;
+  };
+  await final(h, id, ['a', 'b', 'c'].map((n) => `[[file:${mk(n + '.txt')}]]`).join('\n'));
+  const m = h.chat.said[0]!;
+  assert.equal(m.files!.length, 2);
+  assert.match(m.text, /(not attached: c.txt: the message already holds 25 MiB of files)/);
+  assert.doesNotMatch(m.text, /over 20 MiB|file in drop/);
+  assert.deepEqual(puts, []);
+});
+
 test('a drop that fails falls back to gzip', async (t) => {
   const h = await started(t, {
     settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },

@@ -145,6 +145,23 @@ test('!review: failed checkout and failed thread creation are reported, nothing 
     txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
     /<#101> exists, but the checkout failed/,
   );
+  const lines = h.logs.filter((l) => l[0] === 'review checkout');
+  assert.equal(lines.length, 2, 'both checkout failures are logged');
+  assert.deepEqual(lines[0]!.slice(1), ['https://github.com/o/r/pull/1', 'cannot clone o/r: not found']);
+});
+
+test('!review: a failed notice in the old thread is logged', async (t) => {
+  const h = makeHub({ hub: { deps: { checkout } } });
+  t.after(h.cleanup);
+  await say(h, 'main', '!review https://github.com/o/r/pull/1');
+  h.chat.failSayAll = new Error('Missing Permissions');
+  assert.equal(
+    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    '!review failed: Missing Permissions',
+  );
+  const l = h.logs.find((x) => x[0] === 'review say');
+  assert.equal(l?.[1], '101');
+  assert.match(String(l?.[2]), /Error: Missing Permissions\n\s+at /);
 });
 
 test('!sessions groups by state; empty list shows the hint', async (t) => {
