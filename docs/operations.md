@@ -42,6 +42,10 @@ Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle 
 
 `node src/drop/main.ts [drop.json]` with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. The board uploads with a Bearer token from the hub, so it needs no cookie. The cookie-based list and download routes are not used by the board; only they need the board and the Pi on the same registrable domain (SameSite=Strict).
 
+The board's large-file upload sends no sha256: the drop hashes the stream while receiving and returns the digest (the single-use, origin-bound, size-bound token still gates the upload; the hub's own `put` tokens carry the hash and the drop verifies it).
+
+`!signout-all` and board sign-out do not reach the drop: a drop session cookie is a signed, stateless token and the drop holds no hub state. Its lifetime is therefore `sessionTtlMs`, default 5 minutes (the read token's lifetime), so a signed-out device keeps read access to listings and downloads for at most that long. Lower `sessionTtlMs` to narrow the window; raising it widens it.
+
 `drop.json` keys (default `%APPDATA%discord-agent-hubdrop.json`):
 
 | Key                   | Default                                                                           |
@@ -54,7 +58,7 @@ Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle 
 | `allowedOrigins`      | required: non-empty array of board origins                                        |
 | `freeFloor`           | `0.1`: refuse an upload that would leave less than this fraction of the disk free |
 | `uploadRate`          | `{ "max": 20, "windowMs": 60000 }` per thread                                     |
-| `sessionTtlMs`        | `900000` (15 minutes)                                                             |
+| `sessionTtlMs`        | `300000` (5 minutes): how long a drop cookie outlives sign-out, see below         |
 | `devInsecureLoopback` | `false`: plain HTTP on 127.0.0.1, development only                                |
 
 ## Dev mode

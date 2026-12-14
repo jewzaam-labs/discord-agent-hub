@@ -296,6 +296,13 @@ test('drop token', async () => {
     (await post('/api/drop-token', { threadId: 't1', op: 'upload', file: { ...f, sha256: 'zz' } }, session)).status,
     400,
   );
+  // the browser sends no hash: the drop computes it
+  const noHash = await post(
+    '/api/drop-token',
+    { threadId: 't1', op: 'upload', file: { name: 'a.bin', size: 5 } },
+    session,
+  );
+  assert.equal(noHash.status, 200);
 });
 
 test('upload: saved, attachable, capped at 20 MiB', async () => {

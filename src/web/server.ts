@@ -8,6 +8,7 @@ import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { Auth, REQUEST_TTL } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
+import { full } from '../util/errors.ts';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_SSE = 50;
@@ -331,15 +332,16 @@ export function createServer(o: ServerOptions) {
     if (p === '/api/drop-token') {
       const threadId = await requireThread(b.threadId);
       if (b.op !== 'upload' && b.op !== 'read') throw new HttpError(400, 'invalid op');
-      let file: { name: string; size: number; sha256: string } | undefined;
+      let file: { name: string; size: number; sha256?: string } | undefined;
       if (b.file !== undefined) {
         const f = b.file as Record<string, unknown>;
         if (typeof f !== 'object' || f === null) throw new HttpError(400, 'invalid file');
         if (typeof f.size !== 'number' || !Number.isSafeInteger(f.size) || f.size < 0)
           throw new HttpError(400, 'invalid file');
-        const sha256 = str(f.sha256, 64);
-        if (!/^[0-9a-f]{64}$/.test(sha256)) throw new HttpError(400, 'invalid file');
-        file = { name: str(f.name, 255), size: f.size, sha256 };
+        // optional: the drop hashes the stream itself (a browser cannot hash a multi-GB file in memory)
+        const sha256 = f.sha256 === undefined ? undefined : str(f.sha256, 64);
+        if (sha256 !== undefined && !/^[0-9a-f]{64}$/.test(sha256)) throw new HttpError(400, 'invalid file');
+        file = { name: str(f.name, 255), size: f.size, ...(sha256 && { sha256 }) };
       }
       if (b.op === 'upload' && !file) throw new HttpError(400, 'file required for upload');
       if (!hub.dropConfigured()) throw new HttpError(404, 'no drop configured');
@@ -370,8 +372,7 @@ export function createServer(o: ServerOptions) {
       if (res.headersSent) return res.destroy();
       if (e instanceof HttpError) return send(res, e.status, { error: e.message });
       const path = (req.url ?? '').split('?')[0];
-      if (logRefusal(`500 ${path}`))
-        o.log?.('request failed', req.method, path, e instanceof Error ? (e.stack ?? e.message) : String(e));
+      if (logRefusal(`500 ${path}`)) o.log?.('request failed', req.method, path, full(e));
       send(res, 500, { error: 'internal error' });
     });
   };

@@ -168,7 +168,14 @@ export function createDropServer(o: DropServerOptions): http.Server {
 
   async function receive(req: http.IncomingMessage, kind: Kind, c: TokenClaims): Promise<unknown> {
     const { size, sha256 } = c;
-    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0 || !/^[0-9a-f]{64}$/i.test(sha256 ?? ''))
+    // A browser upload token carries no sha256 (the browser would have to hash a multi-GB file in memory): the digest is computed here while receiving and returned.
+    const wantHash = sha256 === undefined && kind === 'in' ? undefined : (sha256 ?? '');
+    if (
+      typeof size !== 'number' ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      (wantHash !== undefined && !/^[0-9a-f]{64}$/i.test(wantHash))
+    )
       throw new HttpError(401, 'token lacks size/sha256');
     const declared = req.headers['content-length'];
     if (declared !== undefined && Number(declared) !== size)
@@ -198,7 +205,8 @@ export function createDropServer(o: DropServerOptions): http.Server {
     try {
       await pipeline(req, counter, ws);
       if (n !== size) throw new HttpError(400, 'size mismatch');
-      if (hash.digest('hex') !== sha256!.toLowerCase()) throw new HttpError(422, 'sha256 mismatch');
+      const digest = hash.digest('hex');
+      if (wantHash !== undefined && digest !== wantHash.toLowerCase()) throw new HttpError(422, 'sha256 mismatch');
       const want = sanitizeFileName(c.name ?? 'file');
       const ext = path.extname(want);
       const stem = want.slice(0, want.length - ext.length);
@@ -218,7 +226,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       commit(c); // the file is stored: burn the token before anything that could fail
       await fs.promises.rm(tmp, { force: true }).catch(() => {}); // best-effort; the sweep reaps leftovers
       log('drop: stored', { kind, thread: c.thread, folder: c.folder, name, size, jti: c.jti });
-      return { path: final, size, sha256: sha256!.toLowerCase(), name, folder: c.folder };
+      return { path: final, size, sha256: digest, name, folder: c.folder };
     } catch (e) {
       release(c);
       await cleanup().catch(() => {}); // a cleanup failure must not mask the original error

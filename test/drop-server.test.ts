@@ -103,6 +103,51 @@ const left = (...p: string[]): string[] => {
   return fs.existsSync(d) ? fs.readdirSync(d) : [];
 };
 
+test('browser upload token without sha256: the server hashes the stream and returns the digest', async () => {
+  const body = 'x'.repeat(5000);
+  const token = issueDropToken({
+    secret,
+    url: base,
+    op: 'upload',
+    thread: '111',
+    folder: 'My Thread',
+    file: { name: 'big.bin', size: body.length },
+    origin: ORIGIN,
+    now: clock,
+  }).token;
+  const res = await upload(token, body);
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as Record<string, unknown>).sha256, sha(body));
+  assert.deepEqual(left('in', 'My Thread'), ['big.bin']);
+  // size is still bound by the token
+  const short = issueDropToken({
+    secret,
+    url: base,
+    op: 'upload',
+    thread: '111',
+    folder: 'My Thread',
+    file: { name: 'b2.bin', size: 3 },
+    origin: ORIGIN,
+    now: clock,
+  }).token;
+  assert.equal((await upload(short, body)).status, 413);
+  assert.deepEqual(left('in', 'My Thread'), ['big.bin']);
+});
+
+test('a put token without sha256 is refused (only browser uploads may omit it)', async () => {
+  const token = issueDropToken({
+    secret,
+    url: base,
+    op: 'put',
+    thread: '111',
+    folder: 'My Thread',
+    file: { name: 'a.txt', size: 2 },
+    now: clock,
+  }).token;
+  const res = await fetch(`${base}/put`, { method: 'POST', body: 'hi', headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(res.status, 401);
+});
+
 test('upload happy path writes file and returns reference', async () => {
   const body = 'hello drop';
   const res = await upload(tok(body), body);
@@ -305,7 +350,7 @@ test('session cookie attributes: dev omits Secure', async () => {
     assert.match(c, /HttpOnly/);
     assert.match(c, /SameSite=Strict/);
     assert.doesNotMatch(c, /Secure/);
-    assert.match(c, /Max-Age=900/); // sessionTtlMs (15 min default), not the read token's 60 s
+    assert.match(c, /Max-Age=300/); // sessionTtlMs (5 min default), not the read token's 60 s
   }
   assert.match(cookies[0] ?? '', /Path=\/list\/111/);
   assert.match(cookies[1] ?? '', /Path=\/file\/111/);

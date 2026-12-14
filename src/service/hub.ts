@@ -23,6 +23,7 @@ import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { Todos } from './todos.ts';
 import { RunnerError, VoiceError } from './types.ts';
+import { full } from '../util/errors.ts';
 import type {
   AuthPort,
   BoardSession,
@@ -148,8 +149,6 @@ const short = (e: unknown): string =>
     .split('\n')[0]!
     .slice(0, 200);
 
-/** Full error for the log (stack when there is one); short() stays for user-facing text. */
-const full = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 const text = (t: string): CommandResult => ({ kind: 'text', text: t });
 const failed = (t: string): CommandResult => ({ kind: 'text', text: t, failed: true });
 const NONE: CommandResult = { kind: 'none' };
@@ -715,7 +714,11 @@ export class Hub implements HubApi {
     const tmpDirs: string[] = [];
     let total = 0;
     for (const f of v.ok) {
-      if (f.size <= DISCORD_FILE_LIMIT && total + f.size <= MAX_REQUEST_BYTES) {
+      if (f.size <= DISCORD_FILE_LIMIT) {
+        if (total + f.size > MAX_REQUEST_BYTES) {
+          lines.push(`(not attached: ${f.name}: the message already holds 25 MiB of files)`); // not a big file: no drop, no gzip
+          continue;
+        }
         total += f.size;
         attach.push(f);
         chatFiles.push({ name: f.name, path: f.path, size: f.size });
@@ -1454,12 +1457,18 @@ export class Hub implements HubApi {
       try {
         await this.chat.say(old.id, { text: `🔁 New review run for ${key}.` });
       } catch (e) {
-        if (!goneError(e)) return `!review failed: ${short(e)}`;
+        if (!goneError(e)) {
+          this.log('review say', old.id, full(e));
+          return `!review failed: ${short(e)}`;
+        }
         gone = true;
       }
       if (!gone) {
         const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
-        if (!co.ok) return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
+        if (!co.ok) {
+          this.log('review checkout', r.url, co.error);
+          return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
+        }
         const prev = old.cwd;
         const hadPut = this.needPut.has(old.id);
         old.cwd = co.path;
@@ -1483,7 +1492,10 @@ export class Hub implements HubApi {
       this.forget(old);
     }
     const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
-    if (!co.ok) return `!review failed: ${co.error}`;
+    if (!co.ok) {
+      this.log('review checkout', r.url, co.error);
+      return `!review failed: ${co.error}`;
+    }
     let id: string;
     try {
       id = await this.chat.createThread(review.threadTitle(r));
@@ -1907,7 +1919,7 @@ export class Hub implements HubApi {
   dropToken(
     threadId: string,
     op: 'upload' | 'read',
-    file?: { name: string; size: number; sha256: string },
+    file?: { name: string; size: number; sha256?: string },
   ): { url: string; token: string; folder: string } | null {
     const drop = this.settings.drop;
     if (!drop || !this.dropSecret) return null;

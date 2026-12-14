@@ -223,7 +223,7 @@ export interface HubApi {
   dropToken(
     threadId: string,
     op: 'upload' | 'read',
-    file?: { name: string; size: number; sha256: string },
+    file?: { name: string; size: number; sha256?: string },
   ): { url: string; token: string; folder: string } | null;
   /** True when threadId is "main" or a live thread id. */
   hasThread(threadId: string): boolean;
