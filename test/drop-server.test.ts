@@ -286,6 +286,9 @@ test('rate limit per thread, with time window', async () => {
   assert.equal((await up('1')).status, 200);
   assert.equal((await up('1')).status, 429);
   assert.equal((await up('2')).status, 200);
+  // a parallel burst cannot slip past the limit while earlier requests are still awaiting I/O
+  const burst = await Promise.all([1, 2, 3, 4, 5].map(() => up('3')));
+  assert.deepEqual(burst.map((r) => r.status).sort(), [200, 200, 429, 429, 429]);
   clock += 61_000;
   assert.equal((await up('1')).status, 200);
 });

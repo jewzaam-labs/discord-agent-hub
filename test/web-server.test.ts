@@ -447,6 +447,46 @@ test('an unexpected failure is logged with method and path only, never query or 
   }
 });
 
+test('a failure after the stream headers were sent is logged, not silently dropped', async () => {
+  const logs: unknown[][] = [];
+  const bad: HubApi = { ...hub };
+  bad.subscribe = () => {
+    throw new Error('subscribe broke');
+  };
+  // its own Auth: the shared one's per-source sign-in limit is used up by earlier tests
+  const auth2 = new Auth({
+    notifier: { postRequest: async (r) => r.id, deleteRequest: async () => {}, notify: async () => {} },
+  });
+  const s2 = createServer({
+    hub: bad,
+    auth: auth2,
+    settings: { host: '127.0.0.1', port: 0 },
+    devInsecureLoopback: true,
+    publicDir: dir,
+    log: (...a) => logs.push(a),
+  });
+  const port = (await s2.listen()).port;
+  try {
+    const r = await auth2.request('127.0.0.1', 'test');
+    if (!r.ok) throw new Error('sign-in refused');
+    await auth2.resolve(r.requestId, { code: r.pairingCode });
+    const sess = `hub_session=${auth2.status(r.requestId, r.nonce).token}`;
+    await new Promise<void>((resolve) => {
+      const r = http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { cookie: sess } }, (res) => {
+        res.on('error', () => resolve());
+        res.on('close', () => resolve());
+        res.resume();
+      });
+      r.on('error', () => resolve());
+    });
+    assert.ok(
+      logs.some((l) => l[0] === 'request failed after headers were sent' && /subscribe broke/.test(String(l[3]))),
+    );
+  } finally {
+    await s2.close();
+  }
+});
+
 test('non-dev server without board.origin refuses to start (no Host fallback)', () => {
   assert.throws(
     () => createServer({ hub, auth, settings: { host: '0.0.0.0', port: 0, tlsCert: 'x', tlsKey: 'y' } }),
