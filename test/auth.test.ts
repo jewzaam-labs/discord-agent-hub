@@ -1,3 +1,5 @@
+import type { Logger } from '../src/util/logger.ts';
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +11,7 @@ import type { AuthNotifier, SignInRequest } from '../src/service/types.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-function setup(extra: { store?: string; log?: (...a: unknown[]) => void } = {}) {
+function setup(extra: { store?: string; log?: Logger } = {}) {
   const posted: SignInRequest[] = [];
   const deleted: string[] = [];
   const notes: string[] = [];
@@ -222,7 +224,7 @@ test('persisted sessions hold only hashes and survive a restart', async () => {
 
 test('wrong code logs the lockout with the request id and expiry, never the code', async () => {
   const logs: unknown[][] = [];
-  const { auth, clock } = setup({ log: (...a) => logs.push(a) });
+  const { auth, clock } = setup({ log: recordingLogger(logs) });
   const r = await req(auth);
   await auth.resolve(r.requestId, { code: r.pairingCode === '0000' ? '0001' : '0000' });
   const l = logs.find((x) => /locked/.test(String(x[0])))!;
@@ -242,7 +244,7 @@ test('a failed sign-in post is logged with the request id and answers 503', asyn
     deleteRequest: async () => {},
     notify: async () => {},
   };
-  const auth = new Auth({ notifier, now: () => 1_000_000, log: (...a) => logs.push(a) });
+  const auth = new Auth({ notifier, now: () => 1_000_000, log: recordingLogger(logs) });
   const r = await auth.request('10.0.0.1', 'UA');
   assert.ok(!r.ok && r.status === 503);
   assert.deepEqual(logs, [['sign-in request post failed', posted[0]!.id, 'discord down']]);
@@ -298,7 +300,7 @@ test('a malformed sessions store is skipped, not fatal', async () => {
 
 test('sign-in lifecycle is logged without codes, nonces or tokens', async () => {
   const logs: unknown[][] = [];
-  const { auth } = setup({ log: (...a) => logs.push(a) });
+  const { auth } = setup({ log: recordingLogger(logs) });
   const r = await req(auth, '10.9.9.9');
   await auth.resolve(r.requestId, { code: r.pairingCode });
   const token = auth.status(r.requestId, r.nonce).token!;

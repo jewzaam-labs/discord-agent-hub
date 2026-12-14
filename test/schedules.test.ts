@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Schedules } from '../src/service/schedules.ts';
@@ -182,7 +183,7 @@ test('a failing onGiveUp is logged with the item id', async () => {
       throw new Error('x');
     },
     {
-      log: (...a: unknown[]) => void logs.push(a),
+      log: recordingLogger(logs),
       onGiveUp: async () => {
         throw new Error('notice failed');
       },

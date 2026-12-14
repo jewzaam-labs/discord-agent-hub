@@ -1,10 +1,11 @@
 // One small structured logger for the hub and the drop: `<ISO timestamp> <LEVEL> <name>: <message> key=value ...`
-// (the baseline asctime/levelname/name/message of the logging standard). Existing call sites keep their positional
-// `log(what, ...details)` shape; a bare call logs at WARNING, the explicit methods choose the level.
+// (the baseline asctime/levelname/name/message of the logging standard). Components take a Logger (or a Pick of it)
+// and call `log.info/warn/error(message, fields?)`, choosing the level at the call site.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { full } from './errors.ts';
+import { ensureOwnerOnlyFile } from './store.ts';
 
 export type Level = 'debug' | 'info' | 'warn' | 'error' | 'critical';
 export type Fields = Record<string, unknown>;
@@ -17,29 +18,24 @@ const LABEL: Record<Level, string> = {
   critical: 'CRITICAL',
 };
 
-/** A logger is callable (bare call = WARNING) and has the level methods and child(). Plain functions are accepted wherever a Log is. */
-export type Log = ((...a: unknown[]) => void) & {
-  debug?: (msg: string, fields?: Fields) => void;
-  info?: (msg: string, fields?: Fields) => void;
-  warn?: (msg: string, fields?: Fields) => void;
-  error?: (msg: string, fields?: Fields) => void;
-  critical?: (msg: string, fields?: Fields) => void;
-};
-export type Logger = Required<Pick<Log, Level>> & ((...a: unknown[]) => void) & { child(name: string): Logger };
+export type Logger = Record<Level, (msg: string, fields?: Fields) => void> & { child(name: string): Logger };
 
-/** Logs at `level` through a Log that may be a plain function (tests, null sinks): then it is a bare call with the fields appended. */
-export function logAt(log: Log | undefined, level: Level, msg: string, fields?: Fields): void {
-  const m = log?.[level];
-  if (m) m(msg, fields);
-  else log?.(msg, ...(fields ? [fields] : []));
-}
+/** A logger that drops everything: the default for components, and for tests that do not look at the log. */
+export const nullLogger: Logger = {
+  debug() {},
+  info() {},
+  warn() {},
+  error() {},
+  critical() {},
+  child: () => nullLogger,
+};
 
 export interface LoggerOptions {
   name: string;
   /** --debug: show DEBUG. --quiet: only WARNING and above. Debug wins over quiet. */
   debug?: boolean;
   quiet?: boolean;
-  /** --log-file: all output goes here (appended, owner-only) instead of stderr. */
+  /** --log-file: all output goes here (appended, owner-only; opened on the first line written) instead of stderr. */
   file?: string;
   now?: () => Date;
   write?: (line: string) => void;
@@ -59,13 +55,40 @@ const field = ([k, v]: [string, unknown]): string => {
 export function createLogger(o: LoggerOptions): Logger {
   const min = RANK[o.debug ? 'debug' : o.quiet ? 'warn' : 'info'];
   const now = o.now ?? (() => new Date());
-  let write = o.write;
-  if (!write) {
-    if (o.file) {
-      const fd = fs.openSync(resolveLogFile(o.file), 'a', 0o600);
-      write = (line) => fs.writeSync(fd, line);
-    } else write = (line) => void process.stderr.write(line);
-  }
+  let fd: number | undefined;
+  let openError: unknown;
+  const toFile = (line: string): void => {
+    if (openError) throw openError;
+    if (fd === undefined) {
+      const file = resolveLogFile(o.file!);
+      try {
+        fd = fs.openSync(file, 'a', 0o600);
+        ensureOwnerOnlyFile(file);
+      } catch (e) {
+        if (fd !== undefined) fs.closeSync(fd);
+        fd = undefined;
+        openError = e; // do not retry (and re-run icacls) on every line
+        throw e;
+      }
+    }
+    fs.writeSync(fd, line);
+  };
+  const sink = o.write ?? (o.file ? toFile : (line: string) => void process.stderr.write(line));
+  let warned = false;
+  // A failing sink must never throw into the caller (crash handlers log through here): fall back to stderr.
+  const write = (line: string): void => {
+    try {
+      sink(line);
+    } catch (e) {
+      try {
+        if (!warned) process.stderr.write(`log output failed (${(e as Error).message}), writing to stderr\n`);
+        warned = true;
+        process.stderr.write(line);
+      } catch {
+        /* nowhere left to log */
+      }
+    }
+  };
   const make = (name: string): Logger => {
     const at =
       (level: Level) =>
@@ -74,10 +97,14 @@ export function createLogger(o: LoggerOptions): Logger {
         const tail = fields ? Object.entries(fields).map(field) : [];
         write(`${now().toISOString()} ${LABEL[level]} ${name}: ${[msg, ...tail].join(' ')}\n`);
       };
-    const f = ((...a: unknown[]) => at('warn')(a.map(fmt).join(' '))) as Logger;
-    for (const l of Object.keys(RANK) as Level[]) f[l] = at(l);
-    f.child = make;
-    return f;
+    return {
+      debug: at('debug'),
+      info: at('info'),
+      warn: at('warn'),
+      error: at('error'),
+      critical: at('critical'),
+      child: make,
+    };
   };
   return make(o.name);
 }
@@ -97,7 +124,7 @@ export function takeLogFlag(
 
 /** Last resort for a long-running process: log the failure at CRITICAL/ERROR, let cleanup run (capped), exit 1. */
 export function installCrashHandlers(
-  log: Log,
+  log: Pick<Logger, 'error' | 'critical'>,
   cleanup: () => Promise<unknown> = async () => {},
   proc: {
     on(ev: 'uncaughtException' | 'unhandledRejection', fn: (e: unknown) => void): unknown;
@@ -107,7 +134,7 @@ export function installCrashHandlers(
 ): void {
   let dying = false;
   const die = (level: 'critical' | 'error', what: string, e: unknown): void => {
-    logAt(log, level, what, { detail: full(e) });
+    log[level](what, { detail: full(e) });
     if (dying) {
       proc.exit(1);
       return;

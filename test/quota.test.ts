@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -44,13 +45,14 @@ test('quota: null for missing, stale, invalid, unreadable', () => {
   assert.equal(readQuota(tmp, NOW), null);
 });
 test('quota: read and parse failures are logged, stale files are not', () => {
-  const logs: string[] = [];
-  const log = (m: string) => logs.push(m);
+  const rec: unknown[][] = [];
+  const log = recordingLogger(rec);
   readQuota(path.join(tmp, 'missing.json'), NOW, log);
   readQuota(file('{not json', 0, 'bad.json'), NOW, log);
   readQuota(file('{"percentLeft":"5"}', 0, 'str.json'), NOW, log);
   readQuota(file('{"percentLeft":5}', 15 * 60_000 + 1000, 'old.json'), NOW, log);
   readQuota(file('{"percentLeft":5}', 0, 'ok.json'), NOW, log);
+  const logs = rec.map((a) => String(a[0]));
   assert.equal(logs.length, 3);
   assert.match(logs[0]!, /missing\.json: ENOENT/);
   assert.match(logs[1]!, /bad\.json: /);

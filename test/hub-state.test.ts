@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -303,7 +304,7 @@ test('HubStore.load: an unreadable hub.json throws, is not overwritten and no em
   const dir = tmp(t);
   fs.mkdirSync(path.join(dir, 'hub.json')); // reading a directory fails with EISDIR, not ENOENT
   const logs: unknown[][] = [];
-  const st = new HubStore({ dir, log: (...a) => logs.push(a) });
+  const st = new HubStore({ dir, log: recordingLogger(logs) });
   assert.throws(() => st.load(), /cannot read .*hub\.json/);
   assert.ok(logs.some((l) => l[0] === 'state unreadable'));
   assert.ok(fs.statSync(path.join(dir, 'hub.json')).isDirectory());
@@ -313,13 +314,14 @@ test('HubStore.load: an unreadable hub.json throws, is not overwritten and no em
 test('HubStore.load: a corrupt hub.json that cannot be set aside is logged and never overwritten', (t) => {
   const dir = tmp(t);
   fs.writeFileSync(path.join(dir, 'hub.json'), '{ not json');
-  const logs: string[] = [];
-  const st = new HubStore({ dir, log: (...a) => logs.push(a.join(' ')) });
+  const rec: unknown[][] = [];
+  const st = new HubStore({ dir, log: recordingLogger(rec) });
   const rename = t.mock.method(fs, 'renameSync', () => {
     throw Object.assign(new Error('denied'), { code: 'EPERM' });
   });
   st.load();
   rename.mock.restore();
+  const logs = rec.map((a) => a.join(' '));
   assert.ok(logs.some((l) => /could not set aside .*hub\.json.*EPERM/.test(l)));
   assert.ok(!logs.some((l) => l.startsWith('state corrupt, set aside')));
   st.save();
@@ -331,7 +333,7 @@ test('HubStore.flush: a failed chat write is retried, keeps its dirty mark and d
   const dir = tmp(t);
   const clock = new FakeClock();
   const logs: unknown[][] = [];
-  const st = new HubStore({ dir, clock, delayMs: 500, log: (...a) => logs.push(a) });
+  const st = new HubStore({ dir, clock, delayMs: 500, log: recordingLogger(logs) });
   st.load();
   fs.mkdirSync(path.join(dir, 'chat', 'a.json'), { recursive: true }); // a directory where the file goes: the rename fails
   st.addChat({ id: '1', threadId: 'a', role: 'user', text: 'x', t: 1 });
@@ -405,8 +407,9 @@ test('rules note and chat entry are recorded only after the send succeeds', asyn
 test('HubStore.load: corrupt state log carries the path and error class, never the parse message or content', (t) => {
   const dir = tmp(t);
   fs.writeFileSync(path.join(dir, 'hub.json'), '{"secret-token-xyz": nope}');
-  const logs: string[] = [];
-  new HubStore({ dir, log: (...a) => logs.push(a.join(' ')) }).load();
+  const rec: unknown[][] = [];
+  new HubStore({ dir, log: recordingLogger(rec) }).load();
+  const logs = rec.map((a) => a.join(' '));
   const l = logs.find((x) => x.startsWith('state corrupt, set aside'));
   assert.ok(l && l.includes('hub.json') && l.includes('SyntaxError'));
   assert.ok(!logs.join('\n').includes('secret-token-xyz'));

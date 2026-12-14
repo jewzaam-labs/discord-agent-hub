@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -79,7 +80,7 @@ const client = (o: Partial<ConstructorParameters<typeof RunnerClient>[0]> = {}) 
 
 test('a failed health probe logs its error, once a minute per distinct failure', async () => {
   const logs: unknown[][] = [];
-  const c = new RunnerClient({ url: 'http://127.0.0.1:1', token: 'x', log: (...a) => logs.push(a) });
+  const c = new RunnerClient({ url: 'http://127.0.0.1:1', token: 'x', log: recordingLogger(logs) });
   assert.equal(await c.health(), false);
   assert.equal(await c.health(), false);
   assert.equal(logs.length, 1);
@@ -304,7 +305,7 @@ test('events: a broken stream rejects and is logged, not a silent clean end', as
   const logs: unknown[][] = [];
   try {
     await assert.rejects(
-      client({ log: (...a) => logs.push(a) }).events(undefined, () => {}, new AbortController().signal),
+      client({ log: recordingLogger(logs) }).events(undefined, () => {}, new AbortController().signal),
       (e: RunnerError) => e instanceof RunnerError && /event stream error/.test(e.message),
     );
     assert.equal(logs[0]![0], 'events stream error');
@@ -378,7 +379,7 @@ test('events: ending the stream on purpose logs no stream error', async () => {
   const logs: unknown[][] = [];
   const ac = new AbortController();
   try {
-    await client({ log: (...a: unknown[]) => void logs.push(a) }).events(undefined, () => ac.abort(), ac.signal);
+    await client({ log: recordingLogger(logs) }).events(undefined, () => ac.abort(), ac.signal);
     await new Promise((r) => setTimeout(r, 50)); // let a late socket error surface
     assert.equal(logs.filter((l) => l[0] === 'events stream error').length, 0);
   } finally {

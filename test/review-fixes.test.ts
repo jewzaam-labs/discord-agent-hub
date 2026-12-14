@@ -1,4 +1,5 @@
 // Regression tests for the v1 review findings (C0-C5, I0-I3).
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -167,7 +168,7 @@ test('I0/I1: an unexpected failure is a 500 and is logged with its cause', async
       statfs: async () => {
         throw new Error('EIO boom');
       },
-      log: (...x) => logs.push(x),
+      log: recordingLogger(logs),
     });
     const r = await put(a.base, tokenFor(a.base, 'x'), 'x');
     assert.equal(r.status, 500);

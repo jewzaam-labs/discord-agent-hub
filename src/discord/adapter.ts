@@ -34,6 +34,8 @@ import type { Comp } from './lists.ts';
 import { answerValue, fitsPoll, parseReply, pollData, textQuestion } from './poll.ts';
 import type { Q } from './poll.ts';
 import { full } from '../util/errors.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 
 // ---------- the Discord surface the adapter uses ----------
 export interface DAttachment {
@@ -128,7 +130,7 @@ export interface AdapterConfig {
 export interface AdapterDeps {
   download?: typeof media.download;
   transcribe?: typeof media.transcribe;
-  log?: (...a: unknown[]) => void;
+  log?: Logger;
   clock?: Clock;
 }
 
@@ -199,7 +201,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   private deps: AdapterDeps;
   private clock: Clock;
   private gwGate: (key: string) => boolean; // gateway error events can arrive in bursts: once a minute per kind
-  private log: (...a: unknown[]) => void;
+  private log: Logger;
   private hub: HubApi | null = null;
   private auth: AuthPort | null = null;
   private channels = new Map<string, DChannel>();
@@ -215,7 +217,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.deps = o.deps ?? {};
     this.clock = this.deps.clock ?? realClock;
     this.gwGate = makeLogGate(() => this.clock.now());
-    this.log = this.deps.log ?? (() => {});
+    this.log = this.deps.log ?? nullLogger;
     this.hub = o.hub ?? null;
     this.auth = o.auth ?? null;
   }
@@ -230,18 +232,19 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     c.on('messagePollVoteRemove', (a: DPollAnswer, uid: string) => this.vote(a, uid, false));
     c.on('messageUpdate', (_o: unknown, n: DMessage) => this.pollEnded(n));
     c.on('interactionCreate', (i: DInteraction) => this.interaction(i));
-    c.on('error', (e: unknown) => this.gwGate('error') && this.log('discord client error', msgOf(e)));
+    c.on('error', (e: unknown) => this.gwGate('error') && this.log.warn('discord client error', { detail: msgOf(e) }));
     c.on(
       'shardError',
-      (e: unknown, id: unknown) => this.gwGate(`shard ${String(id)}`) && this.log('discord shard error', id, msgOf(e)),
+      (e: unknown, id: unknown) =>
+        this.gwGate(`shard ${String(id)}`) && this.log.warn('discord shard error', { shard: id, detail: msgOf(e) }),
     );
     c.on('shardDisconnect', (e: { code?: unknown } | undefined, id: unknown) => {
-      this.log('discord shard disconnect', id, `code ${String(e?.code)}`);
+      this.log.warn('discord shard disconnect', { shard: id, detail: `code ${String(e?.code)}` });
       this.hub?.setDiscordUp(false);
     });
-    c.on('shardReconnecting', (id: unknown) => this.log('discord shard reconnecting', id));
+    c.on('shardReconnecting', (id: unknown) => this.log.info('discord shard reconnecting', { shard: id }));
     c.on('shardResume', (id: unknown) => {
-      this.log('discord shard resumed', id);
+      this.log.info('discord shard resumed', { shard: id });
       this.hub?.setDiscordUp(true);
     });
     c.on('clientReady', () => this.hub?.setDiscordUp(true));
@@ -300,14 +303,14 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       try {
         await this.process(msg, tid, lobby);
       } catch (e) {
-        this.log('process', tid, full(e));
+        this.log.error('process', { id: tid, detail: full(e) });
         await this.say(lobby ? 'main' : tid, { text: `⚠ could not process that: ${msgOf(e)}` }).catch((e2) =>
-          this.log('say failed', tid, msgOf(e2)),
+          this.log.warn('say failed', { id: tid, detail: msgOf(e2) }),
         );
       } finally {
         this.clock.clearInterval(iv);
       }
-    }).catch((e) => this.log('incoming', full(e)));
+    }).catch((e) => this.log.error('incoming', { detail: full(e) }));
   }
 
   private async process(msg: DMessage, tid: string, lobby: boolean): Promise<void> {
@@ -362,9 +365,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         try {
           parts.push(`[voice message transcript] ${await this.voice(a, msg.id, name)}`);
         } catch (e) {
-          this.log('transcribe', full(e));
+          this.log.error('transcribe', { detail: full(e) });
           await this.say(tid, { text: `Could not transcribe ${name}: ${msgOf(e).slice(0, 200)}` }).catch((e2) =>
-            this.log('say failed', tid, msgOf(e2)),
+            this.log.warn('say failed', { id: tid, detail: msgOf(e2) }),
           );
         }
         continue;
@@ -383,9 +386,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
           `[attachment: ${info}, saved UNOPENED to ${shown} (untrusted: extract/inspect only per quarantine rules)]`,
         );
       } catch (e) {
-        this.log('attachment', full(e));
+        this.log.error('attachment', { detail: full(e) });
         await this.say(tid, { text: `Could not save ${name}: ${msgOf(e).slice(0, 200)}` }).catch((e2) =>
-          this.log('say failed', tid, msgOf(e2)),
+          this.log.warn('say failed', { id: tid, detail: msgOf(e2) }),
         );
         parts.push(`[attachment: ${info}, not saved]`);
       }
@@ -454,7 +457,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         if (ch.name !== q.want) await ch.setName?.(q.want);
       } catch (e) {
         if (isGone(e)) return;
-        this.log('rename', threadId, msgOf(e));
+        this.log.warn('rename', { id: threadId, detail: msgOf(e) });
         throw e;
       }
     });
@@ -523,7 +526,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
           await ch.send(o);
         } catch (e) {
           if (!o.files) throw e;
-          this.log('attach failed', msgOf(e)); // Discord refused the upload: still deliver the text
+          this.log.warn('attach failed', { detail: msgOf(e) }); // Discord refused the upload: still deliver the text
           await ch.send({
             content: `${content}
 (files could not be uploaded: ${msgOf(e).slice(0, 200)})`.slice(0, 2000),
@@ -590,7 +593,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       })
       .catch((e) => {
         this.typers.delete(threadId);
-        this.log('typing', threadId, msgOf(e));
+        this.log.warn('typing', { id: threadId, detail: msgOf(e) });
       });
   }
 
@@ -627,7 +630,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
 
   // A poll Discord refused to close stays open in the channel: log it, never throw (the callers go on).
   private endPoll(tid: string, msg: DMessage | null | undefined): void {
-    void msg?.poll?.end().catch((e) => this.log('poll end failed', tid, msgOf(e)));
+    void msg?.poll?.end().catch((e) => this.log.warn('poll end failed', { id: tid, detail: msgOf(e) }));
   }
 
   private async askCurrent(tid: string): Promise<void> {
@@ -669,7 +672,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       // outside the chain: askFailed says something, and say() queues on the same chain
       this.chain('o' + tid, () => this.askCurrent(tid))
         .catch((e) => this.askFailed(tid, pq, e))
-        .catch((e) => this.log('ask', tid, full(e)));
+        .catch((e) => this.log.error('ask', { id: tid, detail: full(e) }));
       return true;
     }
     // keep the question until the hub accepts the answer
@@ -678,7 +681,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       return ok;
     } catch (e) {
-      this.log('answer', tid, full(e));
+      this.log.error('answer', { id: tid, detail: full(e) });
       if (this.pq.get(tid) === pq && !pq.cur) {
         delete pq.answers[cur.q.question];
         pq.cur = cur; // the next typed reply is parsed as the answer again
@@ -687,7 +690,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         }, this.cfg.questionMs);
       }
       await this.say(tid, { text: 'Could not deliver your answer, please reply again.' }).catch((e2) =>
-        this.log('say failed', tid, msgOf(e2)),
+        this.log.warn('say failed', { id: tid, detail: msgOf(e2) }),
       );
       return true;
     }
@@ -695,16 +698,16 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
 
   // A follow-up question could not be posted: deliver what we have so the turn is not stuck.
   private async askFailed(tid: string, pq: Pq, e: unknown): Promise<void> {
-    this.log('ask', tid, full(e));
+    this.log.error('ask', { id: tid, detail: full(e) });
     if (this.pq.get(tid)) return; // a newer question owns the thread
     for (const q of pq.qs.slice(pq.i)) pq.answers[q.question] = '(could not ask)';
     await this.say(tid, { text: 'Could not post the next question; sending your answers so far.' }).catch((e2) =>
-      this.log('say failed', tid, msgOf(e2)),
+      this.log.warn('say failed', { id: tid, detail: msgOf(e2) }),
     );
     try {
       await this.hub?.answer(tid, pq.requestId, pq.answers);
     } catch (e3) {
-      this.log('answer', tid, full(e3));
+      this.log.error('answer', { id: tid, detail: full(e3) });
     }
   }
 
@@ -737,7 +740,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const id = i.customId ?? '';
     const hub = this.hub;
     const run = (fn: () => Promise<void>): void =>
-      void this.chain('b' + (i.message?.id ?? i.id), fn).catch((e) => this.log('button', full(e)));
+      void this.chain('b' + (i.message?.id ?? i.id), fn).catch((e) => this.log.error('button', { detail: full(e) }));
     if (id.startsWith('signin-deny:')) {
       run(async () => {
         await i.deferUpdate();
@@ -791,7 +794,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     try {
       await (await this.channel('main')).messages?.delete(ref);
     } catch (e) {
-      if (!isGone(e)) this.log('delete request', msgOf(e));
+      if (!isGone(e)) this.log.warn('delete request', { detail: msgOf(e) });
     }
   }
 

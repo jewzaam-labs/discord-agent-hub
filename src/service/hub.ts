@@ -8,7 +8,8 @@ import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
-import { logAt } from '../util/logger.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 import { FolderMap } from '../util/folder-name.ts';
 import { fmtDue, parseWhen } from '../util/when.ts';
@@ -129,7 +130,7 @@ export interface HubOptions {
   quota?: () => Quota | null;
   auth?: AuthPort;
   clock?: Clock;
-  log?: (...a: unknown[]) => void;
+  log?: Logger;
   dropSecret?: Buffer;
   configDir?: string; // the resolved config dir (its secrets.env is never attached)
   deps?: {
@@ -191,7 +192,7 @@ export class Hub implements HubApi {
   private quotaFn: () => Quota | null;
   private auth: AuthPort | null;
   private clock: Clock;
-  private log: (...a: unknown[]) => void;
+  private log: Logger;
   private logGate: (key: string) => boolean;
   private dropSecret: Buffer | undefined;
   private deps: NonNullable<HubOptions['deps']>;
@@ -238,7 +239,7 @@ export class Hub implements HubApi {
     this.quotaFn = o.quota ?? (() => null);
     this.auth = o.auth ?? null;
     this.clock = o.clock ?? realClock;
-    this.log = o.log ?? (() => {});
+    this.log = o.log ?? nullLogger;
     this.logGate = makeLogGate(() => this.clock.now());
     this.dropSecret = o.dropSecret;
     this.deps = o.deps ?? {};
@@ -273,7 +274,7 @@ export class Hub implements HubApi {
       fire: (it, late) => this.fireScheduled(it, late),
       ready: (it) => (it.kind === 'remind' ? this.discordUp : this.runnerUp),
       onGiveUp: (it) => this.scheduleFailed(it),
-      log: (...a) => this.log(...a),
+      log: this.log,
       onChange: () => this.publish(),
       save: (d) => {
         st.schedules = d;
@@ -316,7 +317,7 @@ export class Hub implements HubApi {
     try {
       fs.rmSync(p, { recursive: true, force: true });
     } catch (e) {
-      this.log('review checkout cleanup', full(e));
+      this.log.error('review checkout cleanup', { detail: full(e) });
     }
   }
 
@@ -351,7 +352,7 @@ export class Hub implements HubApi {
             if (fs.statSync(fp).mtimeMs < cutoff) fs.rmSync(fp, { recursive: true, force: true });
           }
         } catch (e) {
-          this.log('upload cleanup', d, full(e));
+          this.log.error('upload cleanup', { id: d, detail: full(e) });
         }
       }
     } catch {
@@ -457,12 +458,12 @@ export class Hub implements HubApi {
 
   /** One timestamped line per runner/drop/discord up/down transition (the reason for a failure is logged where it happens). */
   private healthEdge(what: 'runner' | 'drop' | 'discord', up: boolean): void {
-    if (up) logAt(this.log, 'info', `${what} up`);
-    else logAt(this.log, 'warn', `${what} down`);
+    if (up) this.log.info(`${what} up`);
+    else this.log.warn(`${what} down`);
   }
 
   private track<T>(p: Promise<T>): void {
-    const q = p.catch((e) => this.log('background', full(e))).finally(() => this.bg.delete(q));
+    const q = p.catch((e) => this.log.error('background', { detail: full(e) })).finally(() => this.bg.delete(q));
     this.bg.add(q);
   }
 
@@ -471,7 +472,7 @@ export class Hub implements HubApi {
       if (this.stopped) return;
       this.tracked.setTimeout(() => {
         void fn()
-          .catch((e) => this.log('timer', full(e)))
+          .catch((e) => this.log.error('timer', { detail: full(e) }))
           .finally(arm);
       }, ms);
     };
@@ -479,9 +480,8 @@ export class Hub implements HubApi {
   }
 
   /** Logs a failure that can repeat on every tick, event or poll at most once a minute per `what` and id. */
-  private logOnce(what: string, ...rest: unknown[]): void {
-    const id = rest.length > 1 && typeof rest[0] === 'string' ? rest[0] : '';
-    if (this.logGate(`${what}|${id}`)) this.log(what, ...rest);
+  private logOnce(what: string, detail: unknown, id?: string): void {
+    if (this.logGate(`${what}|${id ?? ''}`)) this.log.error(what, { ...(id === undefined ? {} : { id }), detail });
   }
 
   private async safe<T>(what: string, fn: () => Promise<T> | T): Promise<T | undefined> {
@@ -528,7 +528,7 @@ export class Hub implements HubApi {
           await this.relist();
           continue;
         }
-        this.log('events stream', full(e));
+        this.log.error('events stream', { detail: full(e) });
       }
       if (this.stopped) break;
       await this.sleep(backoff);
@@ -580,7 +580,7 @@ export class Hub implements HubApi {
         () => this.completeSeq(e.seq),
       );
     } catch (x) {
-      this.logOnce('event', e.type, full(x));
+      this.logOnce('event', full(x), e.type);
     } finally {
       if (!queued) this.completeSeq(e.seq);
     }
@@ -589,7 +589,7 @@ export class Hub implements HubApi {
   private enqueue(key: string, fn: () => Promise<void>, done?: () => void): void {
     const next = (this.chains.get(key) ?? Promise.resolve())
       .then(fn)
-      .catch((e) => this.logOnce('event handler', key, full(e)))
+      .catch((e) => this.logOnce('event handler', full(e), key))
       .finally(done);
     this.chains.set(key, next);
     void next.then(() => {
@@ -768,7 +768,7 @@ export class Hub implements HubApi {
           await say({ text: out, files: attach.map((f) => f.path), mention: !quiet });
         } catch (e) {
           if (!attach.length) throw e;
-          this.log('attach failed', full(e)); // Discord refused the upload: still deliver the text
+          this.log.warn('attach failed', { detail: full(e) }); // Discord refused the upload: still deliver the text
           await say({
             text: `${out}
 (files could not be uploaded)`,
@@ -782,13 +782,13 @@ export class Hub implements HubApi {
           break;
         } catch (e) {
           if (n >= 3) throw e;
-          this.log('say final retry', id, full(e));
+          this.log.error('say final retry', { id, detail: full(e) });
           await this.sleep((this.deps.sayRetryMs ?? 1000) * n);
           if (this.stopped) throw e;
         }
       }
     } catch (e) {
-      if (!behind) this.log('say final', id, full(e));
+      if (!behind) this.log.error('say final', { id, detail: full(e) });
       // keep it for when Discord is back (setDiscordUp(true)); the files are not re-sent
       const q = this.pendingFinals.get(id) ?? [];
       q.push({
@@ -840,7 +840,7 @@ export class Hub implements HubApi {
           continue;
         }
         this.persistFinals();
-        this.logOnce('say final', id, full(e)); // still down: stays pending for the next setDiscordUp(true)
+        this.logOnce('say final', full(e), id); // still down: stays pending for the next setDiscordUp(true)
       }
     }
   }
@@ -870,7 +870,7 @@ export class Hub implements HubApi {
       snap = path.join(dir, f.name);
       fs.copyFileSync(again.path, snap);
     } catch (e) {
-      this.log('big file copy failed', full(e));
+      this.log.error('big file copy failed', { detail: full(e) });
       return { line: `(not attached: ${f.name}: could not be read)` };
     }
     const drop = this.settings.drop;
@@ -889,7 +889,7 @@ export class Hub implements HubApi {
           chat: { name: f.name, path: r.path, size: r.size, sha256: r.sha256 },
         };
       } catch (e) {
-        this.log('drop put failed', full(e));
+        this.log.error('drop put failed', { detail: full(e) });
       }
     }
     try {
@@ -903,7 +903,7 @@ export class Hub implements HubApi {
           chat: { name: `${f.name}.gz`, path: dest, size },
         };
     } catch (e) {
-      this.log('gzip failed', full(e));
+      this.log.error('gzip failed', { detail: full(e) });
     }
     return { line: `(not attached: ${f.name}: file too large and no drop reachable)` };
   }
@@ -1060,7 +1060,7 @@ export class Hub implements HubApi {
       if (r.kind === 'none') for (const h of handles) this.uploads.delete(h);
       return r;
     } catch (e) {
-      this.log('incoming', i.threadId, full(e));
+      this.log.error('incoming', { id: i.threadId, detail: full(e) });
       return failed(
         e instanceof RunnerError ? `⚠ the session service answered ${e.status}` : '⚠ internal error, see the hub log',
       );
@@ -1109,7 +1109,7 @@ export class Hub implements HubApi {
       await this.toSession(meta, i.text, { attachments: i.attachments, typing: true });
     } catch (e) {
       this.setTyping(meta.id, false);
-      this.log('send', meta.id, full(e));
+      this.log.error('send', { id: meta.id, detail: full(e) });
       return failed(`⚠ could not reach the session${e instanceof RunnerError ? ` (${e.status})` : ''}. Try again.`);
     }
     return NONE;
@@ -1118,7 +1118,7 @@ export class Hub implements HubApi {
   // ---------- sending to the runner ----------
   private curRules(): rules.RulesSnapshot {
     const snap = rules.snapshot(this.rulesCfg.files, this.lastRules?.map, (f, code) =>
-      this.logOnce('rules file unreadable', f, code),
+      this.logOnce('rules file unreadable', code, f),
     );
     this.lastRules = snap;
     try {
@@ -1249,7 +1249,7 @@ export class Hub implements HubApi {
           this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
         );
       } catch (e) {
-        this.logOnce('rules delivery', meta.id, full(e));
+        this.logOnce('rules delivery', full(e), meta.id);
       }
     }
     this.store.save();
@@ -1393,7 +1393,7 @@ export class Hub implements HubApi {
     try {
       id = await this.chat.createThread(title);
     } catch (e) {
-      this.log('new thread', full(e));
+      this.log.error('new thread', { detail: full(e) });
       return `!new failed: the thread could not be created (${short(e).slice(0, 100)}).`;
     }
     const m = this.register(id, title, cwd ? { cwd } : {});
@@ -1402,7 +1402,7 @@ export class Hub implements HubApi {
       try {
         await this.toSession(m, startText, { typing: true });
       } catch (e) {
-        this.log('rule start', full(e));
+        this.log.error('rule start', { detail: full(e) });
         return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
       }
     }
@@ -1470,7 +1470,7 @@ export class Hub implements HubApi {
         await this.chat.say(old.id, { text: `🔁 New review run for ${key}.` });
       } catch (e) {
         if (!goneError(e)) {
-          this.log('review say', old.id, full(e));
+          this.log.error('review say', { id: old.id, detail: full(e) });
           return `!review failed: ${short(e)}`;
         }
         gone = true;
@@ -1478,7 +1478,7 @@ export class Hub implements HubApi {
       if (!gone) {
         const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
         if (!co.ok) {
-          this.log('review checkout', r.url, co.error);
+          this.log.warn('review checkout', { id: r.url, detail: co.error });
           return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
         }
         const prev = old.cwd;
@@ -1489,7 +1489,7 @@ export class Hub implements HubApi {
         try {
           await this.startRun(old, r, co);
         } catch (e) {
-          this.log('review rerun', full(e));
+          this.log.error('review rerun', { detail: full(e) });
           old.cwd = prev; // the new run never started: the thread keeps its previous checkout
           // a put may have landed on the new cwd: when the cwd changed, the runner must be re-pointed at prev
           if (prev !== co.path) this.needPut.add(old.id);
@@ -1505,14 +1505,14 @@ export class Hub implements HubApi {
     }
     const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
     if (!co.ok) {
-      this.log('review checkout', r.url, co.error);
+      this.log.warn('review checkout', { id: r.url, detail: co.error });
       return `!review failed: ${co.error}`;
     }
     let id: string;
     try {
       id = await this.chat.createThread(review.threadTitle(r));
     } catch (e) {
-      this.log('review thread', full(e));
+      this.log.error('review thread', { detail: full(e) });
       return `!review failed: the thread could not be created (${short(e).slice(0, 100)}).`;
     }
     const m = this.register(id, review.threadTitle(r), { cwd: co.path, review: key });
@@ -1520,7 +1520,7 @@ export class Hub implements HubApi {
     try {
       await this.startRun(m, r, co);
     } catch (e) {
-      this.log('review start', full(e));
+      this.log.error('review start', { detail: full(e) });
       return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
     }
     return `<#${id}> started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). ${r.n ? 'Findings are posted to the PR when the review ends.' : 'Findings are reported in the thread when the review ends.'} Ask in the thread to verify fixes later.`;
@@ -1556,7 +1556,7 @@ export class Hub implements HubApi {
     } catch (e) {
       const st = (e as { status?: number } | null)?.status;
       if (st !== 404 && st !== 410) {
-        this.log('remove', full(e));
+        this.log.error('remove', { detail: full(e) });
         return text(
           `Close failed: the runner did not remove the session (${short(e)}). The thread is kept; try !close again.`,
         );
@@ -1743,7 +1743,7 @@ export class Hub implements HubApi {
       await this.safe('schedule note', () => this.chat.say(tid, { text: note })); // context for the user; the session got the bare text
     } catch (e) {
       if (!(e instanceof RunnerError) && goneError(e)) return 'drop'; // a runner 404 is not a deleted thread: retry
-      this.log('scheduled delivery failed', it.id, full(e));
+      this.log.error('scheduled delivery failed', { id: it.id, detail: full(e) });
       throw e;
     }
   }
@@ -1798,7 +1798,7 @@ export class Hub implements HubApi {
     try {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {
-      this.log('merge instruction', meta.id, full(e));
+      this.log.error('merge instruction', { id: meta.id, detail: full(e) });
       const key = `${p.repo}#${p.number}@${p.headSha}`;
       const fails = (this.mergeFails.get(key) ?? 0) + 1;
       this.mergeFails.set(key, fails);
@@ -1893,7 +1893,7 @@ export class Hub implements HubApi {
           );
           void r; // handle() already recorded any text result
         } catch (e) {
-          this.log('voice', full(e));
+          this.log.error('voice', { detail: full(e) });
           this.updateChat(threadId, bubble.id, { pending: false, text: `🎙 ⚠ ${short(e)}` });
         } finally {
           fs.rmSync(saved.path, { force: true });

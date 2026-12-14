@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-let warn: (...a: unknown[]) => void = console.error;
-export const setStoreWarn = (fn: (...a: unknown[]) => void): void => {
+import type { Fields } from './logger.ts';
+
+let warn: (msg: string, fields?: Fields) => void = (m, f) => console.error(m, f);
+export const setStoreWarn = (fn: (msg: string, fields?: Fields) => void): void => {
   warn = fn;
 };
 
@@ -42,6 +44,28 @@ export function ensureOwnerOnlyDir(dir: string): void {
   }
 }
 
+/** Owner-only file: chmod 0600 on POSIX (open's mode only applies at creation), a user-only ACL on Windows. Throws on failure (fail closed). */
+export function ensureOwnerOnlyFile(file: string): void {
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch (e) {
+      throw new Error(`cannot make ${file} owner-only: ${(e as Error).message}`);
+    }
+    return;
+  }
+  if (process.env['HUB_SKIP_ACL'] === '1') return;
+  try {
+    aclRunner('icacls', [file, '/inheritance:r', '/grant:r', `${os.userInfo().username}:F`], {
+      timeout: 15000,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+  } catch (e) {
+    throw new Error(`cannot make ${file} owner-only: ${(e as Error).message}`);
+  }
+}
+
 export function writeJsonAtomic(file: string, data: unknown): void {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
@@ -64,11 +88,14 @@ export function readJson<T>(file: string): T | undefined {
   try {
     return JSON.parse(raw.replace(/^﻿/, '')) as T;
   } catch (e) {
-    warn('store corrupt, set aside', file, (e as Error).name); // never the message: it can quote file content
+    warn('store corrupt, set aside', { file, detail: (e as Error).name }); // never the message: it can quote file content
     try {
       fs.renameSync(file, path.join(path.dirname(file), `${path.basename(file)}.corrupt-${Date.now()}`));
     } catch (e2) {
-      warn('store corrupt file could not be set aside', file, (e2 as NodeJS.ErrnoException).code ?? (e2 as Error).name);
+      warn('store corrupt file could not be set aside', {
+        file,
+        detail: (e2 as NodeJS.ErrnoException).code ?? (e2 as Error).name,
+      });
     }
     return undefined;
   }

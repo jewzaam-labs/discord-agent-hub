@@ -1,5 +1,6 @@
 // Pull request chips (docs/architecture/design.md sections 2, 8, 12): classifies PRs into Ready / Pending / Reviewing / Editing / Approved.
 import type { PrCard, PrState } from './types.ts';
+import type { Logger } from '../util/logger.ts';
 import { run as realRun } from './review.ts';
 import type { Run } from './review.ts';
 
@@ -133,7 +134,7 @@ export class PrFeed {
     onChange?: () => void;
     onApprovedGreen?: (p: RawPr) => void;
     announced?: string[];
-    log?: (what: string, detail: string) => void;
+    log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
   private seen: Set<string>;
@@ -168,11 +169,11 @@ export class PrFeed {
       }
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
-      if (this.lastError) this.o.log?.('pr feed', 'recovered');
+      if (this.lastError) this.o.log?.info('pr feed', { detail: 'recovered' });
       this.lastError = null;
     } catch (e) {
       const msg = String((e as Error).message ?? e).slice(0, 300);
-      if (msg !== this.lastError) this.o.log?.('pr feed', String((e as Error).stack ?? e));
+      if (msg !== this.lastError) this.o.log?.warn('pr feed', { detail: String((e as Error).stack ?? e) });
       this.lastError = msg;
     }
     if (JSON.stringify([this.list, this.lastError]) !== before) this.o.onChange?.();
@@ -188,7 +189,7 @@ export class PrFeed {
       this.o.onApprovedGreen?.(p);
     } catch (e) {
       // the signal is not repeated; the failure must still be visible
-      this.o.log?.('pr feed', `approved-green callback failed: ${String((e as Error)?.stack ?? e)}`);
+      this.o.log?.warn('pr feed', { detail: `approved-green callback failed: ${String((e as Error)?.stack ?? e)}` });
     }
   }
 

@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -121,7 +122,7 @@ describe('DiscordAdapter', () => {
       },
       deps: {
         clock,
-        log: (...x) => void logs.push(x),
+        log: recordingLogger(logs),
         download: async (url, dest, o) => {
           downloads.push({ url, dest, max: o?.max });
           fs.writeFileSync(dest, 'data');

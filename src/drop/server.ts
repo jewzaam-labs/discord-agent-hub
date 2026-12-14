@@ -11,6 +11,8 @@ import type { DropConfig } from './config.ts';
 import { signToken, verifyToken } from './tokens.ts';
 import type { TokenClaims } from './tokens.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 import { readJson, writeJsonAtomic } from '../util/store.ts';
 import { isReservedName, sanitizeFileName } from '../util/folder-name.ts';
 
@@ -28,7 +30,7 @@ export interface DropServerOptions {
   /** Where consumed upload-token ids are kept until they expire, so single-use survives a restart. */
   usedFile?: string;
   /** Unexpected (non-HttpError) failures; default no-op. */
-  log?: (...a: unknown[]) => void;
+  log?: Logger;
 }
 
 class HttpError extends Error {
@@ -66,7 +68,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
   const statfs = o.statfs ?? ((p: string) => fs.promises.statfs(p));
   // Session cookies use a key derived from the secret so a cookie can never pass as a token.
   const sessionKey = crypto.createHmac('sha256', o.secret).update('drop-session').digest();
-  const log = o.log ?? (() => {});
+  const log = o.log ?? nullLogger;
   const used = new Map<string, number>(
     Object.entries((o.usedFile && readJson<Record<string, number>>(o.usedFile)) || {}),
   ); // jti -> exp, single-use for upload/put
@@ -88,7 +90,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
     try {
       if (o.usedFile) writeJsonAtomic(o.usedFile, Object.fromEntries(used));
     } catch (e) {
-      log('drop: could not persist used token', e); // the file is stored; the token stays burned for this process
+      log.warn('drop: could not persist used token', { detail: e }); // the file is stored; the token stays burned for this process
     }
   };
   // Counts only requests that passed validation (see receive), and forgets a thread whose window is empty.
@@ -234,7 +236,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
       }
       commit(c); // the file is stored: burn the token before anything that could fail
       await fs.promises.rm(tmp, { force: true }).catch(() => {}); // best-effort; the sweep reaps leftovers
-      log('drop: stored', { kind, thread: c.thread, folder: c.folder, name, size, jti: c.jti });
+      log.info('drop: stored', { kind, thread: c.thread, folder: c.folder, name, size, jti: c.jti });
       return { path: final, size, sha256: digest, name, folder: c.folder };
     } catch (e) {
       release(c);
@@ -388,7 +390,7 @@ export function createDropServer(o: DropServerOptions): http.Server {
         throw new HttpError(401, 'invalid token');
       if (!claim(c)) throw new HttpError(401, 'token already used'); // a read token mints one cookie only
       commit(c);
-      log('drop: session minted', { thread: c.thread, folder: c.folder, jti: c.jti });
+      log.info('drop: session minted', { thread: c.thread, folder: c.folder, jti: c.jti });
       const exp = now() + cfg.sessionTtlMs; // the single-use read token only gates minting; the session lasts sessionTtlMs
       const value = signToken({ op: 'read', thread: c.thread, folder: c.folder, exp, jti: c.jti }, sessionKey);
       const attrs = `HttpOnly; SameSite=Strict${cfg.devInsecureLoopback ? '' : '; Secure'}; Max-Age=${Math.floor((exp - now()) / 1000)}`;
@@ -428,9 +430,15 @@ export function createDropServer(o: DropServerOptions): http.Server {
           const addr = req.socket.remoteAddress ?? '';
           if (status >= 500 || logRefusal(`${status} ${(e as Error).message} ${addr}`)) {
             // pathname only: the query string may carry a token
-            const where = [req.method, new URL(req.url ?? '/', 'http://drop.invalid').pathname, status];
-            if (e instanceof HttpError && status < 500) log('drop: request refused', ...where, e.message, addr);
-            else log('drop: request failed', ...where, addr, e);
+            const where = {
+              method: req.method,
+              path: new URL(req.url ?? '/', 'http://drop.invalid').pathname,
+              status,
+              addr,
+            };
+            if (e instanceof HttpError && status < 500)
+              log.warn('drop: request refused', { ...where, reason: e.message });
+            else log.error('drop: request failed', { ...where, detail: e });
           }
         } catch {
           /* logging must not break the reply */

@@ -1,3 +1,4 @@
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -424,7 +425,7 @@ test('an unexpected failure is logged with method and path only, never query or 
     settings: { host: '127.0.0.1', port: 0 },
     devInsecureLoopback: true,
     publicDir: dir,
-    log: (...a) => logs.push(a),
+    log: recordingLogger(logs),
   });
   const port = (await s2.listen()).port;
   try {
@@ -463,7 +464,7 @@ test('a failure after the stream headers were sent is logged, not silently dropp
     settings: { host: '127.0.0.1', port: 0 },
     devInsecureLoopback: true,
     publicDir: dir,
-    log: (...a) => logs.push(a),
+    log: recordingLogger(logs),
   });
   const port = (await s2.listen()).port;
   try {
