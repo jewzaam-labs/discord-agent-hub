@@ -93,14 +93,17 @@ test('nullLogger drops every level and its child', () => {
   nullLogger.info('nothing');
 });
 
-test('--log-file is opened on the first line, not at construction (a dry run creates no file)', () => {
+test('--log-file is opened at start (a bad path fails it); a dry run only checks the folder and creates nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-log-'));
   try {
-    const f = path.join(dir, 'lazy.log');
-    const log = createLogger({ name: 'a', file: f });
-    assert.ok(!fs.existsSync(f));
-    log.info('first');
-    assert.ok(fs.existsSync(f));
+    const f = path.join(dir, 'eager.log');
+    createLogger({ name: 'a', file: f, dryrun: true });
+    assert.ok(!fs.existsSync(f), 'dry run creates no file');
+    createLogger({ name: 'a', file: f });
+    assert.ok(fs.existsSync(f), 'opened at creation');
+    const missing = path.join(dir, 'no-such-folder', 'x.log');
+    assert.throws(() => createLogger({ name: 'a', file: missing }), /cannot open log file/);
+    assert.throws(() => createLogger({ name: 'a', file: missing, dryrun: true }), /not writable/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -135,7 +138,7 @@ test('--log-file gets an owner-only ACL on Windows, once', () => {
   try {
     const f = path.join(dir, 'w.log');
     const log = createLogger({ name: 'a', file: f });
-    assert.equal(calls.length, 0, 'nothing before the first line');
+    assert.equal(calls.length, 1, 'secured at creation');
     log.info('one');
     log.info('two');
     assert.equal(calls.length, 1);
@@ -149,7 +152,7 @@ test('--log-file gets an owner-only ACL on Windows, once', () => {
   }
 });
 
-test('--log-file: a failing ACL step does not throw into the caller; output falls back to stderr', (t) => {
+test('--log-file: a failing ACL step fails the start with a clear error', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-log-'));
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   delete process.env['HUB_SKIP_ACL'];
@@ -157,16 +160,9 @@ test('--log-file: a failing ACL step does not throw into the caller; output fall
   setAclRunner((() => {
     throw new Error('acl tool missing');
   }) as never);
-  const err = t.mock.method(process.stderr, 'write', () => true);
   try {
-    const log = createLogger({ name: 'a', file: path.join(dir, 'x.log') });
-    log.error('one');
-    log.error('two');
-    const out = err.mock.calls.map((c) => String(c.arguments[0]));
-    assert.ok(out.some((l) => /owner-only/.test(l)));
-    assert.ok(out.some((l) => / ERROR a: one\n$/.test(l)) && out.some((l) => / ERROR a: two\n$/.test(l)));
+    assert.throws(() => createLogger({ name: 'a', file: path.join(dir, 'x.log') }), /cannot open log file.*owner-only/);
   } finally {
-    err.mock.restore();
     Object.defineProperty(process, 'platform', platform);
     process.env['HUB_SKIP_ACL'] = '1';
     setAclRunner(execFileSync);

@@ -35,8 +35,10 @@ export interface LoggerOptions {
   /** --debug: show DEBUG. --quiet: only WARNING and above. Debug wins over quiet. */
   debug?: boolean;
   quiet?: boolean;
-  /** --log-file: all output goes here (appended, owner-only; opened on the first line written) instead of stderr. */
+  /** --log-file: all output goes here (appended, owner-only) instead of stderr. Opened at creation, so a bad path fails the start. */
   file?: string;
+  /** --dryrun: only check that the log file's folder is writable; create nothing. */
+  dryrun?: boolean;
   now?: () => Date;
   write?: (line: string) => void;
 }
@@ -73,7 +75,23 @@ export function createLogger(o: LoggerOptions): Logger {
     }
     fs.writeSync(fd, line);
   };
-  const sink = o.write ?? (o.file ? toFile : (line: string) => void process.stderr.write(line));
+  if (o.file && !o.write) {
+    const file = resolveLogFile(o.file);
+    if (o.dryrun) {
+      try {
+        fs.accessSync(path.dirname(file), fs.constants.W_OK);
+      } catch {
+        throw new Error(`log file ${file}: its folder does not exist or is not writable`);
+      }
+    } else {
+      try {
+        toFile(''); // open (and secure) now: a bad --log-file fails the start instead of falling back to stderr later
+      } catch (e) {
+        throw new Error(`cannot open log file ${file}: ${(e as Error).message}`);
+      }
+    }
+  }
+  const sink = o.write ?? (o.file && !o.dryrun ? toFile : (line: string) => void process.stderr.write(line));
   let warned = false;
   // A failing sink must never throw into the caller (crash handlers log through here): fall back to stderr.
   const write = (line: string): void => {

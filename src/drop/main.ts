@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { loadConfig, loadSecret } from './config.ts';
 import { createDropServer } from './server.ts';
 import { createLogger, installCrashHandlers, takeLogFlag } from '../util/logger.ts';
+import { setStoreWarn } from '../util/store.ts';
 import type { Logger } from '../util/logger.ts';
 
 export interface DropArgs {
@@ -39,6 +40,7 @@ export function main(
   log: Logger = createLogger({ name: 'drop', debug: args.debug, quiet: args.quiet, file: args.logFile }),
   out: (line: string) => void = (l) => console.log(l),
 ): void {
+  setStoreWarn((m, f) => log.child('drop.store').warn(m, f)); // store warnings follow --log-file and --quiet, as in the hub
   const cfg = loadConfig(args.configPath);
   const secret = loadSecret(cfg.secretFile);
   const scheme = cfg.devInsecureLoopback ? 'http' : 'https';
@@ -60,7 +62,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let log = createLogger({ name: 'drop' });
   try {
     const args = parseArgs(process.argv.slice(2));
-    log = createLogger({ name: 'drop', debug: args.debug, quiet: args.quiet, file: args.logFile });
+    log = createLogger({ name: 'drop', debug: args.debug, quiet: args.quiet, file: args.logFile, dryrun: args.dryrun });
     installCrashHandlers(log);
     main(args, log);
   } catch (e) {
