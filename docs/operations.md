@@ -28,7 +28,17 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 `node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a sign-in lockout, resets the per-hour request counters and reserves a slot so the next request is accepted even while other requests are open; `!signout-all` ends all board sessions (open event streams close at once).
 
-Flags: `--config-dir <dir>` (config folder, default `%APPDATA%discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it).
+Flags: `--config-dir <dir>` (config folder, default `%APPDATA%discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), plus the logging flags below.
+
+### Logging flags (hub and drop)
+
+Both processes log one line per event to stderr: `<ISO timestamp> <LEVEL> <logger name>: <message> key=value ...` (levels DEBUG, INFO, WARNING, ERROR, CRITICAL; logger names `hub`, `hub.runner`, `hub.discord`, `hub.web`, `drop`, ...).
+
+- `--debug`: show DEBUG. `--quiet` / `-q`: only WARNING and above. `--debug` wins over `--quiet`.
+- `--log-file <path>`: write all log output to this file instead of stderr (appended, owner-only, `~` expanded, made absolute).
+- `--dryrun`: read and validate the configuration (and, for the hub, the Discord token file), print `[DRYRUN] ...` and exit 0 without listening, creating folders or writing state. The daemon has no other side effects to preview.
+- A crash (uncaught exception or unhandled rejection) is logged with its stack at CRITICAL/ERROR, the hub shuts down, and the process exits 1.
+- Runner, drop and Discord up/down transitions are logged once per change (`runner down`, `runner up`, ...); a failing runner probe also logs its error, at most once a minute per distinct failure.
 
 ### Board uploads
 
@@ -40,7 +50,7 @@ Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle 
 
 ## Run the drop endpoint (Pi)
 
-`node src/drop/main.ts [drop.json]` with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. The board uploads with a Bearer token from the hub, so it needs no cookie. The cookie-based list and download routes are not used by the board; only they need the board and the Pi on the same registrable domain (SameSite=Strict).
+`node src/drop/main.ts [drop.json] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]` (see [Logging flags](#logging-flags-hub-and-drop)) with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. The board uploads with a Bearer token from the hub, so it needs no cookie. The cookie-based list and download routes are not used by the board; only they need the board and the Pi on the same registrable domain (SameSite=Strict).
 
 The board's large-file upload sends no sha256: the drop hashes the stream while receiving and returns the digest (the single-use, origin-bound, size-bound token still gates the upload; the hub's own `put` tokens carry the hash and the drop verifies it).
 

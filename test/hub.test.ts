@@ -93,6 +93,27 @@ test('health: runner reachability after start, drop flag from its probe', async 
   assert.equal(h.hub.snapshot().health.runner, true);
 });
 
+test('health transitions are logged once per edge: runner, drop, discord', async (t) => {
+  let dropUp = true;
+  const h = makeHub({
+    settings: { drop: { url: 'http://127.0.0.1:9', secretFile: 'x' } },
+    hub: { deps: { dropHealth: async () => dropUp } },
+  });
+  t.after(h.cleanup);
+  h.runner.healthy = false;
+  await h.hub.start();
+  await h.settle();
+  const edges = () => h.logs.map((l) => String(l[0])).filter((m) => /^(runner|drop|discord) (up|down)$/.test(m));
+  assert.deepEqual(edges(), ['runner up', 'drop up']); // the event stream opened
+  h.hub.setDiscordUp(true);
+  h.hub.setDiscordUp(true);
+  h.runner.healthy = true;
+  dropUp = false;
+  h.clock.advance(61_000);
+  await h.settle();
+  assert.deepEqual(edges(), ['runner up', 'drop up', 'discord up', 'drop down']);
+});
+
 test('main: plain text gets the hint, thread-only commands say so, allowed commands work', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);

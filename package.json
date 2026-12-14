@@ -11,12 +11,14 @@
   "scripts": {
     "check:discord": "node src/tools/check-discord.ts",
     "test": "node --test \"test/**/*.test.ts\"",
+    "lint": "oxlint --deny-warnings src test testkit",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "oxlint": "1.95.0",
     "prettier": "3.10.1",
     "typescript": "7.0.2"
   },

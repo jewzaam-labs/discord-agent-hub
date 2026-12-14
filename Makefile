@@ -1,9 +1,9 @@
 # Quality gate for a TypeScript-on-Node project. Node runs .ts directly (type stripping); tsc only type-checks.
-.PHONY: check help install install-dev format test-unit test-coverage test-format test-typecheck clean
+.PHONY: check help install install-dev format test-lint test-unit test-coverage test-format test-typecheck clean
 
 NPM ?= npm
 
-check: test-format test-typecheck test-coverage  ## Run full quality gate (default)
+check: test-format test-lint test-typecheck test-coverage  ## Run full quality gate (default)
 
 .DEFAULT_GOAL := check
 
@@ -22,6 +22,9 @@ format: install  ## Rewrite sources with prettier
 
 test-format: install  ## Check formatting
 	$(NPM) run --silent format:check
+
+test-lint: install  ## Lint with oxlint
+	$(NPM) run --silent lint
 
 test-typecheck: install  ## Type check with tsc
 	$(NPM) run --silent typecheck
