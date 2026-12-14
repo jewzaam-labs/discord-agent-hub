@@ -164,7 +164,7 @@ export async function start(
           warn: (msg) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)),
         }),
       auth,
-      log,
+      log: log.child('hub.service'),
       dropSecret,
       configDir: dir,
     });
@@ -232,7 +232,7 @@ async function cli(): Promise<void> {
   let svc: Awaited<ReturnType<typeof start>>;
   try {
     const args = parseArgs(process.argv.slice(2));
-    log = createLogger({ name: 'hub', debug: args.debug, quiet: args.quiet, file: args.logFile });
+    log = createLogger({ name: 'hub', debug: args.debug, quiet: args.quiet, file: args.logFile, dryrun: args.dryrun });
     if (args.dryrun) return dryRun(args);
     svc = await start(args, { log });
   } catch (e) {
