@@ -359,7 +359,12 @@ export function createServer(o: ServerOptions) {
     res.setHeader('X-Frame-Options', 'DENY');
     if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
     res.on('finish', () => {
-      if ([401, 403, 429].includes(res.statusCode) && logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`))
+      // every refusal is logged (the log is the operator's view); repeats per status and address are gated
+      if (
+        res.statusCode >= 400 &&
+        res.statusCode < 500 &&
+        logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`)
+      )
         o.log?.(
           'web refused',
           res.statusCode,
