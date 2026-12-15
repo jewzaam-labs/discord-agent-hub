@@ -50,6 +50,7 @@ const hub: HubApi = {
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
+  newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready' }),
 };
 
 let dropOn = true;
@@ -552,6 +553,17 @@ test('read: validates thread and message, force defaults to false', async () => 
   assert.equal((await post('/api/read', { threadId: 't1' }, session)).status, 400);
   assert.equal((await post('/api/read', { threadId: 't1', upTo: 'a'.repeat(65) }, session)).status, 400);
   assert.equal((await post('/api/read', { threadId: 't1', upTo: 'm1', force: 'yes' }, session)).status, 400);
+});
+
+test('/api/new: creates a thread from a title; empty or oversized titles are refused', async () => {
+  const session = await signIn();
+  calls.length = 0;
+  const r = await post('/api/new', { title: 'research x' }, session);
+  assert.equal(r.status, 200);
+  assert.deepEqual(calls, ['new:research x']);
+  assert.equal((await post('/api/new', { title: '  ' }, session)).status, 400);
+  assert.equal((await post('/api/new', { title: 'x'.repeat(101) }, session)).status, 400);
+  assert.equal((await post('/api/new', {}, session)).status, 400);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {

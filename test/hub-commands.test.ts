@@ -44,6 +44,23 @@ test('!new: title, folder under the source root, unknown folder stays in the tit
   );
 });
 
+test('board "+" creates a thread without a message in Main; the new thread is unread until opened', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const r = await h.hub.newThreadFromBoard('from the board');
+  assert.equal(r.ok, true);
+  assert.match(r.text, /^<#101> is ready/);
+  assert.deepEqual(h.chat.threads, [{ id: '101', title: 'from the board' }]);
+  assert.deepEqual(h.hub.history('main'), []);
+  assert.equal(h.chat.said.length, 0); // nothing posted to Discord either
+  assert.deepEqual(h.hub.snapshot().unread, { '101': 1 });
+  assert.equal(h.hub.history('101')[0]!.role, 'system');
+  h.chat.failCreate = new Error('Missing Permissions');
+  const bad = await h.hub.newThreadFromBoard('nope');
+  assert.equal(bad.ok, false);
+  assert.match(bad.text, /^!new failed/);
+});
+
 test('!new strips control characters and long titles, and works from inside a thread', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
@@ -466,6 +483,7 @@ test('command text and results are recorded in the board chat', async (t) => {
   assert.deepEqual(
     hist.map((m) => [m.role, m.text, m.origin]),
     [
+      ['system', 'Thread created. Your first message starts the session.', undefined], // makes a new thread unread
       ['user', '!todo x', 'web'],
       ['system', 'To-do #1 added.', undefined],
     ],

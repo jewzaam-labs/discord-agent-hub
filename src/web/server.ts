@@ -319,6 +319,11 @@ data: ${JSON.stringify(e.prefs)}
       // delivered=false: nothing reached the session (the upload handles stay valid), so the board keeps the draft
       return send(res, 200, { ok: true, delivered: !(result.kind === 'text' && result.failed), result });
     }
+    if (p === '/api/new') {
+      const title = str(b.title, 100);
+      if (!title.trim()) throw new HttpError(400, 'invalid title');
+      return send(res, 200, await hub.newThreadFromBoard(title));
+    }
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);
       const a = b.answers;

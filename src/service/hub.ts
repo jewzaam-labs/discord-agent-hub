@@ -1020,6 +1020,11 @@ export class Hub implements HubApi {
     return true;
   }
 
+  async newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string }> {
+    const text = await this.newThread(title);
+    return { ok: !text.startsWith('!new failed'), text };
+  }
+
   /** Publishes the board state to subscribers once per tick, however many changes happened. */
   publish(): void {
     if (this.publishQueued) return;
@@ -1456,6 +1461,12 @@ export class Hub implements HubApi {
     }
     const m = this.register(id, title, cwd ? { cwd } : {});
     if (!m) return '!new failed: the chat service returned an unusable thread id.';
+    // board only (not posted to Discord): makes the new thread unread until it is opened
+    this.addChat({
+      threadId: id,
+      role: 'system',
+      text: `Thread created${cwd ? ` (working folder ${cwd})` : ''}. Your first message starts the session.`,
+    });
     if (startText) {
       try {
         await this.toSession(m, startText, { typing: true });

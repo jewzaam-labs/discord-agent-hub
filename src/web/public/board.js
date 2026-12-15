@@ -373,9 +373,9 @@ function renderSide() {
   const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
   const mb = h('div', 'minw0 sp');
   const mm = h('div', 'm');
-  mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd));
-  mb.append(h('div', 'n' + (unreadOf('main') ? ' unr' : ''), 'Main'), mm);
-  mr.append(h('span', 'hd', '#'), mb, unreadBadge('main'));
+  mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), unreadBadge('main'));
+  mb.append(h('div', 'n', 'Main'), mm);
+  mr.append(h('span', 'hd', '#'), mb);
   on(mr, 'click', () => select('main'));
   frag.append(mr);
   const g = groupSessions(state.sessions);
@@ -405,13 +405,11 @@ const reading = () => document.visibilityState === 'visible' && hold !== sel;
 const unreadOf = (id) => (id === sel && reading() ? 0 : (state.unread && state.unread[id]) || 0);
 function unreadBadge(id) {
   const n = unreadOf(id);
-  const b = h('span', 'ub' + (n ? '' : ' hidden'), String(n));
-  b.title = n + ' unread';
-  return b;
+  return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
 function sessionRow(s) {
   const r = h('div', 's ' + s.state + (sel === s.id ? ' sel' : ''));
-  const body = h('div', 'minw0');
+  const body = h('div', 'minw0 sp');
   const m = h('div', 'm');
   const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
   ml.title = 'Model and context use';
@@ -420,8 +418,11 @@ function sessionRow(s) {
   if (s.todoCount) m.append(tag('☑ ' + s.todoCount));
   if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
-  body.append(h('div', 'n' + (unreadOf(s.id) ? ' unr' : ''), threadName(s.id)), m);
-  r.append(h('span', 'dot ' + s.state), body, unreadBadge(s.id));
+  m.append(unreadBadge(s.id));
+  const n = h('div', 'n', threadName(s.id));
+  n.title = threadName(s.id);
+  body.append(n, m);
+  r.append(h('span', 'dot ' + s.state), body);
   on(r, 'click', () => select(s.id));
   return r;
 }
@@ -1150,16 +1151,17 @@ function newThread() {
   const inp = h('input');
   inp.type = 'text';
   inp.placeholder = 'Thread title';
-  inp.maxLength = 90;
+  inp.maxLength = 100; // Discord's limit for a thread name
   const go = async () => {
     const title = inp.value.trim();
     if (!title || !state) return;
     box.replaceChildren();
     pendingNew = new Set(state.sessions.map((x) => x.id));
-    const r = await post('/api/send', { threadId: 'main', text: '!new ' + title });
-    if (!r.ok || (r.data && r.data.delivered === false)) {
+    // nothing is posted in Main: the new thread shows up in the list, unread
+    const r = await post('/api/new', { title });
+    if (!r.ok || !r.data.ok) {
       pendingNew = null;
-      localMsg('main', 'New thread failed: ' + (r.ok ? 'not delivered' : errText(r)));
+      localMsg('main', 'New thread failed: ' + (r.ok ? r.data.text : errText(r)));
     } else setTimeout(() => (pendingNew = null), 30000);
   };
   on(inp, 'keydown', (e) => {
@@ -1202,7 +1204,16 @@ function profileMenu() {
     row.append(paintModel(h('span', '', k), k), inp, reset);
     menu.append(row);
   }
-  menu.append(on(h('button', 'btn dng so', 'Sign out'), 'click', signOut));
+  // two clicks: the first only arms the button for 4 seconds, so a stray click does not sign out
+  const so = h('button', 'btn dng so', 'Sign out');
+  let armed = 0;
+  on(so, 'click', (e) => {
+    e.stopPropagation();
+    if (armed) return signOut();
+    so.textContent = 'Click again to sign out';
+    armed = setTimeout(() => ((armed = 0), (so.textContent = 'Sign out')), 4000);
+  });
+  menu.append(so);
 }
 on($('newb'), 'click', newThread);
 on($('me'), 'click', (e) => (e.stopPropagation(), profileMenu()));
