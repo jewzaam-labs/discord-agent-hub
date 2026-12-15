@@ -328,6 +328,17 @@ test('reopen: a closed thread comes back with its history and resumes the same C
   await say(h, id, '!close');
   assert.equal((await h.hub.reopen(id)).ok, true);
   assert.equal((await h.hub.reopen(id)).ok, false, 'an open thread cannot be reopened');
+  // closed again before any message after the reopen: history and the resumable id survive
+  await say(h, id, '!close');
+  assert.ok(h.hub.history(id).some((m) => m.text === 'go'));
+  assert.deepEqual(
+    h.hub.snapshot().closed.map((c) => c.id),
+    [id],
+  );
+  assert.equal((await h.hub.reopen(id)).ok, true);
+  h.runner.puts.length = 0;
+  await say(h, id, 'third');
+  assert.equal(h.runner.puts[0]!.body.sessionId, claude);
 });
 
 test('reopen: a message in a closed thread (Discord unarchives it) reopens it; a never-started thread stays closed', async (t) => {

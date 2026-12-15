@@ -1685,9 +1685,10 @@ export class Hub implements HubApi {
         );
       }
     }
-    // a session that ever ran (and not a review, whose checkout is deleted) can be resumed by a reopen
+    // a session that ever ran (and not a review, whose checkout is deleted) can be resumed by a reopen;
+    // a reopened thread closed again before its next message has no runner session yet but still holds the id
     const s = this.mirror.get(id);
-    const sessionId = !meta.review && s?.lastActivityAt ? s.sessionId : undefined;
+    const sessionId = meta.review ? undefined : s?.lastActivityAt ? s.sessionId : meta.sessionId;
     this.forget(meta, !!sessionId);
     if (sessionId) meta.sessionId = sessionId;
     this.store.save();
