@@ -23,13 +23,13 @@ test('review checkouts: removed on !close and on re-run, never outside quarantin
   const h2 = makeHub({
     dir: h.dir,
     hub: {
-      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40), base: 'main' }) },
+      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40) }) },
     },
   });
   t.after(h2.cleanup);
-  await say(h2, 'main', '!review https://github.com/o/r/pull/7');
+  await say(h2, 'main', '!review https://github.com/o/r/tree/b7');
   assert.ok(fs.existsSync(dirs[0]!));
-  await say(h2, 'main', '!review https://github.com/o/r/pull/7');
+  await say(h2, 'main', '!review https://github.com/o/r/tree/b7');
   assert.ok(!fs.existsSync(dirs[0]!), 're-run removes the replaced checkout');
   assert.ok(fs.existsSync(dirs[1]!));
   await say(h2, '101', '!close');
@@ -73,20 +73,20 @@ test('!review re-run: a failing start keeps the previous checkout, a later succe
   const h2 = makeHub({
     dir: h.dir,
     hub: {
-      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40), base: 'main' }) },
+      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40) }) },
     },
   });
   t.after(h2.cleanup);
-  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  await say(h2, 'main', '!review https://github.com/o/r/tree/b9');
   const threads = (h2.hub as unknown as { store: { state: { threads: Record<string, { cwd: string }> } } }).store.state
     .threads;
   h2.runner.failNext('putSession', 500);
-  const r = await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  const r = await say(h2, 'main', '!review https://github.com/o/r/tree/b9');
   assert.match(JSON.stringify(r), /could not be started/);
   assert.equal(threads['101']!.cwd, dirs[0], 'previous cwd restored');
   assert.ok(fs.existsSync(dirs[0]!), 'previous checkout kept');
   assert.ok(!fs.existsSync(dirs[1]!), 'unused new checkout removed');
-  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  await say(h2, 'main', '!review https://github.com/o/r/tree/b9');
   assert.equal(threads['101']!.cwd, dirs[2]);
   assert.ok(!fs.existsSync(dirs[0]!), 'previous checkout removed after the switch');
 });
@@ -104,15 +104,15 @@ test('!review re-run: a failed start after a successful put re-points the runner
   const h2 = makeHub({
     dir: h.dir,
     hub: {
-      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40), base: 'main' }) },
+      deps: { checkout: async () => ({ ok: true as const, path: dirs[n++]!, sha: 'a'.repeat(40) }) },
     },
   });
   t.after(h2.cleanup);
-  await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  await say(h2, 'main', '!review https://github.com/o/r/tree/b9');
   const hub = h2.hub as unknown as { needPut: Set<string> };
   assert.ok(!hub.needPut.has('101'));
   h2.runner.failNext('send', 500); // putSession succeeds on the new cwd, then the start fails
-  const r = await say(h2, 'main', '!review https://github.com/o/r/pull/9');
+  const r = await say(h2, 'main', '!review https://github.com/o/r/tree/b9');
   assert.match(JSON.stringify(r), /could not be started/);
   assert.ok(hub.needPut.has('101'), 'put pending for the restored cwd');
   await say(h2, '101', 'hello');

@@ -384,7 +384,7 @@ test('PR urls in a final reply register the authoring thread; review threads do 
   const h = await started(t, {
     hub: {
       prFeed: feed as never,
-      deps: { checkout: async () => ({ ok: true, path: '/co', sha: 'a'.repeat(40), base: 'main' }) },
+      deps: { checkout: async () => ({ ok: true, path: '/co', sha: 'a'.repeat(40) }) },
     },
   });
   const id = await h.thread('author');
@@ -392,7 +392,7 @@ test('PR urls in a final reply register the authoring thread; review threads do 
   await final(h, id, 'unrelated https://github.com/x/y/pull/9');
   const rv = await h.hub.incoming({
     threadId: 'main',
-    text: '!review https://github.com/o/r/pull/6',
+    text: '!review https://github.com/o/r/tree/b6',
     origin: 'discord',
   });
   const rid = /<#(\d+)>/.exec((rv as { text: string }).text)![1]!;

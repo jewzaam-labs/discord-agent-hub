@@ -59,29 +59,14 @@ test('reviewKey, threadTitle, startMessage', () => {
   assert.deepEqual([reviewKey(pr), reviewKey(tree), reviewKey(repo)], ['o/r/pull/3', 'o/r/tree/dev', 'o/r']);
   assert.equal(threadTitle(pr), 'review: o/r/pull/3');
   assert.equal(threadTitle({ ...repo, repo: 'x'.repeat(200) }).length, 100);
-  assert.equal(startMessage(pr, 'origin/main'), '/jewzaam-reviews:review 3 --base origin/main focus on auth');
-  assert.equal(startMessage(repo, 'ignored'), '/jewzaam-reviews:review');
-  assert.equal(startMessage(parseReviewArg('https://github.com/o/r extra')!, ''), '/jewzaam-reviews:review extra');
+  assert.equal(startMessage(repo), '/jewzaam-reviews:review');
+  assert.equal(startMessage(parseReviewArg('https://github.com/o/r extra')!), '/jewzaam-reviews:review extra');
 });
 
-test('postMessage: PR variant posts with the poster; repo variant posts nothing', () => {
-  const o = { scriptsDir: 'C:/s', poster: 'C:/p/post-review.py' };
-  const pr = parseReviewArg('https://github.com/o/r/pull/3 narrow to critical')!;
-  const m = postMessage(pr, { ...o, sha: SHA, onBehalfOf: 'jewzaam' });
-  assert.ok(
-    m.includes(
-      `python "C:/p/post-review.py" --pr https://github.com/o/r/pull/3 --commit ${SHA} --on-behalf-of jewzaam --submit`,
-    ),
-  );
-  assert.ok(m.includes('-Label o-r-pull-3') && m.includes('pack-findings.ps1') && m.includes('[[file:<path>]]'));
-  assert.ok(m.includes('narrow to critical'));
-  assert.ok(!postMessage(pr, o).includes('--commit'));
-  assert.ok(
-    !postMessage(pr, o).includes('--on-behalf-of'),
-    'no githubUser configured: posted as the gh account itself',
-  );
-  const repo = postMessage(parseReviewArg('https://github.com/o/r')!, o);
-  assert.ok(repo.includes('whole-repo review') && !repo.includes('post-review.py') && repo.includes('-Label o-r'));
+test('postMessage: whole-repo delivery, nothing posted to GitHub', () => {
+  const m = postMessage(parseReviewArg('https://github.com/o/r extra words')!, { scriptsDir: 'C:/s' });
+  assert.ok(m.includes('whole-repo review') && !m.includes('post-review.py') && m.includes('-Label o-r'));
+  assert.ok(m.includes('pack-findings.ps1') && m.includes('[[file:<path>]]') && m.includes('extra words'));
 });
 
 test('stripAgentConfig: removes the auto-loaded files at any depth, case-insensitively, keeps .git and normal files', () => {
@@ -117,7 +102,7 @@ test('stripAgentConfig: removes the auto-loaded files at any depth, case-insensi
 });
 
 // A scripted gh/git: `gh repo clone` creates the destination with planted agent config, as a hostile repo would.
-function fake(o: { prJson?: string; ghCode?: number; failAt?: string; head?: string; defaultBranch?: string } = {}) {
+function fake(o: { failAt?: string; head?: string; defaultBranch?: string } = {}) {
   const calls: { cmd: string; args: string[] }[] = [];
   const run: Run = async (cmd, args, ro) => {
     calls.push({ cmd, args });
@@ -125,8 +110,6 @@ function fake(o: { prJson?: string; ghCode?: number; failAt?: string; head?: str
     const res = (stdout = '', code = 0, stderr = '') => ({ code, stdout, stderr, timedOut: false });
     if (o.failAt && line.includes(o.failAt)) return res('', 1, 'fatal: nope\nsecond line');
     assert.ok((ro?.timeoutMs ?? 0) > 0, `timeout on: ${line}`);
-    if (cmd === 'gh' && args[0] === 'pr')
-      return o.prJson !== undefined ? res(o.prJson) : res(JSON.stringify({ baseRefName: 'main', headRefOid: SHA }));
     if (cmd === 'gh' && args[0] === 'repo' && args[1] === 'view') return res((o.defaultBranch ?? 'trunk') + '\n');
     if (cmd === 'gh' && args[1] === 'clone') {
       const dest = args[3]!;
@@ -144,32 +127,36 @@ function fake(o: { prJson?: string; ghCode?: number; failAt?: string; head?: str
 }
 const files = (d: string) => fs.readdirSync(d).sort();
 
-test('checkout: PR url fetches the PR head, strips agent config, returns sha and base', async () => {
+test('checkout: tree url clones, strips agent config, returns the head sha', async () => {
   const f = fake();
   const root = path.join(tmp, 'q1');
-  const r = await checkout('https://github.com/other/proj/pull/9', { quarantineRoot: root, run: f.run });
+  const r = await checkout('https://github.com/other/proj/tree/dev', { quarantineRoot: root, run: f.run });
   assert.ok(r.ok);
   assert.equal(r.sha, SHA);
-  assert.equal(r.base, 'main');
   assert.equal(path.dirname(r.path), root);
   assert.match(path.basename(r.path), /^hub-review-proj-[0-9a-f]{8}$/);
   assert.deepEqual(files(r.path), ['.git', 'src']);
   assert.deepEqual(files(path.join(r.path, 'src')), ['app.ts']);
   const cmds = f.calls.map((c) => [c.cmd, ...c.args].join(' '));
-  assert.ok(cmds[0]!.startsWith('gh pr view https://github.com/other/proj/pull/9 --json baseRefName,headRefOid'));
   assert.ok(
-    cmds[1]!.startsWith('gh repo clone other/proj ') &&
-      cmds[1]!.includes('--filter=blob:none') &&
-      cmds[1]!.includes('--no-checkout'),
+    cmds[0]!.startsWith('gh repo clone other/proj ') &&
+      cmds[0]!.includes('--filter=blob:none') &&
+      cmds[0]!.includes('--no-checkout'),
   );
-  assert.ok(cmds.some((c) => c.includes('fetch --quiet origin pull/9/head')));
-  assert.ok(cmds.some((c) => c.includes('checkout --quiet --detach FETCH_HEAD')));
+  assert.ok(cmds.some((c) => c.includes('checkout --quiet --detach origin/dev')));
 });
 
-test('checkout: repo url uses the default branch, tree url its branch; base is empty', async () => {
+test('checkout: a PR url is refused without touching gh', async () => {
+  const f = fake();
+  const r = await checkout('https://github.com/o/r/pull/9', { quarantineRoot: path.join(tmp, 'q5'), run: f.run });
+  assert.ok(!r.ok && /not checked out/.test(r.error));
+  assert.equal(f.calls.length, 0);
+});
+
+test('checkout: repo url uses the default branch, tree url its branch', async () => {
   const f = fake({ defaultBranch: 'trunk' });
   const r = await checkout('https://github.com/o/r', { quarantineRoot: path.join(tmp, 'q2'), run: f.run });
-  assert.ok(r.ok && r.base === '');
+  assert.ok(r.ok);
   assert.ok(f.calls.some((c) => c.args.includes('origin/trunk')));
   const g = fake();
   const t = await checkout('https://github.com/o/r/tree/feat/x', { quarantineRoot: path.join(tmp, 'q2'), run: g.run });
@@ -188,25 +175,17 @@ test('checkout: failures clean up and report short errors', async () => {
   assert.match(e(await bad('https://github.com/o/r/tree/-x')), /branch name/);
   assert.match(e(await bad('https://github.com/o/r/tree/a..b')), /branch name/);
   assert.match(e(await bad('https://github.com/o/r/tree/a;rm')), /branch name/);
-  assert.match(
-    e(await bad('https://github.com/o/r/pull/1', fake({ failAt: 'pr view' }))),
-    /gh could not read the PR: fatal: nope$/,
-  );
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ prJson: 'garbage' }))), /unreadable/);
-  assert.match(
-    e(await bad('https://github.com/o/r/pull/1', fake({ prJson: '{"baseRefName":"main","headRefOid":"zz"}' }))),
-    /no PR head/,
-  );
   assert.match(e(await bad('https://github.com/o/r', fake({ failAt: 'repo view' }))), /could not read the repository/);
   assert.match(
-    e(await bad('https://github.com/o/r/pull/1', fake({ failAt: 'repo clone' }))),
+    e(await bad('https://github.com/o/r/tree/b', fake({ failAt: 'repo clone' }))),
     /cannot clone o\/r: fatal: nope$/,
   );
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ failAt: 'fetch' }))), /cannot fetch PR 1/);
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ failAt: '--detach' }))), /cannot check out PR 1/);
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ failAt: 'rev-parse' }))), /cannot resolve/);
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ head: '2'.repeat(40) }))), /moved/);
-  assert.match(e(await bad('https://github.com/o/r/pull/1', fake({ head: 'short' }))), /cannot resolve/);
+  assert.match(
+    e(await bad('https://github.com/o/r/tree/b', fake({ failAt: '--detach' }))),
+    /cannot check out branch b/,
+  );
+  assert.match(e(await bad('https://github.com/o/r/tree/b', fake({ failAt: 'rev-parse' }))), /cannot resolve/);
+  assert.match(e(await bad('https://github.com/o/r/tree/b', fake({ head: 'short' }))), /cannot resolve/);
   assert.deepEqual(dirs(), [], 'no leftover checkouts after failures');
 });
 
@@ -229,16 +208,6 @@ test('run: captures output, exit code, spawn errors; a timeout kills the child',
   assert.ok(Date.now() - t0 < 15_000);
   const cwd = await run(process.execPath, ['-e', 'console.log(process.cwd())'], { cwd: tmp, timeoutMs: 20_000 });
   assert.equal(fs.realpathSync(cwd.stdout.trim()), fs.realpathSync(tmp));
-});
-
-test('checkout: an unsafe base branch from gh is refused', async () => {
-  const root = path.join(tmp, 'q4');
-  for (const base of ['-x', '--upload-pack=x', 'a..b', 'a;rm', '']) {
-    const f = fake({ prJson: JSON.stringify({ baseRefName: base, headRefOid: SHA }) });
-    const r = await checkout('https://github.com/o/r/pull/1', { quarantineRoot: root, run: f.run });
-    assert.equal(r.ok, false, base);
-    assert.ok(!f.calls.some((c) => c.args.includes('clone')), base);
-  }
 });
 
 test('AGENT_AUTOLOAD covers the files Claude Code auto-loads', () => {

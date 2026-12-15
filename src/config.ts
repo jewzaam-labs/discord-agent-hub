@@ -208,7 +208,7 @@ export function loadSettings(
   const prOwners = (po as string[] | undefined) ?? [githubUser, agentUser].filter((x): x is string => !!x);
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
-    (['reviewScriptsDir', 'claudePluginsFile', 'memoryScript', 'registryScript'] as const)
+    (['reviewScriptsDir', 'memoryScript', 'registryScript'] as const)
       .map((k) => [k, optPath(root, k, k)] as const)
       .filter(([, v]) => v !== undefined),
   );
