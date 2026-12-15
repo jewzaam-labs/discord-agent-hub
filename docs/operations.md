@@ -39,7 +39,7 @@ The board is HTTPS only. On a tailnet without public certificates, issue one fro
 3. Install `ca.crt` as a trusted root on every device that opens the board (Windows: Trusted Root Certification Authorities; iPhone: install the profile, then enable full trust in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Encryption & credentials > Install a certificate > CA certificate). Not verified on every platform here.
 4. Restart the hub and open `https://<tailnet DNS name>:<board.port>`.
 
-`ca.key` signs anything a device that trusts `ca.crt` will accept: it never leaves the hub machine.
+The CA is limited (critical name constraints) to names under the board name's parent domain and the given IPs, valid 5 years; `ca.key` still never leaves the hub machine. A CA made by an earlier version of the script has no constraints: the script refuses to reuse it; delete `ca.crt` and `ca.key`, re-run, and replace the trusted CA on each device.
 
 ### Logging flags (hub and drop)
 

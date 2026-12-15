@@ -16,12 +16,23 @@ umask 077
 mkdir -p "$dir"
 cd "$dir"
 
+# The CA may only sign names under the board's parent domain and the given IPs (critical nameConstraints), so a leaked
+# ca.key cannot impersonate any other site to the devices that trust it.
+parent=${name#*.}
+[ "$parent" != "$name" ] || { echo "dns-name must have a parent domain (e.g. host.example.ts.net)" >&2; exit 2; }
+nc="permitted;DNS:.$parent"
+for ip in "$@"; do nc="$nc,permitted;IP:$ip/255.255.255.255"; done
+if [ -f ca.crt ] && ! openssl x509 -in ca.crt -noout -ext nameConstraints 2>/dev/null | grep -q "DNS:.$parent"; then
+  echo "The existing CA in $dir is not constrained to .$parent: delete ca.crt and ca.key, re-run, and replace the CA trusted on each device." >&2
+  exit 1
+fi
 if [ ! -f ca.key ] || [ ! -f ca.crt ]; then
-  # 10 years: the CA only signs this board's certificate and stays on this machine.
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  # 5 years: the CA only signs this board's certificate and stays on this machine.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
     -subj "/CN=discord-agent-hub local CA" -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt 2>/dev/null
-  echo "Created a new CA: install $dir/ca.crt as a trusted root on each device that opens the board."
+    -addext "keyUsage=critical,keyCertSign,cRLSign" -addext "nameConstraints=critical,$nc" \
+    -keyout ca.key -out ca.crt 2>/dev/null
+  echo "Created a new CA (limited to .$parent and the given IPs): install $dir/ca.crt as a trusted root on each device that opens the board."
 fi
 
 san="DNS:$name"
