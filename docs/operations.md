@@ -44,6 +44,12 @@ Both processes log one line per event to stderr: `<ISO timestamp> <LEVEL> <logge
 
 Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle is single-use: it is consumed when the message is sent, and the file stays so the session can read it later. A file whose handle is evicted unused (more than 2000 outstanding handles) is deleted. The browser sends a file through the hub up to 19 MiB. Above that it gzips the file and uses the hub if the result fits; otherwise it uploads straight to the drop with a short-lived token (an error says so when no drop is configured). At hub start, entries in every `hub-*` directory directly under `quarantineRoot` (uploads, review checkouts, Discord attachments) untouched for more than 30 days are removed, and so are directories left empty and old; the working folder of an open thread (a review checkout) is never touched.
 
+### Board read state and settings
+
+The hub keeps the owner's board settings (chat width, model colours) and read markers in `prefs` inside `<stateDir>/hub.json` (same atomic, owner-only, debounced write as the rest of the state), so they follow the owner across browsers and sign-ins. The browser's localStorage is only a cache; a hub with no saved settings adopts the first browser's. Routes (all need a session; POSTs check the origin): `GET /api/prefs`, `POST /api/prefs` (`{width?, colors?}`, known keys only, colours `#rrggbb`), `POST /api/read` (`{threadId, upTo, force?}`; `upTo` is a message id or null for nothing read; markers only move forward unless `force`). Changes are pushed to every open board as the SSE event `prefs`; unread counts are `unread` in the board state.
+
+Rule: a thread is read while it is open in a visible tab, up to its last message (not when held with "Mark unread from here" on a message, until the owner leaves the thread). Only assistant, question and system messages can be unread. Opening a thread with unread messages puts a "New" line above the first one and scrolls to it. A thread never opened has everything unread. Read markers are board-only: no Discord command. A marker is dropped when its thread closes.
+
 ### Review checkouts
 
 `!review` clones into `<quarantineRoot>/hub-review-<repo>-<id>/`. The checkout is deleted when its thread is closed (`!close`) or forgotten (thread deleted in Discord), and when a re-run of the same review replaces it. Only direct children of `quarantineRoot` named `hub-review-*` are ever deleted. They are covered by the same 30-day start-up sweep unless an open thread still uses them.

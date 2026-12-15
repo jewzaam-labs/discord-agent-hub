@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { validateSettings } from './public/settings.js';
 import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
@@ -47,6 +48,7 @@ const STATIC: Record<string, [string, string]> = {
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
+  '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
 };
 
 const ID = /^[\w-]{1,64}$/;
@@ -158,6 +160,11 @@ export function createServer(o: ServerOptions) {
     const emit = (e: HubEvent) => {
       if (e.type === 'state') write(`event: state\ndata: ${JSON.stringify(e.state)}\n\n`);
       else if (e.type === 'chat') write(`event: chat\ndata: ${JSON.stringify(e.message)}\n\n`);
+      else if (e.type === 'prefs')
+        write(`event: prefs
+data: ${JSON.stringify(e.prefs)}
+
+`);
       else write(`event: typing\ndata: ${JSON.stringify({ threadId: e.threadId, on: e.on })}\n\n`);
     };
     const unsub = hub.subscribe(emit);
@@ -181,6 +188,7 @@ export function createServer(o: ServerOptions) {
     }
     req.on('close', stop);
     emit({ type: 'state', state: hub.snapshot() });
+    emit({ type: 'prefs', prefs: hub.prefs() });
   }
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -266,6 +274,7 @@ export function createServer(o: ServerOptions) {
     if (method === 'GET') {
       if (p === '/api/me') return send(res, 200, { ok: true });
       if (p === '/api/state') return send(res, 200, hub.snapshot());
+      if (p === '/api/prefs') return send(res, 200, hub.prefs());
       if (p === '/api/events') return events(req, res, token);
       const m = /^\/api\/chat\/([^/]+)$/.exec(p);
       if (m) return send(res, 200, hub.history(await requireThread(decodeSegment(m[1]!))));
@@ -318,6 +327,19 @@ export function createServer(o: ServerOptions) {
       // refused, never cut: a shortened answer would reach the session as if it were what the user typed
       for (const [k, v] of Object.entries(a)) answers[fit(k, 500)] = typeof v === 'string' ? fit(v, 5000) : '';
       return send(res, 200, { ok: await hub.answer(threadId, str(b.requestId, 200), answers) });
+    }
+    if (p === '/api/prefs') {
+      const s = validateSettings(b);
+      if (!s) throw new HttpError(400, 'invalid settings');
+      hub.setSettings(s);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/read') {
+      const threadId = await requireThread(b.threadId);
+      const upTo = b.upTo === null ? null : str(b.upTo, 64);
+      if (b.force !== undefined && typeof b.force !== 'boolean') throw new HttpError(400, 'invalid field');
+      if (!hub.markRead(threadId, upTo, b.force === true)) throw new HttpError(404, 'unknown message');
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/stop') {
       await hub.stop(await requireThread(b.threadId));

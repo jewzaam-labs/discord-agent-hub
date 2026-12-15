@@ -23,13 +23,16 @@ import { Schedules } from './schedules.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
+import { parseSettings } from '../web/public/settings.js';
 import { Todos } from './todos.ts';
+import { readCount, unreadFrom } from '../web/public/unread.js';
 import { RunnerError, VoiceError } from './types.ts';
 import { full } from '../util/errors.ts';
 import type {
   AuthPort,
   BoardSession,
   BoardState,
+  Prefs,
   ChatMessage,
   ChatPort,
   CommandResult,
@@ -971,8 +974,50 @@ export class Hub implements HubApi {
       todos: this.todos.recent(),
       prs: this.prFeed?.cards() ?? [],
       quota,
+      unread: this.unread(),
       health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
     };
+  }
+
+  private unread(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const id of [
+      'main',
+      ...Object.values(this.store.state.threads)
+        .filter((m) => !m.closed)
+        .map((m) => m.id),
+    ]) {
+      const { count } = unreadFrom(this.store.chat(id), this.store.state.prefs.read[id]);
+      if (count) out[id] = count;
+    }
+    return out;
+  }
+
+  prefs(): Prefs {
+    return structuredClone(this.store.state.prefs);
+  }
+
+  setSettings(s: { width?: string; colors?: Record<string, string> }): void {
+    const cur = this.store.state.prefs.settings ?? parseSettings(null);
+    this.store.state.prefs.settings = { width: s.width ?? cur.width, colors: { ...cur.colors, ...s.colors } };
+    this.store.save();
+    this.emit({ type: 'prefs', prefs: this.prefs() });
+  }
+
+  markRead(threadId: string, upTo: string | null, force: boolean): boolean {
+    const read = this.store.state.prefs.read;
+    const list = this.store.chat(threadId);
+    if (upTo === null) delete read[threadId];
+    else {
+      const i = list.findIndex((m) => m.id === upTo);
+      if (i < 0) return false;
+      if (!force && readCount(list, read[threadId]) > i) return true; // already read past it: markers only move forward
+      read[threadId] = { id: upTo, t: list[i]!.t };
+    }
+    this.store.save();
+    this.emit({ type: 'prefs', prefs: this.prefs() });
+    this.publish(); // the unread counts changed
+    return true;
   }
 
   /** Publishes the board state to subscribers once per tick, however many changes happened. */
@@ -1017,6 +1062,7 @@ export class Hub implements HubApi {
     if (m.threadId !== 'main' && !this.store.state.threads[m.threadId]) return msg; // unregistered thread: nothing is recorded or shown
     this.store.addChat(msg);
     this.emit({ type: 'chat', message: { ...msg } });
+    this.publish(); // the unread counts changed
     return msg;
   }
 
@@ -1557,6 +1603,7 @@ export class Hub implements HubApi {
       if (tid === meta.id)
         for (const k of [...this.mergeFails.keys()]) if (k.startsWith(`${pr}@`)) this.mergeFails.delete(k);
     this.store.dropChat(meta.id);
+    delete this.store.state.prefs.read[meta.id];
     this.store.save();
     this.publish();
   }

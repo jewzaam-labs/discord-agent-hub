@@ -6,9 +6,11 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
-import type { ChatMessage, ScheduleItem, TodoItem } from './types.ts';
+import type { ChatMessage, Prefs, ScheduleItem, TodoItem } from './types.ts';
+import { parseSettings } from '../web/public/settings.js';
 
 export const CHAT_RING = 200;
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const STATE_VERSION = 1;
 
 export interface ThreadMeta {
@@ -37,6 +39,7 @@ export interface PersistedState {
   announcedPrs: string[];
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
   pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
+  prefs: Prefs; // owner's board settings and read markers
 }
 
 export const emptyState = (): PersistedState => ({
@@ -49,6 +52,7 @@ export const emptyState = (): PersistedState => ({
   announcedPrs: [],
   prOrigin: {},
   pendingFinals: {},
+  prefs: { settings: null, read: {} },
 });
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -111,6 +115,14 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
       if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
     }
+  if (isObj(raw['prefs'])) {
+    const p = raw['prefs'];
+    if (isObj(p['settings'])) s.prefs.settings = parseSettings(JSON.stringify(p['settings']));
+    if (isObj(p['read']))
+      for (const [k, v] of Object.entries(p['read']))
+        if (SAFE_ID.test(k) && isObj(v) && typeof v['id'] === 'string' && v['id'].length <= 64 && num(v['t']))
+          s.prefs.read[k] = { id: v['id'], t: v['t'] as number };
+  }
   return s;
 }
 
@@ -153,8 +165,6 @@ export function loadAnnounced(stateDir: string): string[] {
 // Leading status icons the adapter puts on thread names (hourglass, green, yellow, white, pause ...) never belong to the stored name.
 export const stripIcons = (name: string): string =>
   name.replace(/^(?:\d️?⃣|[\p{Extended_Pictographic}️‍\s])+/u, '').trim();
-
-const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface Clock {
   now(): number;
