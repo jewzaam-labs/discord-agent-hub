@@ -670,9 +670,9 @@ async function addFile(tid, file) {
   }
   refresh();
 }
+// Text results are not shown here: the hub records every one as a chat message, which the live stream delivers.
 function resultText(r) {
-  if (!r) return '';
-  if (r.kind === 'text') return r.text;
+  if (!r || r.kind === 'text') return '';
   if (r.kind === 'schedules')
     return r.items.length
       ? r.items.map((x) => '⏰ ' + new Date(x.due).toLocaleString() + ' ' + x.text).join('\n')
@@ -708,8 +708,7 @@ async function doSend() {
     return;
   }
   if (r.data && r.data.delivered === false) {
-    // not delivered: keep the text and the attachment chips for a retry
-    localMsg(tid, resultText(r.data.result) || 'Send failed.');
+    // not delivered: keep the text and the attachment chips for a retry (the hub's reason arrives as a chat message)
     return;
   }
   // clear the composer only if it still holds what was sent (the user may have typed more while it was in flight)
