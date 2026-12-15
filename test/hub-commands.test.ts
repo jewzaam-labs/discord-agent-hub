@@ -628,3 +628,12 @@ test('!new in <folder>: a link inside the root that points outside is refused', 
   await say(h, '101', 'go');
   assert.notEqual(h.runner.puts[0]?.body.cwd, outside);
 });
+
+test('the board labels assistant messages with the Discord bot name (default claude)', (t) => {
+  const a = makeHub();
+  t.after(a.cleanup);
+  assert.equal(a.hub.snapshot().botName, 'claude');
+  const b = makeHub({ hub: { botName: 'thelenorith-bot' } });
+  t.after(b.cleanup);
+  assert.equal(b.hub.snapshot().botName, 'thelenorith-bot');
+});

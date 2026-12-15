@@ -110,11 +110,13 @@ export async function start(
     let discord: { destroy(): unknown } | null = null;
     let adapter: DiscordAdapter | null = null;
     let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
+    let botName: string | undefined;
     if (ports.chat) chat = ports.chat;
     else {
       const cfg = loadConfig(dir);
       const client = await createClient(loadToken(dir), log.child('hub.discord'));
       discord = client;
+      botName = client.user?.displayName; // shortcut: ignores a per-server nickname; read the guild member if one is set
       undo.push(() => client.destroy());
       adapter = new DiscordAdapter({
         client: client as unknown as DClient,
@@ -167,6 +169,7 @@ export async function start(
       log: log.child('hub.service'),
       dropSecret,
       configDir: dir,
+      botName,
     });
     hubRef = hub;
     undo.push(() => hub.stop());

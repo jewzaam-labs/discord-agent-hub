@@ -471,9 +471,10 @@ function buildChat() {
   on(mic, 'click', onMic);
   const send = on(h('button', 'btn pri', 'Send'), 'click', doSend);
   box.append(attach, chips, ta, mic, send, fin);
-  comp.append(recSlot, box);
+  const act = h('div', 'act');
+  comp.append(act, recSlot, box);
   chat.append(ch, msgs, comp);
-  ui = { title, model, typ, pause, compact, close, stop, msgs, recSlot, chips, ta, mic, send };
+  ui = { title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
   renderChips();
 }
 function renderTitle() {
@@ -486,6 +487,12 @@ function renderTitle() {
   for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);
   ui.pause.textContent = s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
+  // like Discord's "is typing…": visible above the composer while a turn or background tasks run
+  const parts = [];
+  if (s && s.state === 'running') parts.push((state.botName || 'claude') + ' is working');
+  if (s && s.background) parts.push(s.background + ' background task' + (s.background > 1 ? 's' : '') + ' running');
+  ui.act.textContent = parts.join(' · ');
+  ui.act.classList.toggle('on', parts.length > 0);
 }
 function select(id) {
   if (ui) drafts.set(sel, ui.ta.value);
@@ -718,7 +725,11 @@ function bodyEl(m) {
   if (m.role === 'question') return qCard(m);
   const user = m.role === 'user' || m.role === 'voice';
   const el = h('div', 'msg ' + (user ? 'u' : 'a'));
-  const who = (user ? 'you' : 'claude') + ' · ' + when(m) + (m.origin === 'discord' ? ' · discord' : '');
+  const who =
+    (user ? 'you' : (state && state.botName) || 'claude') +
+    ' · ' +
+    when(m) +
+    (m.origin === 'discord' ? ' · discord' : '');
   el.append(h('div', 'w', who));
   const body = h('div', 'body');
   if (m.role === 'voice') {
