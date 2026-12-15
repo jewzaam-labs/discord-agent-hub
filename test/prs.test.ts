@@ -498,6 +498,9 @@ test('ghFetch: one gh api graphql call, dedups, validates logins, surfaces error
   assert.equal(calls[0]?.cmd, 'gh');
   const q = calls[0]?.args.at(-1) ?? '';
   assert.deepEqual(calls[0]?.args.slice(0, 3), ['api', 'graphql', '-f']);
+  // GraphQL cost: two searches whatever the number of owners, all owners OR'ed in each
+  assert.equal(q.split('search(').length - 1, 2);
+  assert.ok(q.includes('is:pr is:open user:jewzaam user:jewzaam-labs user:thelenorith review-requested:jewzaam'));
   for (const frag of [
     'review-requested:jewzaam',
     'author:thelenorith',

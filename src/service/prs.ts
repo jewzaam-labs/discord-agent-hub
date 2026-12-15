@@ -216,7 +216,7 @@ const FIELDS = `number url title isDraft headRefOid baseRefName updatedAt mergea
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }
   reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
-  reviewThreads(first: 50) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
+  reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
 interface GqlPr {
   number: number;
@@ -326,7 +326,10 @@ export function toRawPr(g: GqlPr): RawPr {
   };
 }
 
-// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners. Up to 50 per search (no paging: shortcut).
+// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners.
+// GraphQL points per hour (5000) are shared by every tool on the account and the hub polls every minute: two searches with
+// all owners OR'ed (repeated user: qualifiers), 30 PRs each and the newest 30 review threads cost 21 points (measured with
+// rateLimit(dryRun: true)), about 1300 an hour. shortcut: no paging, more than 30 matching PRs are cut; page when that happens.
 export async function ghFetch(o: {
   githubUser: string;
   agentUser: string;
@@ -336,15 +339,11 @@ export async function ghFetch(o: {
   const owners = o.owners ?? [o.githubUser, o.agentUser];
   for (const l of [o.githubUser, o.agentUser, ...owners])
     if (!LOGIN.test(l)) throw new Error('invalid login in configuration');
-  const searches: string[] = [];
-  for (const [i, owner] of owners.entries()) {
-    searches.push(
-      `r${i}: search(query: "is:pr is:open user:${owner} review-requested:${o.githubUser}", type: ISSUE, first: 50) { ...S }`,
-    );
-    searches.push(
-      `a${i}: search(query: "is:pr is:open user:${owner} author:${o.agentUser}", type: ISSUE, first: 50) { ...S }`,
-    );
-  }
+  const users = owners.map((owner) => `user:${owner}`).join(' ');
+  const searches = [
+    `r: search(query: "is:pr is:open ${users} review-requested:${o.githubUser}", type: ISSUE, first: 30) { ...S }`,
+    `a: search(query: "is:pr is:open ${users} author:${o.agentUser}", type: ISSUE, first: 30) { ...S }`,
+  ];
   const query = `query { ${searches.join('\n')} }\nfragment S on SearchResultItemConnection { nodes { ... on PullRequest { ${FIELDS} } } }`;
   const r = await (o.run ?? realRun)('gh', ['api', 'graphql', '-f', `query=${query}`], { timeoutMs: 60_000 });
   if (r.timedOut) throw new Error('gh timed out');
