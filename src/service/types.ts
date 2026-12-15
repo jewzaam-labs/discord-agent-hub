@@ -307,4 +307,6 @@ export interface HubSettings {
   reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
   memoryScript?: string; // memory.ps1 named in the !dump prompt
   registryScript?: string; // registry.ps1 named in the !dump prompt
+  handoffDir?: string; // folder for !compact handoff notes (default <sourceRoot>/work/handoff)
+  autoCompactPct?: number; // context percent that starts an automatic !compact (config.ts default 70, 0 = off)
 }

@@ -119,6 +119,7 @@ test('loadSettings: every key is read', () => {
     agentUser: 'b',
     prOwners: ['a', 'b-org'],
     quotaFile: abs,
+    autoCompactPct: 70,
   };
   withDir({ ...ids, board, runner, drop, ...rest }, (dir) => {
     const s = loadSettings(dir);
@@ -182,4 +183,21 @@ test('loadSettings: warns when a fileRoot contains the home folder or the source
   warn.mock.resetCalls();
   withDir({ fileRoots: [abs] }, (dir) => loadSettings(dir));
   assert.equal(warn.mock.callCount(), 0);
+});
+
+test('loadSettings: handoffDir and autoCompactPct', () => {
+  const abs = path.resolve('/x/handoff');
+  withDir({ ...ids }, (dir) => {
+    const s = loadSettings(dir, {});
+    assert.equal(s.handoffDir, undefined);
+    assert.equal(s.autoCompactPct, 70);
+  });
+  withDir({ ...ids, handoffDir: abs, autoCompactPct: 0 }, (dir) => {
+    const s = loadSettings(dir, {});
+    assert.equal(s.handoffDir, abs);
+    assert.equal(s.autoCompactPct, 0);
+  });
+  withDir({ ...ids, handoffDir: 'rel' }, (dir) => assert.throws(() => loadSettings(dir, {}), /handoffDir.*absolute/));
+  for (const v of [-1, 101, 7.5, '70'])
+    withDir({ ...ids, autoCompactPct: v }, (dir) => assert.throws(() => loadSettings(dir, {}), /autoCompactPct/));
 });

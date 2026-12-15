@@ -435,8 +435,8 @@ function buildChat() {
     const s = session(sel);
     sendCmd(s && s.paused ? '!resume' : '!pause');
   });
-  const compact = on(h('button', 'btn', 'Compact'), 'click', () => sendCmd('/compact'));
-  compact.title = 'Compact the session context (/compact)';
+  const compact = on(h('button', 'btn', 'Compact'), 'click', () => sendCmd('!compact'));
+  compact.title = 'Compact the session context (!compact: dump, handoff note, compact, continue)';
   const close = twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => sendCmd('!close'));
   close.title = 'End the session and archive the thread (!close)';
   ch.append(title, model, typ, h('div', 'sp'), pause, compact, close, stop);

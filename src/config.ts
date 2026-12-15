@@ -206,6 +206,7 @@ export function loadSettings(
   if (po !== undefined && (!Array.isArray(po) || po.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
     throw new Error('config.json: "prOwners" must be an array of GitHub user or organization names');
   const prOwners = (po as string[] | undefined) ?? [githubUser, agentUser].filter((x): x is string => !!x);
+  const handoffDir = optPath(root, 'handoffDir', 'handoffDir');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
     (['reviewScriptsDir', 'memoryScript', 'registryScript'] as const)
@@ -237,6 +238,8 @@ export function loadSettings(
     ...(agentUser ? { agentUser } : {}),
     prOwners,
     ...ext,
+    ...(handoffDir ? { handoffDir } : {}),
+    autoCompactPct: optInt(root, 'autoCompactPct', 'autoCompactPct', 0, 100) ?? 70,
     ...(quotaFile ? { quotaFile } : {}),
   };
 }

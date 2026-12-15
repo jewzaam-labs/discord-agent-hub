@@ -3,6 +3,7 @@
 export const MODELS: string[] = ['sonnet', 'haiku', 'opus', 'fable'];
 
 export type Parsed =
+  | { name: 'compact'; text: string }
   | { name: 'new' | 'review' | 'rule' | 'in' | 'at' | 'remind' | 'cancel'; text: string }
   | { name: 'todo'; text?: string; done?: boolean }
   | { name: 'model'; model: string }
@@ -50,6 +51,11 @@ export const COMMANDS: [string, string, string][] = [
     '',
     'thread: persist this thread context (dump skill, memory, NEXT.md, knowledgebase/standards PRs) so it can be closed',
   ],
+  [
+    'compact',
+    ' [focus]',
+    'thread: dump (as !dump), write a handoff note, then /compact and continue from the note (also runs by itself at autoCompactPct context)',
+  ],
   ['pause', '', 'thread: hold your messages instead of sending them; the title shows the pause'],
   ['resume', '', 'thread: send all held messages as one prompt (alias !unpause)'],
   ['peek', ' [n]', 'thread: list the held messages (alias !queue); !peek 2 shows message 2 in full'],
@@ -71,7 +77,7 @@ export const COMMANDS: [string, string, string][] = [
 
 const GROUPS: [string, string[]][] = [
   ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs']],
-  ['Session control', ['stop', 'model', 'close', 'dump']],
+  ['Session control', ['stop', 'model', 'close', 'dump', 'compact']],
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
   ['To-dos', ['todo']],
@@ -110,6 +116,8 @@ export function parse(text: string): Parsed | null {
     case 'signout-all':
     case 'signoutall':
       return { name: 'signout-all' };
+    case 'compact':
+      return capped(name, arg, 500, { name, text: arg });
     case 'in':
     case 'at':
     case 'remind':
