@@ -472,6 +472,12 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.drop(threadId);
   }
 
+  async unarchiveThread(threadId: string): Promise<void> {
+    await this.chain('o' + threadId, async () => {
+      await (await this.channel(threadId)).setArchived?.(false);
+    });
+  }
+
   say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
     return this.chain('o' + target, () => this.post(target, msg));
   }

@@ -324,6 +324,11 @@ data: ${JSON.stringify(e.prefs)}
       if (!title.trim()) throw new HttpError(400, 'invalid title');
       return send(res, 200, await hub.newThreadFromBoard(title));
     }
+    if (p === '/api/reopen') {
+      const threadId = str(b.threadId, 64);
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(threadId)) throw new HttpError(400, 'invalid threadId');
+      return send(res, 200, await hub.reopen(threadId));
+    }
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);
       const a = b.answers;

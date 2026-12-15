@@ -65,6 +65,10 @@ Rule: a thread is read while it is open in a visible tab, up to its last message
 
 `!review` clones into `<quarantineRoot>/hub-review-<repo>-<id>/`. The checkout is deleted when its thread is closed (`!close`) or forgotten (thread deleted in Discord), and when a re-run of the same review replaces it. Only direct children of `quarantineRoot` named `hub-review-*` are ever deleted. They are covered by the same 30-day start-up sweep unless an open thread still uses them.
 
+### Closed threads
+
+`!close` (or Close on the board) ends the session, archives the Discord thread and drops its schedules and to-dos, but keeps the thread record, its board chat history and the Claude session id. Reopen it with the board search (🔍, by thread name; closed threads are listed too) or by posting in the archived thread in Discord: the hub unarchives it and the next message resumes the same Claude session (`--resume`). If the runner refuses the old session (its transcript is gone), a new session starts and the thread says so. Threads closed without ever running a turn, review threads (their checkout is deleted) and threads deleted in Discord cannot be reopened; their records are dropped after 30 days.
+
 ## Run the drop endpoint (Pi)
 
 `node src/drop/main.ts [drop.json] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]` (see [Logging flags](#logging-flags-hub-and-drop)) with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. The board uploads with a Bearer token from the hub, so it needs no cookie. The cookie-based list and download routes are not used by the board; only they need the board and the Pi on the same registrable domain (SameSite=Strict).

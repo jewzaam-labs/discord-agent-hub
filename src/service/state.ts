@@ -26,7 +26,8 @@ export interface ThreadMeta {
   paused?: boolean;
   rulesHash?: string;
   closed?: boolean;
-  closedAt?: number; // ms epoch; the record is dropped a month after it
+  closedAt?: number; // ms epoch; a record without sessionId is dropped a month after it
+  sessionId?: string; // set by !close: the Claude session a reopen resumes (record and chat history are kept)
 }
 
 export interface PersistedState {

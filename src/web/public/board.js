@@ -1141,6 +1141,65 @@ async function onRecStop(r) {
 }
 
 // ---------- new thread and profile menu ----------
+// Find a thread by name (not contents), open or closed; picking a closed one reopens it.
+function findThread() {
+  const box = $('newt');
+  const was = box.dataset.mode;
+  box.replaceChildren();
+  delete box.dataset.mode;
+  if (was === 'find') return;
+  box.dataset.mode = 'find';
+  const inp = h('input');
+  inp.type = 'search';
+  inp.placeholder = 'Find a thread by name';
+  const list = h('div', 'found');
+  const close = () => {
+    box.replaceChildren();
+    delete box.dataset.mode;
+  };
+  const pick = async (id, closed) => {
+    close();
+    if (closed) {
+      const r = await post('/api/reopen', { threadId: id });
+      if (!r.ok || !r.data.ok) return localMsg('main', 'Reopen failed: ' + (r.ok ? r.data.text : errText(r)));
+      openNew = id; // opened as soon as the board state lists it again
+      if (state.sessions.some((x) => x.id === id)) openNewThread();
+    } else select(id);
+  };
+  const paint = () => {
+    const q = inp.value.trim().toLowerCase();
+    const hits = [
+      ...state.sessions.map((x) => ({ id: x.id, name: threadName(x.id), closed: false })),
+      ...(state.closed || []).map((x) => ({ id: x.id, name: x.name, closed: true })),
+    ].filter((x) => !q || x.name.toLowerCase().includes(q));
+    list.replaceChildren();
+    if (!hits.length) return list.append(h('div', 'none', 'No thread with that name.'));
+    for (const x of hits.slice(0, 50)) {
+      const r = h('div', 's' + (x.closed ? ' stopped' : ''));
+      const body = h('div', 'minw0 sp');
+      const n = h('div', 'n', x.name);
+      n.title = x.name;
+      const m = h('div', 'm');
+      if (x.closed) m.append(tag('closed · click to reopen'));
+      body.append(n, m);
+      r.append(h('span', 'dot ' + (x.closed ? 'stopped' : (session(x.id) || {}).state || 'stopped')), body);
+      on(r, 'click', () => pick(x.id, x.closed));
+      list.append(r);
+    }
+  };
+  on(inp, 'input', paint);
+  on(inp, 'keydown', (e) => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'Enter' && !e.isComposing) {
+      const first = list.querySelector('.s');
+      if (first) first.click();
+    }
+  });
+  box.append(inp, list);
+  paint();
+  inp.focus();
+}
+
 // two clicks: the first only arms the button for 4 seconds, so a stray click does not act
 function twoClick(b, armedText, fn) {
   const label = b.textContent;
@@ -1166,7 +1225,11 @@ function openNewThread() {
 }
 function newThread() {
   const box = $('newt');
-  if (box.firstChild) return box.replaceChildren();
+  const was = box.dataset.mode;
+  box.replaceChildren();
+  delete box.dataset.mode;
+  if (was === 'new') return;
+  box.dataset.mode = 'new';
   const inp = h('input');
   inp.type = 'text';
   inp.placeholder = 'Thread title';
@@ -1175,6 +1238,7 @@ function newThread() {
     const title = inp.value.trim();
     if (!title || !state) return;
     box.replaceChildren();
+    delete box.dataset.mode;
     // nothing is posted in Main; the new thread opens at once (or with the next state push if it is not listed yet)
     const r = await post('/api/new', { title });
     if (!r.ok || !r.data.ok) return localMsg('main', 'New thread failed: ' + (r.ok ? r.data.text : errText(r)));
@@ -1183,7 +1247,10 @@ function newThread() {
   };
   on(inp, 'keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) go();
-    else if (e.key === 'Escape') box.replaceChildren();
+    else if (e.key === 'Escape') {
+      box.replaceChildren();
+      delete box.dataset.mode;
+    }
   });
   box.append(inp, on(h('button', 'btn pri', 'Create'), 'click', go));
   inp.focus();
@@ -1224,6 +1291,7 @@ function profileMenu() {
   menu.append(twoClick(h('button', 'btn dng so', 'Sign out'), 'Click again to sign out', signOut));
 }
 on($('newb'), 'click', newThread);
+on($('findb'), 'click', findThread);
 on($('me'), 'click', (e) => (e.stopPropagation(), profileMenu()));
 on(document, 'click', () => $('pmenu').replaceChildren());
 applyCfg();
