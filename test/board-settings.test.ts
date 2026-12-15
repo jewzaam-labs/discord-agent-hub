@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { modelLine, newSessionId } from '../src/web/public/format.js';
+import { modelLine } from '../src/web/public/format.js';
 import { DEFAULT_COLORS, DEFAULT_WIDTH, modelColor, modelKey, parseSettings } from '../src/web/public/settings.js';
-import type { BoardSession } from '../src/service/types.ts';
 
 test('settings: defaults for missing, corrupt or hostile storage', () => {
   for (const raw of [
@@ -42,10 +41,4 @@ test('modelLine shows context only when reported', () => {
   assert.equal(modelLine('sonnet', 41.6), 'sonnet · 42%');
   assert.equal(modelLine('sonnet', 0), 'sonnet · 0%');
   assert.equal(modelLine('sonnet', null), 'sonnet');
-});
-
-test('newSessionId finds the thread that was not there before', () => {
-  const mk = (id: string) => ({ id }) as BoardSession;
-  assert.equal(newSessionId(new Set(['a']), [mk('a')]), undefined);
-  assert.equal(newSessionId(new Set(['a']), [mk('a'), mk('b')]), 'b');
 });

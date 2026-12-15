@@ -53,8 +53,3 @@ export function modelLine(model, percent) {
     ? model + ' · ' + Math.round(percent) + '%'
     : String(model);
 }
-
-/** The first session in `sessions` whose id is not in `before` (a just-created thread), else undefined. */
-export function newSessionId(before, sessions) {
-  return sessions.find((s) => !before.has(s.id))?.id;
-}

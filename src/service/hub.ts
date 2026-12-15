@@ -1020,9 +1020,11 @@ export class Hub implements HubApi {
     return true;
   }
 
-  async newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string }> {
+  async newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }> {
+    const before = new Set(Object.keys(this.store.state.threads));
     const text = await this.newThread(title);
-    return { ok: !text.startsWith('!new failed'), text };
+    const threadId = Object.keys(this.store.state.threads).find((id) => !before.has(id));
+    return threadId ? { ok: true, text, threadId } : { ok: false, text };
   }
 
   /** Publishes the board state to subscribers once per tick, however many changes happened. */

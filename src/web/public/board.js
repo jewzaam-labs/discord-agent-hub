@@ -1,5 +1,5 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, groupSessions, modelLine, newSessionId, orderThreads, stripIcons } from './format.js';
+import { fmtCountdown, fmtAgo, groupSessions, modelLine, orderThreads, stripIcons } from './format.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
@@ -131,14 +131,7 @@ async function loadState() {
 function setState(s) {
   state = s;
   skew = s.now - Date.now();
-  if (pendingNew) {
-    const id = newSessionId(pendingNew, s.sessions);
-    if (id) {
-      pendingNew = null;
-      select(id);
-      if (ui) ui.ta.focus(); // type straight away
-    }
-  }
+  if (openNew && s.sessions.some((x) => x.id === openNew)) openNewThread();
   if (sel !== 'main' && !s.sessions.some((x) => x.id === sel)) select('main');
   renderTop();
   renderSide();
@@ -1144,7 +1137,13 @@ async function onRecStop(r) {
 }
 
 // ---------- new thread and profile menu ----------
-let pendingNew = null; // session ids known when "!new" was sent; the first newcomer gets selected
+let openNew = ''; // thread made with "+": opened as soon as the board state lists it
+function openNewThread() {
+  const id = openNew;
+  openNew = '';
+  select(id);
+  if (ui) ui.ta.focus(); // type straight away
+}
 function newThread() {
   const box = $('newt');
   if (box.firstChild) return box.replaceChildren();
@@ -1156,13 +1155,11 @@ function newThread() {
     const title = inp.value.trim();
     if (!title || !state) return;
     box.replaceChildren();
-    pendingNew = new Set(state.sessions.map((x) => x.id));
-    // nothing is posted in Main: the new thread shows up in the list, unread
+    // nothing is posted in Main; the new thread opens at once (or with the next state push if it is not listed yet)
     const r = await post('/api/new', { title });
-    if (!r.ok || !r.data.ok) {
-      pendingNew = null;
-      localMsg('main', 'New thread failed: ' + (r.ok ? r.data.text : errText(r)));
-    } else setTimeout(() => (pendingNew = null), 30000);
+    if (!r.ok || !r.data.ok) return localMsg('main', 'New thread failed: ' + (r.ok ? r.data.text : errText(r)));
+    openNew = r.data.threadId;
+    if (state.sessions.some((x) => x.id === openNew)) openNewThread();
   };
   on(inp, 'keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) go();
