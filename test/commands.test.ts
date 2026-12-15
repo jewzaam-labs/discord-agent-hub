@@ -30,11 +30,11 @@ test('HELP groups', () => {
     'Board access',
     'Other',
   ]);
-  assert.ok(!/!reviews|!compact/.test(HELP.replace('/compact', '')));
+  assert.ok(!/!reviews/.test(HELP));
 });
 
 test('dropped commands are unknown', () => {
-  for (const n of ['reviews', 'compact']) {
+  for (const n of ['reviews']) {
     const p = parse(`!${n}`);
     assert.equal(p?.name, 'error');
     assert.match((p as { message: string }).message, /unknown command/);

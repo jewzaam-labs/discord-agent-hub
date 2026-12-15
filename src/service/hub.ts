@@ -91,6 +91,7 @@ const WEB_COMMANDS = new Set([
   'model',
   'close',
   'dump',
+  'compact',
   'pause',
   'resume',
   'peek',
@@ -98,31 +99,63 @@ const WEB_COMMANDS = new Set([
 ]);
 const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
+const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
 const STATE_RETENTION_MS = 30 * 24 * 3600_000; // closed thread records, unused rules snapshots
 
 // Ported from the router's dump.js; machine paths and accounts are filled in from the settings by dumpPrompt().
-export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
-1. Run the dump skill.
+export const DUMP_STEPS = `1. Run the dump skill.
 2. Record non-obvious facts, decisions and gotchas in the shared memory repo: {memory} add "<title>" "<body>" -Kind <fact|decision|gotcha|preference>, then run {memory} sync (commits all notes and pushes them to the memory remote; report if it says FAILED).
 3. Update .agent/NEXT.md and STATUS.md of every project you touched so a fresh session can resume.
-4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (use the commit skill), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.
+4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (use the commit skill), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.`;
+export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
+${DUMP_STEPS}
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
+// !compact step 1 (ported from the router's compact.js): the full dump plus a handoff note.
+export const COMPACT_PROMPT = `The context of this conversation is about to be compacted. Do two things, in order, acting without asking.
+PART 1 - persist this thread (the owner sent !dump):
+${DUMP_STEPS}
+PART 2 - write a HANDOFF NOTE so that a fresh context can continue without this conversation.
+File: {handoffDir}/{date}-<short-slug>.md (slug from the card number or the topic of this thread). Max 90 lines, markdown, links for every PR, commit and issue.
+Content: what exists and works; the decisions and standing rules the user set (one line each); the current state and what is running right now (verify, do not guess); open items and the next steps in order; traps learned; the card numbers involved; where each thing lives.
+Then commit it in the git repo that holds that folder (use the commit skill) and push to origin main (never force-push).
+Your reply must be exactly one line, nothing about part 1: HANDOFF: <full path of the file>`;
+
+type PromptSettings = {
+  memoryScript?: string;
+  registryScript?: string;
+  sourceRoot?: string;
+  githubUser?: string;
+  handoffDir?: string;
+};
+const fwd = (p: string): string => p.replaceAll('\\', '/');
+function fill(tpl: string, o: PromptSettings, date = ''): string {
+  const src = fwd(o.sourceRoot ?? path.join(os.homedir(), 'source'));
+  return tpl
+    .replaceAll('{memory}', fwd(o.memoryScript ?? `${src}/memory/scripts/memory.ps1`))
+    .replaceAll('{registry}', fwd(o.registryScript ?? `${src}/_claude/tools/registry.ps1`))
+    .replaceAll('{source}', src)
+    .replaceAll('{reviewer}', o.githubUser ? ` --reviewer ${o.githubUser}` : '')
+    .replaceAll('{handoffDir}', fwd(o.handoffDir ?? `${src}/work/handoff`))
+    .replaceAll('{date}', date);
+}
 
 /**
  * The dump prompt for these settings: an explicit memoryScript/registryScript wins, else the conventional
  * <sourceRoot>/memory/scripts/memory.ps1 and <sourceRoot>/_claude/tools/registry.ps1. githubUser becomes the PR reviewer.
  * Backslashes become slashes.
  */
-export function dumpPrompt(
-  o: { memoryScript?: string; registryScript?: string; sourceRoot?: string; githubUser?: string } = {},
-): string {
-  const fwd = (p: string): string => p.replaceAll('\\', '/');
-  const src = fwd(o.sourceRoot ?? path.join(os.homedir(), 'source'));
-  return DUMP_PROMPT.replaceAll('{memory}', fwd(o.memoryScript ?? `${src}/memory/scripts/memory.ps1`))
-    .replaceAll('{registry}', fwd(o.registryScript ?? `${src}/_claude/tools/registry.ps1`))
-    .replaceAll('{source}', src)
-    .replaceAll('{reviewer}', o.githubUser ? ` --reviewer ${o.githubUser}` : '');
-}
+export const dumpPrompt = (o: PromptSettings = {}): string => fill(DUMP_PROMPT, o);
+/** !compact step 1: dump plus handoff note (handoffDir default <sourceRoot>/work/handoff). */
+export const compactDumpPrompt = (o: PromptSettings, date: string): string => fill(COMPACT_PROMPT, o, date);
+export const parseHandoffPath = (text: string): string => /HANDOFF:\s*(\S.*)/.exec(text)?.[1]?.trim() ?? '';
+export const compactFocus = (focus: string, p: string): string =>
+  '/compact ' +
+  (focus ? focus + '. ' : '') +
+  (p
+    ? `After the compaction read ${p} first, then continue with the next steps in it.`
+    : 'After the compaction read the newest file in the handoff folder first.');
+export const resumePrompt = (p: string): string =>
+  `The context was compacted. Read ${p || 'the newest handoff note'} now, then continue with the next steps in it. Reply with one short line.`;
 
 const fileHint = (roots: string[]): string =>
   'File sharing: to send the user a screenshot or file, put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
@@ -223,6 +256,12 @@ export class Hub implements HubApi {
   private maxSeq = -1;
   private turnFiles = new Map<string, string[]>();
   private ackPending = new Set<string>();
+  // !compact sequence per thread (dump -> compact -> resume). shortcut: in memory only, a hub restart abandons it; upgrade if restarts mid-compact matter.
+  private compacts = new Map<
+    string,
+    { stage: 'dump' | 'compact' | 'resume'; focus: string; path: string; auto: boolean; pct: number }
+  >();
+  private autoCompactAt = new Map<string, number>(); // shortcut: not persisted, so a restart resets the 30 min cooldown
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
@@ -619,6 +658,13 @@ export class Hub implements HubApi {
           this.addChat({ threadId: id, role: 'assistant', text: e.text });
           return;
         }
+        const c = this.compacts.get(id);
+        if (c && c.stage !== 'resume') {
+          // the handoff reply and the /compact output are the sequence's own business: not posted
+          if (c.stage === 'dump') c.path = parseHandoffPath(e.text);
+          this.addChat({ threadId: id, role: 'assistant', text: e.text });
+          return;
+        }
         await this.postFinal(meta, e.text);
         return;
       }
@@ -659,15 +705,20 @@ export class Hub implements HubApi {
         this.ackPending.delete(id);
         if (e.result === 'error')
           await this.notify(id, '⚠ The turn ended with an error. Send a message to try again.', true);
+        if (this.compacts.has(id)) await this.compactStep(meta, e.result);
+        else if (e.result === 'success') await this.autoCompact(meta, e.contextPercent);
         return;
       case 'limit.reached': {
         this.setTyping(id, false);
+        this.compacts.delete(id); // a usage limit abandons the sequence
+        this.autoCompactAt.set(id, this.clock.now()); // and the turn that follows must not start an auto-compact
         const at = e.resetsAt ? Date.parse(e.resetsAt) : NaN;
         await this.notify(id, `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}`, true);
         return;
       }
       case 'session.error':
         this.setTyping(id, false);
+        this.compacts.delete(id);
         await this.notify(id, `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})`, true);
         return;
       default:
@@ -936,6 +987,73 @@ export class Hub implements HubApi {
   }
 
   // ---------- board model ----------
+  private async startCompact(meta: ThreadMeta, focus: string, auto: boolean, pct: number): Promise<void> {
+    this.compacts.set(meta.id, { stage: 'dump', focus, path: '', auto, pct });
+    try {
+      const date = new Date(this.clock.now()).toISOString().slice(0, 10);
+      await this.toSession(meta, compactDumpPrompt(this.settings, date), { typing: true });
+    } catch (e) {
+      this.compacts.delete(meta.id);
+      throw e;
+    }
+  }
+
+  // The next step of a !compact sequence, run when a turn finishes. An error, interrupt or limit abandons it.
+  private async compactStep(meta: ThreadMeta, result: 'success' | 'error' | 'interrupted'): Promise<void> {
+    const id = meta.id;
+    const c = this.compacts.get(id);
+    if (!c) return;
+    if (result !== 'success') {
+      this.compacts.delete(id);
+      await this.notify(id, 'Compaction abandoned: the turn did not finish.', false);
+      return;
+    }
+    try {
+      if (c.stage === 'dump') {
+        c.stage = 'compact';
+        if (!c.path) this.logOnce('compact', 'no HANDOFF line in the dump reply', id);
+        await this.toSession(meta, compactFocus(c.focus, c.path), { typing: true, raw: true });
+      } else if (c.stage === 'compact') {
+        c.stage = 'resume';
+        await this.toSession(meta, resumePrompt(c.path), { typing: true, raw: true });
+      } else {
+        this.compacts.delete(id);
+        const note = c.path
+          ? `Handoff note: ${c.path}`
+          : 'No handoff note was written (the dump reply had no HANDOFF line).';
+        await this.notify(id, `${c.auto ? `Auto-compacted at ${c.pct}% context. ` : 'Compacted. '}${note}`, !c.auto);
+      }
+    } catch (e) {
+      this.compacts.delete(id);
+      await this.notify(
+        id,
+        `Compaction abandoned: ${safeText(e instanceof Error ? e.message : String(e), 120)}`,
+        false,
+      );
+    }
+  }
+
+  // Auto-compact (claude's own is switched off in the runner): a finished turn at or above autoCompactPct on an otherwise idle session.
+  private async autoCompact(meta: ThreadMeta, pct: number | undefined): Promise<void> {
+    const limit = this.settings.autoCompactPct ?? 70;
+    const s = this.mirror.get(meta.id);
+    const p = pct ?? s?.contextPercent ?? 0;
+    if (!limit || p < limit || this.compacts.has(meta.id) || meta.paused) return;
+    if (s?.background || s?.queued || s?.question) return;
+    const now = this.clock.now();
+    if (now - (this.autoCompactAt.get(meta.id) ?? -Infinity) < AUTO_COMPACT_COOLDOWN_MS) return;
+    this.autoCompactAt.set(meta.id, now);
+    try {
+      await this.startCompact(meta, '', true, Math.round(p));
+    } catch (e) {
+      await this.notify(
+        meta.id,
+        `Auto-compact failed: ${safeText(e instanceof Error ? e.message : String(e), 120)}`,
+        false,
+      );
+    }
+  }
+
   private live(id: string): ThreadMeta | null {
     const m = this.store.state.threads[id];
     return m && !m.closed ? m : null;
@@ -1447,16 +1565,23 @@ export class Hub implements HubApi {
       case 'close':
         return this.close(meta);
       case 'dump':
+      case 'compact': {
         for (const [what, key] of [
           ['memory script', 'memoryScript'],
           ['registry script', 'registryScript'],
         ] as const) {
-          const p = this.settings[key];
-          if (p && !fs.existsSync(p))
-            return text(`!dump failed: ${what} not found at ${p}, set ${key} in config.json.`);
+          const file = this.settings[key];
+          if (file && !fs.existsSync(file))
+            return text(`!${p.name} failed: ${what} not found at ${file}, set ${key} in config.json.`);
         }
-        await this.toSession(meta, dumpPrompt(this.settings), { typing: true });
+        if (p.name === 'dump') {
+          await this.toSession(meta, dumpPrompt(this.settings), { typing: true });
+          return NONE;
+        }
+        if (this.compacts.has(meta.id)) return text('A compaction is already running in this thread.');
+        await this.startCompact(meta, 'text' in p ? p.text : '', false, 0);
         return NONE;
+      }
       case 'pause':
       case 'resume':
       case 'peek':
