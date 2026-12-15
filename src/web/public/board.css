@@ -449,24 +449,21 @@ button:disabled {
   flex: none;
   text-align: center;
 }
+/* one line, same weight and colour in every state: the title never reflows, state is the dot */
 .s .n {
-  font-weight: 600;
-  line-height: 1.25;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-}
-.s.stopped .n {
   font-weight: 500;
-  color: #b4bac6;
+  line-height: 1.25;
+  color: #c9ced8;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .s .m {
   margin-top: 4px;
   display: flex;
   gap: 5px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 #chat {
   display: grid;
@@ -1057,22 +1054,21 @@ button:disabled {
   margin-top: 8px;
   justify-content: center;
 }
-.s .n.unr {
-  font-weight: 800;
-  color: #fff;
-}
+/* unread: the last label of the row's label line, right-aligned, same red as the New line */
 .ub {
   margin-left: auto;
-  align-self: center;
   flex: none;
-  min-width: 18px;
-  text-align: center;
-  background: var(--acc);
-  color: #001;
-  border-radius: 9px;
-  font-size: 11px;
+  background: var(--bad);
+  color: #fff;
+  border-radius: 10px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
+}
+.s .m .tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .newline {
   display: flex;

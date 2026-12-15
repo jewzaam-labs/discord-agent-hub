@@ -222,6 +222,8 @@ export interface HubApi {
   setSettings(s: { width?: string; colors?: Record<string, string> }): void;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
+  /** The board's "+" button: `!new <title>` without a message in Main. ok=false carries the reason. */
+  newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
