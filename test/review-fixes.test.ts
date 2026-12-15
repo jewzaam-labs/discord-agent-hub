@@ -310,7 +310,7 @@ test('I2: a failed merge instruction mentions the user and lets the next poll si
   const h = await started(t, {
     hub: {
       prFeed: feed as never,
-      deps: { checkout: async () => ({ ok: true, path: '/co', sha: 'a'.repeat(40), base: 'main' }) },
+      deps: { checkout: async () => ({ ok: true, path: '/co', sha: 'a'.repeat(40) }) },
     },
   });
   const id = await h.thread('author');

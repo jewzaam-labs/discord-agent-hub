@@ -18,10 +18,9 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 | `quarantineRoot`, `sourceRoot`, `stateDir`       | `C:quarantine` on Windows (the machine's download quarantine), `~/quarantine` elsewhere; `~/source`; `%LOCALAPPDATA%discord-agent-hub`                                                      |
 | `fileRoots`                                      | `[<stateDir>/out]` only. `sourceRoot` and the temp folder are not included: list them explicitly to make their files attachable.                                                            |
 | `maxLiveSessions`, `quotaFile`                   | 2, none (7-day quota hidden)                                                                                                                                                                |
-| `githubUser`, `agentUser`                        | none. The PR feed runs only when both are set (startup prints a warning otherwise); `githubUser` is also the `--on-behalf-of` account for review posts and the `!dump` PR reviewer          |
+| `githubUser`, `agentUser`                        | none. The PR feed runs only when both are set (startup prints a warning otherwise); `githubUser` is also the `!dump` PR reviewer                                                            |
 | `prOwners`                                       | `[githubUser, agentUser]`: users or organizations searched for PRs (add organizations such as `jewzaam-labs` here)                                                                          |
 | `reviewScriptsDir`                               | the vendored `scripts/` folder (holds `pack-findings.ps1`; `!review` fails with a clear error if it is missing)                                                                             |
-| `claudePluginsFile`                              | `~/.claude/plugins/installed_plugins.json` (finds the review poster; missing: falls back to `<sourceRoot>/jewzaam-reviews`)                                                                 |
 | `memoryScript`, `registryScript`                 | `<sourceRoot>/memory/scripts/memory.ps1`, `<sourceRoot>/_claude/tools/registry.ps1` (named in the `!dump` prompt; when set here, `!dump` first checks they exist)                           |
 
 ## Run the hub
@@ -63,7 +62,9 @@ Rule: a thread is read while it is open in a visible tab, up to its last message
 
 ### Review checkouts
 
-`!review` clones into `<quarantineRoot>/hub-review-<repo>-<id>/`. The checkout is deleted when its thread is closed (`!close`) or forgotten (thread deleted in Discord), and when a re-run of the same review replaces it. Only direct children of `quarantineRoot` named `hub-review-*` are ever deleted. They are covered by the same 30-day start-up sweep unless an open thread still uses them.
+`!review <PR url>` opens no thread and checks nothing out: it adds the GitHub label `automated-review` to the PR (creating the label in the repo first when missing), which opts the PR in to the machine's automatic review (about 10 minutes, once the PR is not a draft). Remove the label to stop. The rest of this section is about repository and `/tree/<branch>` URLs.
+
+`!review <repo or /tree/<branch> url>` clones into `<quarantineRoot>/hub-review-<repo>-<id>/`. The checkout is deleted when its thread is closed (`!close`) or forgotten (thread deleted in Discord), and when a re-run of the same review replaces it. Only direct children of `quarantineRoot` named `hub-review-*` are ever deleted. They are covered by the same 30-day start-up sweep unless an open thread still uses them.
 
 ### Closed threads
 

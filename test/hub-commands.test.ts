@@ -17,7 +17,6 @@ const checkout = async (url: string) => ({
   ok: true as const,
   path: `/co/${url.split('/').pop()}`,
   sha: SHA,
-  base: 'main',
 });
 
 test('!new: title, folder under the source root, unknown folder stays in the title, thread meta and reference', async (t) => {
@@ -111,25 +110,25 @@ test('!review: new thread with checkout, two messages, same URL reuses the threa
     },
   });
   t.after(h.cleanup);
-  const r = await say(h, 'main', '!review https://github.com/o/r/pull/7 be strict');
-  assert.match(txt(r), /<#101> started \(checkout \/co\/7, head aaaaaaa\)\. Findings are posted to the PR/);
-  assert.equal(h.chat.threads[0]!.title, 'review: o/r/pull/7');
-  assert.equal(h.runner.puts[0]!.body.cwd, '/co/7');
+  const r = await say(h, 'main', '!review https://github.com/o/r/tree/b7 be strict');
+  assert.match(txt(r), /<#101> started \(checkout \/co\/b7, head aaaaaaa\)\. Findings are reported in the thread/);
+  assert.equal(h.chat.threads[0]!.title, 'review: o/r/tree/b7');
+  assert.equal(h.runner.puts[0]!.body.cwd, '/co/b7');
   assert.equal(h.runner.sent.length, 2);
-  assert.equal(h.runner.sent[0]!.text, '/jewzaam-reviews:review 7 --base main be strict');
-  assert.match(h.runner.sent[1]!.text, /Delivery for https:\/\/github.com\/o\/r\/pull\/7/);
-  assert.match(h.runner.sent[1]!.text, /post-review\.py" --pr https:\/\/github.com\/o\/r\/pull\/7 --commit a{40}/);
-  assert.equal(h.hub.snapshot().sessions[0]!.review, 'o/r/pull/7');
+  assert.equal(h.runner.sent[0]!.text, '/jewzaam-reviews:review be strict');
+  assert.match(h.runner.sent[1]!.text, /Delivery for the whole-repo review of https:\/\/github.com\/o\/r\/tree\/b7/);
+  assert.doesNotMatch(h.runner.sent[1]!.text, /post-review\.py/);
+  assert.equal(h.hub.snapshot().sessions[0]!.review, 'o/r/tree/b7');
 
-  const again = await say(h, 'main', '!review https://github.com/o/r/pull/7');
-  assert.match(txt(again), /<#101> is the review thread for o\/r\/pull\/7; a new review run started there/);
+  const again = await say(h, 'main', '!review https://github.com/o/r/tree/b7');
+  assert.match(txt(again), /<#101> is the review thread for o\/r\/tree\/b7; a new review run started there/);
   assert.equal(h.chat.threads.length, 1, 'no second thread');
   assert.equal(h.runner.sent.length, 4);
-  assert.equal(h.runner.sent[2]!.text, '/jewzaam-reviews:review 7 --base main', 'slash command stays first');
+  assert.equal(h.runner.sent[2]!.text, '/jewzaam-reviews:review', 'slash command stays first');
   assert.equal(h.hub.snapshot().sessions.length, 1);
 
   h.chat.failSay = Object.assign(new Error('Unknown Channel'), { code: 10003 });
-  const replaced = await say(h, 'main', '!review https://github.com/o/r/pull/7');
+  const replaced = await say(h, 'main', '!review https://github.com/o/r/tree/b7');
   assert.match(txt(replaced), /<#102> started/);
   assert.equal(h.hub.snapshot().sessions.filter((s) => s.review).length, 1);
 
@@ -149,32 +148,32 @@ test('!review: failed checkout and failed thread creation are reported, nothing 
   });
   t.after(h.cleanup);
   assert.equal(
-    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
     '!review failed: cannot clone o/r: not found',
   );
   ok = true;
   h.chat.failCreate = new Error('nope');
-  assert.match(txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')), /thread could not be created/);
+  assert.match(txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')), /thread could not be created/);
   assert.equal(h.hub.snapshot().sessions.length, 0);
   h.chat.failCreate = null;
-  await say(h, 'main', '!review https://github.com/o/r/pull/1');
+  await say(h, 'main', '!review https://github.com/o/r/tree/b1');
   ok = false;
   assert.match(
-    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
     /<#101> exists, but the checkout failed/,
   );
   const lines = h.logs.filter((l) => l[0] === 'review checkout');
   assert.equal(lines.length, 2, 'both checkout failures are logged');
-  assert.deepEqual(lines[0]!.slice(1), ['https://github.com/o/r/pull/1', 'cannot clone o/r: not found']);
+  assert.deepEqual(lines[0]!.slice(1), ['https://github.com/o/r/tree/b1', 'cannot clone o/r: not found']);
 });
 
 test('!review: a failed notice in the old thread is logged', async (t) => {
   const h = makeHub({ hub: { deps: { checkout } } });
   t.after(h.cleanup);
-  await say(h, 'main', '!review https://github.com/o/r/pull/1');
+  await say(h, 'main', '!review https://github.com/o/r/tree/b1');
   h.chat.failSayAll = new Error('Missing Permissions');
   assert.equal(
-    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
     '!review failed: Missing Permissions',
   );
   const l = h.logs.find((x) => x[0] === 'review say');
@@ -604,7 +603,7 @@ test('!dump and !review name a missing external file and the key to set', async 
   const id = await h.thread();
   assert.match(txt(await say(h, id, '!dump')), /memory script not found at \/nope\/memory\.ps1, set memoryScript/);
   assert.match(
-    txt(await say(h, 'main', '!review https://github.com/o/r/pull/1')),
+    txt(await say(h, 'main', '!review https://github.com/o/r')),
     /pack-findings\.ps1 not found at .*, set reviewScriptsDir/,
   );
   const ok = makeHub({ settings: { memoryScript: 'C:\\m\\memory.ps1', registryScript: 'C:\\r\\registry.ps1' } });
@@ -636,4 +635,65 @@ test('the board labels assistant messages with the Discord bot name (default cla
   const b = makeHub({ hub: { botName: 'thelenorith-bot' } });
   t.after(b.cleanup);
   assert.equal(b.hub.snapshot().botName, 'thelenorith-bot');
+});
+
+const labelHub = (t: { after: (f: () => void) => void }, results: { code: number; stderr?: string }[]) => {
+  const calls: { cmd: string; args: string[]; timeoutMs: number | undefined }[] = [];
+  const h = makeHub({
+    hub: {
+      deps: {
+        gh: async (cmd, args, o) => {
+          calls.push({ cmd, args, timeoutMs: o?.timeoutMs });
+          const r = results[calls.length - 1] ?? { code: 0 };
+          return { code: r.code, stdout: '', stderr: r.stderr ?? '', timedOut: false };
+        },
+        checkout: async () => assert.fail('a PR url is never checked out'),
+      },
+    },
+  });
+  t.after(h.cleanup);
+  return { h, calls };
+};
+
+test('!review <PR url>: creates the label, adds it, no thread or checkout', async (t) => {
+  const { h, calls } = labelHub(t, []);
+  const r = await say(h, 'main', '!review https://github.com/o/r/pull/7 ignored text');
+  assert.equal(
+    txt(r),
+    'o/r#7 labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.',
+  );
+  assert.deepEqual(
+    calls.map((c) => [c.cmd, ...c.args]),
+    [
+      [
+        'gh',
+        'label',
+        'create',
+        'automated-review',
+        '-R',
+        'o/r',
+        '--color',
+        '0e8a16',
+        '--description',
+        'Opt this PR in to automatic review',
+      ],
+      ['gh', 'api', '-X', 'POST', 'repos/o/r/issues/7/labels', '-f', 'labels[]=automated-review'],
+    ],
+  );
+  assert.ok(calls.every((c) => c.timeoutMs === 30_000));
+  assert.equal(h.chat.threads.length, 0);
+  assert.equal(h.runner.sent.length, 0);
+});
+
+test('!review <PR url>: a failing label create (label exists) is ignored; a failing add is reported', async (t) => {
+  const ok = labelHub(t, [{ code: 1, stderr: 'already exists' }, { code: 0 }]);
+  assert.match(
+    txt(await say(ok.h, 'main', '!review https://github.com/o/r/pull/7')),
+    /^o\/r#7 labelled automated-review/,
+  );
+  const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: ` ${'x'.repeat(300)}` }]);
+  assert.equal(
+    txt(await say(bad.h, 'main', '!review https://github.com/o/r/pull/8')),
+    `!review failed: could not label o/r#8: ${'x'.repeat(200)}`,
+  );
 });

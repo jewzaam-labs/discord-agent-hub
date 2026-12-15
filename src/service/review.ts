@@ -1,5 +1,5 @@
 // !review <PR url | repo url> [text]: pure helpers (parsing, thread title, the messages a review thread's session gets)
-// and the quarantined checkout. A PR url reviews the PR diff and posts to it; a repo url (optionally /tree/<branch>) reviews the whole repo.
+// and the quarantined checkout. A repo url (optionally /tree/<branch>) reviews the whole repo; a PR url is handled by the hub (it only adds the automated-review label).
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -99,38 +99,20 @@ export const reviewKey = (r: ReviewTarget): string =>
 export const threadTitle = (r: ReviewTarget): string => `review: ${reviewKey(r)}`.slice(0, 100);
 
 // First message of a new review thread: the user's own skill invocation (the skill is user-invocation only, so it must arrive as a slash command).
-export const startMessage = (r: ReviewTarget, base: string): string =>
-  r.n
-    ? `/jewzaam-reviews:review ${r.n} --base ${base}${r.text ? ' ' + r.text : ''}`
-    : `/jewzaam-reviews:review${r.text ? ' ' + r.text : ''}`;
+export const startMessage = (r: ReviewTarget): string => `/jewzaam-reviews:review${r.text ? ' ' + r.text : ''}`;
 
 // Second message: how to deliver. The session reads it while (or after) the review runs.
-export function postMessage(
-  r: ReviewTarget,
-  o: { scriptsDir: string; poster: string; sha?: string; onBehalfOf?: string | undefined },
-): string {
+export function postMessage(r: ReviewTarget, o: { scriptsDir: string }): string {
   const label = reviewKey(r).replace(/\//g, '-');
   const pack = [
     `Then package the findings for the thread: run powershell -NoProfile -NonInteractive -File ${o.scriptsDir}/pack-findings.ps1 -Dir . -Label ${label}`,
     'It prints the path of a timestamped zip. Put that path on its own line as `[[file:<path>]]` in your final reply so the hub attaches the zip to this thread (if it prints `none: ...`, say so).',
   ].join('\n');
-  if (!r.n)
-    return [
-      `Delivery for the whole-repo review of ${r.url} (checked out in this folder; there is no PR, so nothing is posted to GitHub unless the user's instructions say so).`,
-      'When the review has finished, reply in this thread with the severity counts and the critical and important findings (title, file:line, one line each), and the path of Findings-review.md.',
-      pack,
-      r.text ? `The user's extra instructions for this review (follow them): ${r.text}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
   return [
-    `Delivery for ${r.url}. When the review has finished, post its findings to the PR with:`,
-    `python "${o.poster}" --pr ${r.url}${o.sha ? ` --commit ${o.sha}` : ''}${o.onBehalfOf ? ` --on-behalf-of ${o.onBehalfOf}` : ''} --submit`,
-    'Defaults: inline comments on the finding lines for critical and important findings; the review is always a plain comment and never requests changes. Suggestions are never posted. With no critical or important findings it still posts a review saying so (a clean result is information). Add `--min critical` to post critical only, `--dry-run` to preview. Run it once, from this folder, and report the PR review link.',
+    `Delivery for the whole-repo review of ${r.url} (checked out in this folder; there is no PR, so nothing is posted to GitHub unless the user's instructions say so).`,
+    'When the review has finished, reply in this thread with the severity counts and the critical and important findings (title, file:line, one line each), and the path of Findings-review.md.',
     pack,
-    r.text
-      ? `The user's extra instructions for this review (follow them, they may narrow what is posted): ${r.text}`
-      : '',
+    r.text ? `The user's extra instructions for this review (follow them): ${r.text}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -183,7 +165,7 @@ const short = (s: string) => s.trim().split('\n')[0]?.slice(0, 200) || 'no outpu
 export async function checkout(
   url: string,
   o: { quarantineRoot: string; run?: Run; timeoutMs?: number },
-): Promise<{ ok: true; path: string; sha: string; base: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; path: string; sha: string } | { ok: false; error: string }> {
   const t = parseReviewArg(url);
   if (!t || t.text) return { ok: false, error: 'not a GitHub pull request or repository URL' };
   if (t.branch && (!SAFE_BRANCH.test(t.branch) || t.branch.startsWith('-') || t.branch.includes('..')))
@@ -199,23 +181,9 @@ export async function checkout(
     return { ok: false as const, error };
   };
   try {
-    let baseRef = '';
-    let headOid = '';
     let branch = t.branch;
-    if (t.n) {
-      const v = await sh('gh', ['pr', 'view', url, '--json', 'baseRefName,headRefOid'], { timeoutMs: 60_000 });
-      if (v.code !== 0) return { ok: false, error: `gh could not read the PR: ${short(v.stderr)}` };
-      try {
-        const j = JSON.parse(v.stdout) as { baseRefName?: string; headRefOid?: string };
-        baseRef = j.baseRefName ?? '';
-        headOid = j.headRefOid ?? '';
-      } catch {
-        return { ok: false, error: 'gh returned unreadable PR data' };
-      }
-      if (!baseRef || !/^[0-9a-f]{40}$/.test(headOid)) return { ok: false, error: 'gh returned no PR head' };
-      if (!SAFE_BRANCH.test(baseRef) || baseRef.startsWith('-') || baseRef.includes('..'))
-        return { ok: false, error: 'unsupported base branch name' };
-    } else if (!branch) {
+    if (t.n) return { ok: false, error: 'pull request URLs are not checked out (!review labels them)' };
+    if (!branch) {
       const v = await sh('gh', ['repo', 'view', slug, '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'], {
         timeoutMs: 60_000,
       });
@@ -229,23 +197,14 @@ export async function checkout(
       timeoutMs,
     });
     if (c.code !== 0) return fail(`cannot clone ${slug}: ${short(c.stderr)}`);
-    let target: string;
-    if (t.n) {
-      const f = await git(['fetch', '--quiet', 'origin', `pull/${t.n}/head`]);
-      if (f.code !== 0) return fail(`cannot fetch PR ${t.n}: ${short(f.stderr)}`);
-      target = 'FETCH_HEAD';
-    } else {
-      target = `origin/${branch}`;
-    }
-    const k = await git(['checkout', '--quiet', '--detach', target]);
-    if (k.code !== 0) return fail(`cannot check out ${t.n ? `PR ${t.n}` : `branch ${branch}`}: ${short(k.stderr)}`);
+    const k = await git(['checkout', '--quiet', '--detach', `origin/${branch}`]);
+    if (k.code !== 0) return fail(`cannot check out branch ${branch}: ${short(k.stderr)}`);
     const r = await git(['rev-parse', 'HEAD']);
     const sha = r.stdout.trim();
     if (r.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return fail('cannot resolve the head commit');
-    if (t.n && sha !== headOid) return fail('the PR moved while it was being checked out; try again');
     const left = stripAgentConfig(dest);
     if (left.length) return fail('could not keep agent config files out of the checkout');
-    return { ok: true, path: dest, sha, base: t.n ? baseRef : '' };
+    return { ok: true, path: dest, sha };
   } catch (e) {
     return fail(short(String((e as Error).message)));
   }

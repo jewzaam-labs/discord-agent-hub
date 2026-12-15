@@ -145,6 +145,7 @@ export interface HubOptions {
   deps?: {
     transcribe?: (file: string) => Promise<string>;
     checkout?: typeof review.checkout;
+    gh?: review.Run; // gh for the !review <PR url> label calls (default: the real one)
     putToDrop?: typeof putToDrop;
     rulesFiles?: rules.RulesConfig;
     homeDir?: string;
@@ -190,7 +191,6 @@ export function extractFiles(t: string): { text: string; requested: string[] } {
 }
 
 const PR_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
-const POSTER_REL = 'skills/review/scripts/post-review.py';
 
 export class Hub implements HubApi {
   private runner: RunnerPort;
@@ -1533,44 +1533,18 @@ export class Hub implements HubApi {
     return `<#${id}> is ready${cwd ? ` (working folder ${cwd})` : ''}. Your first message there starts the session.${note}`;
   }
 
-  private posterPath(): string {
-    try {
-      const home = this.deps.homeDir ?? os.homedir();
-      const file = this.settings.claudePluginsFile ?? path.join(home, '.claude', 'plugins', 'installed_plugins.json');
-      const j = JSON.parse(fs.readFileSync(file, 'utf8')) as {
-        plugins?: Record<string, unknown>;
-      };
-      for (const [k, v] of Object.entries(j.plugins ?? j))
-        if (k.startsWith('jewzaam-reviews@'))
-          for (const e of ([] as { installPath?: string }[]).concat(v as never)) {
-            const p = path.join(e?.installPath ?? '', POSTER_REL);
-            if (e?.installPath && fs.existsSync(p)) return p.replace(/\\/g, '/');
-          }
-    } catch {
-      /* no plugin list: use the clone */
-    }
-    return `${this.settings.sourceRoot.replace(/\\/g, '/')}/jewzaam-reviews/${POSTER_REL}`;
-  }
-
   private reviewScriptsDir(): string {
     return this.deps.reviewScriptsDir ?? this.settings.reviewScriptsDir ?? defaultReviewScriptsDir;
   }
 
-  private async startRun(
-    meta: ThreadMeta,
-    r: review.ReviewTarget,
-    co: { path: string; sha: string; base: string },
-  ): Promise<void> {
+  private async startRun(meta: ThreadMeta, r: review.ReviewTarget): Promise<void> {
     const scriptsDir = this.reviewScriptsDir().replace(/\\/g, '/');
     // raw: the skill invocation must be the first characters of the message
-    await this.toSession(meta, review.startMessage(r, co.base), { raw: true, typing: true });
+    await this.toSession(meta, review.startMessage(r), { raw: true, typing: true });
     await this.toSession(
       meta,
       review.postMessage(r, {
         scriptsDir,
-        poster: this.posterPath(),
-        sha: co.sha,
-        onBehalfOf: this.settings.githubUser,
       }),
       {
         raw: true,
@@ -1578,10 +1552,41 @@ export class Hub implements HubApi {
     );
   }
 
+  // !review <PR url>: opt the PR in to the machine's automatic review with the `automated-review` label (created in the repo when missing).
+  private async labelPr(r: review.ReviewTarget): Promise<string> {
+    const gh = this.deps.gh ?? review.run;
+    const repo = `${r.owner}/${r.repo}`;
+    // fails when the label already exists: fine, the next call decides
+    await gh(
+      'gh',
+      [
+        'label',
+        'create',
+        'automated-review',
+        '-R',
+        repo,
+        '--color',
+        '0e8a16',
+        '--description',
+        'Opt this PR in to automatic review',
+      ],
+      { timeoutMs: 30_000 },
+    );
+    const x = await gh(
+      'gh',
+      ['api', '-X', 'POST', `repos/${repo}/issues/${r.n}/labels`, '-f', 'labels[]=automated-review'],
+      { timeoutMs: 30_000 },
+    );
+    return x.code === 0
+      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.`
+      : `!review failed: could not label ${repo}#${r.n}: ${(x.stderr.trim() || `gh exited ${x.code}`).slice(0, 200)}`;
+  }
+
   private async reviewCmd(arg: string): Promise<string> {
     const r = review.parseReviewArg(arg);
     if (!r)
       return '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]';
+    if (r.n) return this.labelPr(r);
     const pack = path.join(this.reviewScriptsDir(), 'pack-findings.ps1');
     if (!fs.existsSync(pack))
       return `!review failed: pack-findings.ps1 not found at ${pack}, set reviewScriptsDir in config.json.`;
@@ -1611,7 +1616,7 @@ export class Hub implements HubApi {
         this.needPut.add(old.id);
         this.store.save();
         try {
-          await this.startRun(old, r, co);
+          await this.startRun(old, r);
         } catch (e) {
           this.log.error('review rerun', { detail: full(e) });
           old.cwd = prev; // the new run never started: the thread keeps its previous checkout
@@ -1642,12 +1647,12 @@ export class Hub implements HubApi {
     const m = this.register(id, review.threadTitle(r), { cwd: co.path, review: key });
     if (!m) return '!review failed: the chat service returned an unusable thread id.';
     try {
-      await this.startRun(m, r, co);
+      await this.startRun(m, r);
     } catch (e) {
       this.log.error('review start', { detail: full(e) });
       return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
     }
-    return `<#${id}> started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). ${r.n ? 'Findings are posted to the PR when the review ends.' : 'Findings are reported in the thread when the review ends.'} Ask in the thread to verify fixes later.`;
+    return `<#${id}> started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). Findings are reported in the thread when the review ends. Ask in the thread to verify fixes later.`;
   }
 
   // Ends a thread's bookkeeping (not the chat thread): used by !close and when a thread turns out to be deleted.
