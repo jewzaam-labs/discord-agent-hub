@@ -176,6 +176,7 @@ export interface HubOptions {
   dropSecret?: Buffer;
   configDir?: string; // the resolved config dir (its secrets.env is never attached)
   botName?: string; // Discord's display name of the bot account (default 'claude')
+  guildId?: string; // the Discord server: the board links threads with it
   deps?: {
     transcribe?: (file: string) => Promise<string>;
     checkout?: typeof review.checkout;
@@ -232,6 +233,7 @@ export class Hub implements HubApi {
   private settings: HubSettings;
   private configDir: string | undefined;
   private botName: string;
+  private guildId: string | null;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
   private auth: AuthPort | null;
@@ -287,6 +289,7 @@ export class Hub implements HubApi {
     this.settings = o.settings;
     this.configDir = o.configDir;
     this.botName = o.botName || 'claude';
+    this.guildId = o.guildId ?? null;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
     this.auth = o.auth ?? null;
@@ -1187,7 +1190,56 @@ export class Hub implements HubApi {
         .map((m) => ({ id: m.id, name: m.name, closedAt: m.closedAt ?? 0 })),
       health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
       botName: this.botName,
+      order: this.order(),
+      discordGuildId: this.guildId,
     };
+  }
+
+  /** The list order: the stored one without closed threads, then open threads it lacks (existing ones at upgrade), newest first. */
+  private order(): string[] {
+    const open = Object.values(this.store.state.threads).filter((m) => !m.closed);
+    const ids = new Set(open.map((m) => m.id));
+    const stored = this.store.state.order.filter((id) => ids.has(id));
+    const have = new Set(stored);
+    return [
+      ...stored,
+      ...open
+        .filter((m) => !have.has(m.id))
+        .sort((a, b) => b.created - a.created)
+        .map((m) => m.id),
+    ];
+  }
+
+  private toTop(id: string): void {
+    this.store.state.order = [id, ...this.order().filter((x) => x !== id)];
+  }
+
+  setOrder(ids: string[]): void {
+    const cur = this.order();
+    const open = new Set(cur);
+    const want = [...new Set(ids)].filter((id) => open.has(id));
+    const w = new Set(want);
+    this.store.state.order = [...want, ...cur.filter((id) => !w.has(id))];
+    this.store.save();
+    this.publish();
+  }
+
+  async rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }> {
+    const m = this.live(threadId);
+    // eslint-disable-next-line no-control-regex
+    const n = stripIcons(name.replace(/[\x00-\x1f\x7f]/g, ' '))
+      .trim()
+      .slice(0, 100)
+      .trim();
+    if (!m) return { ok: false, text: 'Unknown thread.' };
+    if (!n) return { ok: false, text: 'The name is empty.' };
+    m.name = n;
+    m.folder = this.folders.assign(threadId, n);
+    this.store.state.folders = this.folders.toJSON();
+    this.store.save();
+    this.publish();
+    this.syncStatus(threadId); // the Discord thread follows (the adapter may defer: Discord limits renames)
+    return { ok: true, text: 'renamed' };
   }
 
   private unread(): Record<string, number> {
@@ -1208,9 +1260,13 @@ export class Hub implements HubApi {
     return structuredClone(this.store.state.prefs);
   }
 
-  setSettings(s: { width?: string; colors?: Record<string, string> }): void {
+  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void {
     const cur = this.store.state.prefs.settings ?? parseSettings(null);
-    this.store.state.prefs.settings = { width: s.width ?? cur.width, colors: { ...cur.colors, ...s.colors } };
+    this.store.state.prefs.settings = {
+      width: s.width ?? cur.width,
+      colors: { ...cur.colors, ...s.colors },
+      unreadOnly: s.unreadOnly ?? cur.unreadOnly,
+    };
     this.store.save();
     this.emit({ type: 'prefs', prefs: this.prefs() });
   }
@@ -1251,6 +1307,7 @@ export class Hub implements HubApi {
     delete m.closedAt;
     m.folder = this.folders.assign(threadId, m.name);
     this.store.state.folders = this.folders.toJSON();
+    this.toTop(threadId);
     this.needPut.add(threadId); // the next message resumes the Claude session (PUT with its sessionId)
     this.addChat({ threadId, role: 'system', text: 'Thread reopened. Your next message resumes the session.' });
     this.store.save();
@@ -1383,6 +1440,7 @@ export class Hub implements HubApi {
     };
     m.folder = this.folders.assign(id, m.name);
     this.store.state.threads[id] = m;
+    this.toTop(id);
     this.store.state.folders = this.folders.toJSON();
     this.store.save();
     this.publish();
@@ -1870,6 +1928,7 @@ export class Hub implements HubApi {
   private forget(meta: ThreadMeta, keepHistory = false): void {
     meta.closed = true;
     meta.closedAt = this.clock.now();
+    this.store.state.order = this.store.state.order.filter((x) => x !== meta.id);
     this.rmReviewCheckout(meta.cwd);
     this.schedules.dropThread(meta.id);
     this.todos.dropThread(meta.id);

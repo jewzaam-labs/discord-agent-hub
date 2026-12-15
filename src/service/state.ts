@@ -41,6 +41,7 @@ export interface PersistedState {
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
   pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
   prefs: Prefs; // owner's board settings and read markers
+  order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
 }
 
 export const emptyState = (): PersistedState => ({
@@ -54,6 +55,7 @@ export const emptyState = (): PersistedState => ({
   prOrigin: {},
   pendingFinals: {},
   prefs: { settings: null, read: {} },
+  order: [],
 });
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -116,6 +118,8 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
       if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
     }
+  if (Array.isArray(raw['order']))
+    s.order = [...new Set(raw['order'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))];
   if (isObj(raw['prefs'])) {
     const p = raw['prefs'];
     if (isObj(p['settings'])) s.prefs.settings = parseSettings(JSON.stringify(p['settings']));

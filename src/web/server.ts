@@ -47,6 +47,7 @@ const STATIC: Record<string, [string, string]> = {
   '/board.js': ['board.js', 'text/javascript; charset=utf-8'],
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
+  '/order.js': ['order.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
 };
@@ -328,6 +329,22 @@ data: ${JSON.stringify(e.prefs)}
       const threadId = str(b.threadId, 64);
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(threadId)) throw new HttpError(400, 'invalid threadId');
       return send(res, 200, await hub.reopen(threadId));
+    }
+    if (p === '/api/order') {
+      // unknown ids are ignored (a thread may have closed meanwhile); malformed input is refused
+      if (!Array.isArray(b.order) || b.order.length > 1000) throw new HttpError(400, 'invalid order');
+      const ids = b.order.map((x) => str(x, 64));
+      if (!ids.every((x) => ID.test(x) && x !== 'main') || new Set(ids).size !== ids.length)
+        throw new HttpError(400, 'invalid order');
+      hub.setOrder(ids);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/rename') {
+      const threadId = await requireThread(b.threadId);
+      if (threadId === 'main') throw new HttpError(400, 'invalid thread');
+      const r = await hub.rename(threadId, str(b.name, 100));
+      if (!r.ok) throw new HttpError(400, r.text);
+      return send(res, 200, r);
     }
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);

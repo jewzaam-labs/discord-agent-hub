@@ -68,6 +68,10 @@ Rule: a thread is read while it is open in a visible tab, up to its last message
 
 `!review <repo or /tree/<branch> url>` clones into `<quarantineRoot>/hub-review-<repo>-<id>/`. The checkout is deleted when its thread is closed (`!close`) or forgotten (thread deleted in Discord), and when a re-run of the same review replaces it. Only direct children of `quarantineRoot` named `hub-review-*` are ever deleted. They are covered by the same 30-day start-up sweep unless an open thread still uses them.
 
+### Thread list order
+
+The left list is one list in the owner's order (`order` in `hub.json`, set by drag and drop or the row menu: Rename, Open in Discord, Move to top, Move to bottom, Close). Rows never move on their own; a new or reopened thread goes to the top, a closed one leaves, and open threads missing from the stored order are appended newest first. The "show only unread" toggle (`unreadOnly` in the board settings) keeps unread threads and the open one. Open in Discord needs `guildId` in the Discord config.
+
 ### Closed threads
 
 `!close` (or Close on the board) ends the session, archives the Discord thread and drops its schedules and to-dos, but keeps the thread record, its board chat history and the Claude session id. Reopen it with the board search (🔍, by thread name; closed threads are listed too) or by posting in the archived thread in Discord: the hub unarchives it and the next message resumes the same Claude session (`--resume`). If the runner refuses the old session (its transcript is gone), a new session starts and the thread says so. Threads closed without ever running a turn, review threads (their checkout is deleted) and threads deleted in Discord cannot be reopened; their records are dropped after 30 days.

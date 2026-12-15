@@ -153,11 +153,13 @@ export interface BoardState {
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
   closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
   botName: string; // the name Discord shows for the bot: the board labels its messages with it
+  order: string[]; // open thread ids in the owner's list order (every open thread)
+  discordGuildId: string | null; // for 'Open in Discord' links; null in dev mode
 }
 
 /** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
 export interface Prefs {
-  settings: { width: string; colors: Record<string, string> } | null; // null = never saved (browsers keep their own)
+  settings: { width: string; colors: Record<string, string>; unreadOnly: boolean } | null; // null = never saved (browsers keep their own)
   read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
 }
 
@@ -222,7 +224,11 @@ export interface HubApi {
   history(threadId: string): ChatMessage[];
   prefs(): Prefs;
   /** Merges validated board settings into the owner's prefs. */
-  setSettings(s: { width?: string; colors?: Record<string, string> }): void;
+  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void;
+  /** Sets the list order. Unknown or closed ids are ignored; open threads not listed keep their place below. */
+  setOrder(ids: string[]): void;
+  /** Renames a thread (board, folder mapping and Discord). ok false: nothing usable in the name. */
+  rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }>;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
   /** The board's "+" button: `!new <title>` without a message in Main. ok: the new thread's id; else text is the reason. */

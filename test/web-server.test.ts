@@ -47,6 +47,8 @@ const hub: HubApi = {
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
   prefs: () => ({ settings: null, read: {} }),
+  setOrder: (ids) => void calls.push('order:' + ids.join(',')),
+  rename: async (t, n) => (calls.push(`rename:${t}:${n}`), { ok: n.trim() !== '', text: 'renamed' }),
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
@@ -573,6 +575,23 @@ test('/api/new and /api/reopen: pass validated input to the hub', async () => {
   assert.deepEqual(calls, ['reopen:t1']);
   assert.equal((await post('/api/reopen', { threadId: '../x' }, session)).status, 400);
   assert.equal((await post('/api/reopen', {}, session)).status, 400);
+  // order: well-formed lists reach the hub (it ignores unknown ids); malformed ones are refused
+  calls.length = 0;
+  assert.equal((await post('/api/order', { order: ['t1', 'zz'] }, session)).status, 200);
+  assert.deepEqual(calls, ['order:t1,zz']);
+  for (const order of ['t1', [1], ['t1', 't1'], ['../x'], ['main'], Array.from({ length: 1001 }, (_, i) => 'a' + i)])
+    assert.equal((await post('/api/order', { order }, session)).status, 400, JSON.stringify(order).slice(0, 30));
+  assert.equal((await post('/api/order', {}, session)).status, 400);
+  // rename: known thread, a name up to 100 characters
+  calls.length = 0;
+  assert.equal((await post('/api/rename', { threadId: 't1', name: 'new name' }, session)).status, 200);
+  assert.deepEqual(calls, ['rename:t1:new name']);
+  assert.equal((await post('/api/rename', { threadId: 't1', name: 'x'.repeat(101) }, session)).status, 400);
+  assert.equal((await post('/api/rename', { threadId: 't1', name: '  ' }, session)).status, 400);
+  assert.equal((await post('/api/rename', { threadId: 'nope', name: 'a' }, session)).status, 404);
+  assert.equal((await post('/api/rename', { threadId: 'main', name: 'a' }, session)).status, 400);
+  assert.equal((await post('/api/prefs', { unreadOnly: true }, session)).status, 200);
+  assert.equal((await post('/api/prefs', { unreadOnly: 'yes' }, session)).status, 400);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {
