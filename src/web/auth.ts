@@ -27,7 +27,6 @@ export interface AuthOptions {
   random?: (n: number) => Buffer;
   store?: string;
   sessionMaxMs?: number;
-  idleMs?: number;
   log?: Logger; // diagnostics sink; never receives codes or tokens
 }
 
@@ -64,7 +63,6 @@ export class Auth implements AuthPort {
   private random: (n: number) => Buffer;
   private store?: string;
   readonly maxMs: number; // session lifetime: the board cookie's Max-Age is derived from it
-  private idleMs: number;
   private log: Logger;
   private reqs = new Map<string, Req>();
   private sessions = new Map<string, Session>(); // key: sha256 of the token
@@ -82,7 +80,6 @@ export class Auth implements AuthPort {
     this.random = o.random ?? crypto.randomBytes;
     this.store = o.store;
     this.maxMs = o.sessionMaxMs ?? 7 * 24 * HOUR;
-    this.idleMs = o.idleMs ?? 12 * HOUR;
     this.log = o.log ?? nullLogger;
     this.refusedGate = makeLogGate(this.now); // unauthenticated callers drive refusals: once a minute per reason and address
     if (this.store) {
@@ -149,7 +146,7 @@ export class Auth implements AuthPort {
       if (r.endedAt !== undefined && t - r.endedAt > KEEP_ENDED) this.reqs.delete(id);
     }
     for (const [h, s] of this.sessions) {
-      if (t - s.created >= this.maxMs || t - s.last >= this.idleMs) {
+      if (t - s.created >= this.maxMs) {
         this.sessions.delete(h);
         this.dirty = true;
       }

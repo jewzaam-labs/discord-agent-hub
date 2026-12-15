@@ -79,7 +79,7 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 
 ## Troubleshooting
 
-- 401 on the board: sign in again; sessions last 7 days, 12 hours idle.
+- 401 on the board: sign in again; sessions last 7 days from sign-in, with no idle sign-out.
 - Sign-in locked: send `!signin` in Discord.
 - Messages arrive empty in Discord: Message Content intent is off.
 - Runner offline chip: check the runner and `runner.url` / token file.
