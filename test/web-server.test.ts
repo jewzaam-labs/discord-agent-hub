@@ -50,7 +50,7 @@ const hub: HubApi = {
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
-  newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready' }),
+  newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
 };
 
 let dropOn = true;
@@ -560,6 +560,7 @@ test('/api/new: creates a thread from a title; empty or oversized titles are ref
   calls.length = 0;
   const r = await post('/api/new', { title: 'research x' }, session);
   assert.equal(r.status, 200);
+  assert.equal(r.json.threadId, 't9');
   assert.deepEqual(calls, ['new:research x']);
   assert.equal((await post('/api/new', { title: '  ' }, session)).status, 400);
   assert.equal((await post('/api/new', { title: 'x'.repeat(101) }, session)).status, 400);

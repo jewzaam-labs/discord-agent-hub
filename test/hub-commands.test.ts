@@ -49,6 +49,7 @@ test('board "+" creates a thread without a message in Main; the new thread is un
   t.after(h.cleanup);
   const r = await h.hub.newThreadFromBoard('from the board');
   assert.equal(r.ok, true);
+  assert.equal(r.threadId, '101'); // the board opens it right away
   assert.match(r.text, /^<#101> is ready/);
   assert.deepEqual(h.chat.threads, [{ id: '101', title: 'from the board' }]);
   assert.deepEqual(h.hub.history('main'), []);
