@@ -951,6 +951,8 @@ export class Hub implements HubApi {
         todoCount: this.todos.list(m.id).length,
         background: s?.background ?? 0,
         contextPercent: s?.contextPercent ?? null,
+        paused: !!m.paused,
+        held: m.held?.length ?? 0,
         ...(m.review ? { review: m.review } : {}),
         folder: this.folders.get(m.id) ?? m.folder,
       });
@@ -1112,6 +1114,7 @@ export class Hub implements HubApi {
       const extra = (i.attachments ?? []).map((p) => `\n[attachment: ${p}]`).join('');
       (meta.held ??= []).push({ t: this.clock.now(), text: i.text + extra });
       this.store.save();
+      this.publish();
       return NONE;
     }
     try {
@@ -1592,6 +1595,7 @@ export class Hub implements HubApi {
         meta.held = [];
         this.store.save();
         this.syncStatus(meta.id);
+        this.publish();
         return `⏸ Paused. Messages are held until !resume.${this.mirror.get(meta.id)?.state === 'running' ? ' The current turn will finish.' : ''}`;
       case 'resume': {
         if (!meta.paused) return 'Not paused.';
@@ -1611,6 +1615,7 @@ export class Hub implements HubApi {
         if (!left) meta.paused = false;
         this.store.save();
         this.syncStatus(meta.id);
+        this.publish();
         if (left)
           return `▶ Sent ${plural(n, 'message')}; ${plural(left, 'message')} arrived meanwhile, still paused (!resume again).`;
         if (!n) return '▶ Resumed (nothing held).';
@@ -1635,10 +1640,12 @@ export class Hub implements HubApi {
           if (!held[+arg - 1]) return `No held message #${arg} (there are ${n}).`;
           held.splice(+arg - 1, 1);
           this.store.save();
+          this.publish();
           return `🗑 Dropped #${arg}. ${plural(held.length, 'message')} left.`;
         }
         meta.held = [];
         this.store.save();
+        this.publish();
         return `🗑 Dropped ${plural(n, 'message')}.${meta.paused ? ' Still paused.' : ''}`;
     }
   }

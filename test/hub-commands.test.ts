@@ -345,6 +345,20 @@ test('!pause / !peek / !resume / !discard', async (t) => {
   assert.equal(txt(await say(h, id, '!resume')), '▶ Resumed (nothing held).');
 });
 
+test('snapshot: paused and held follow !pause, held messages and !resume', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  const row = () => h.hub.snapshot().sessions.find((x) => x.id === id)!;
+  assert.deepEqual([row().paused, row().held], [false, 0]);
+  await h.hub.incoming({ threadId: id, text: '!pause', origin: 'web' });
+  await say(h, id, 'one');
+  await say(h, id, 'two');
+  assert.deepEqual([row().paused, row().held], [true, 2]);
+  await h.hub.incoming({ threadId: id, text: '!resume', origin: 'web' });
+  assert.deepEqual([row().paused, row().held], [false, 0]);
+});
+
 test('paused title shows the pause icon in the status', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
