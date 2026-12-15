@@ -34,12 +34,12 @@ Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub
 
 The board is HTTPS only. On a tailnet without public certificates, issue one from a private CA:
 
-1. `sh scripts/make-cert.sh <tailnet DNS name> [tailnet IP ...]` (Git Bash on Windows). The first run creates the CA in `<config folder>/tls`; later runs reuse it and reissue only the board certificate (valid 397 days), so re-run before it expires.
+1. `sh scripts/make-cert.sh <tailnet DNS name> [tailnet IP ...]` (Git Bash on Windows). The first run creates the CA in `<config folder>/tls`; later runs reuse it and reissue only the board certificate (valid 397 days), so re-run before it expires. The CA only covers the parent domain and IPs it was made with: a run with another domain or a new IP stops and says to recreate the CA, so list every IP the first time.
 2. Put the printed `board.tlsCert`, `board.tlsKey` and `board.origin` into `config.json`, and set `board.host` to the tailnet IP so only tailnet devices reach it. Do not use `0.0.0.0`: it binds every interface, including the LAN and any public address. Optionally also limit the port to the tailnet range in the host firewall (Windows: an inbound rule for the port with remote address `100.64.0.0/10`).
 3. Install `ca.crt` as a trusted root on every device that opens the board (Windows: Trusted Root Certification Authorities; iPhone: install the profile, then enable full trust in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Encryption & credentials > Install a certificate > CA certificate). Not verified on every platform here.
 4. Restart the hub and open `https://<tailnet DNS name>:<board.port>`.
 
-The CA is limited (critical name constraints) to names under the board name's parent domain and the given IPs, valid 5 years; `ca.key` still never leaves the hub machine. A CA made by an earlier version of the script has no constraints: the script refuses to reuse it; delete `ca.crt` and `ca.key`, re-run, and replace the trusted CA on each device.
+The CA is limited (critical name constraints) to names under the board name's parent domain and the given IPs, valid 5 years. The parent must have at least two labels (`example.ts.net`, not `com`), and a parent outside `.ts.net` gets a warning, since the CA can then sign any name under it; `ca.key` still never leaves the hub machine. A CA made by an earlier version of the script has no constraints: the script refuses to reuse it; delete `ca.crt` and `ca.key`, re-run, and replace the trusted CA on each device.
 
 ### Logging flags (hub and drop)
 

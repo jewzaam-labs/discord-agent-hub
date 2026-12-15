@@ -19,12 +19,25 @@ cd "$dir"
 # The CA may only sign names under the board's parent domain and the given IPs (critical nameConstraints), so a leaked
 # ca.key cannot impersonate any other site to the devices that trust it.
 parent=${name#*.}
-[ "$parent" != "$name" ] || { echo "dns-name must have a parent domain (e.g. host.example.ts.net)" >&2; exit 2; }
+# A one-label parent (".com") would let the CA sign for a whole top-level domain.
+case $parent in
+  *.*) ;;
+  *) echo "dns-name must have a parent domain of at least two labels (e.g. host.example.ts.net)" >&2; exit 2 ;;
+esac
+case $parent in
+  *.ts.net) ;;
+  *) echo "warning: .$parent is not a tailnet domain; the CA may sign any name under it" >&2 ;;
+esac
 nc="permitted;DNS:.$parent"
 for ip in "$@"; do nc="$nc,permitted;IP:$ip/255.255.255.255"; done
-if [ -f ca.crt ] && ! openssl x509 -in ca.crt -noout -ext nameConstraints 2>/dev/null | grep -q "DNS:.$parent"; then
-  echo "The existing CA in $dir is not constrained to .$parent: delete ca.crt and ca.key, re-run, and replace the CA trusted on each device." >&2
-  exit 1
+if [ -f ca.crt ]; then
+  # Reuse only a CA whose constraints cover this name and every given IP, else devices reject the new board certificate.
+  have=$(openssl x509 -in ca.crt -noout -ext nameConstraints 2>/dev/null | tr -d ' ')
+  for want in "DNS:.$parent" $(for ip in "$@"; do printf 'IP:%s/255.255.255.255 ' "$ip"; done); do
+    printf '%s\n' "$have" | grep -qxF "$want" && continue
+    echo "The existing CA in $dir does not permit $want: delete ca.crt and ca.key, re-run with every IP, and replace the CA trusted on each device." >&2
+    exit 1
+  done
 fi
 if [ ! -f ca.key ] || [ ! -f ca.crt ]; then
   # 5 years: the CA only signs this board's certificate and stays on this machine.
