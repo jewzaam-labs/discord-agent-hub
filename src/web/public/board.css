@@ -936,7 +936,12 @@ button:disabled {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-#newb {
+.lhb {
+  display: flex;
+  gap: 6px;
+}
+#newb,
+#findb {
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -948,8 +953,25 @@ button:disabled {
 }
 #newt {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 0 8px;
+}
+#findb {
+  font-size: 13px;
+}
+.found {
+  width: 100%;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.found .s .n {
+  color: var(--tx);
+}
+.found .none {
+  color: var(--mut);
+  font-size: 12px;
+  padding: 6px 9px;
 }
 #newt:not(:empty) {
   padding-top: 8px;

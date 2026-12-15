@@ -16,6 +16,9 @@ export class NullChat implements ChatPort, AuthNotifier {
   async archiveThread(id: string): Promise<void> {
     err(`[chat] archive ${id}`);
   }
+  async unarchiveThread(id: string): Promise<void> {
+    err(`[chat] unarchive ${id}`);
+  }
   async say(target: string, m: { text: string; files?: string[]; mention?: boolean }): Promise<void> {
     err(`[chat] say ${target}: ${m.text.slice(0, 200)}${m.files?.length ? ` (+${m.files.length} files)` : ''}`);
   }

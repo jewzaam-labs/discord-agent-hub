@@ -293,6 +293,12 @@ export class FakeChat implements ChatPort {
   async archiveThread(threadId: string): Promise<void> {
     this.archived.push(threadId);
   }
+  unarchived: string[] = [];
+  failUnarchive: Error | null = null;
+  async unarchiveThread(threadId: string): Promise<void> {
+    if (this.failUnarchive) throw this.failUnarchive;
+    this.unarchived.push(threadId);
+  }
   async say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
     if (this.failSayAll) throw this.failSayAll;
     if (this.failSayAfter !== null) {

@@ -151,6 +151,7 @@ export interface BoardState {
   quota: Quota | null; // null = hide
   health: { runner: boolean; discord: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
+  closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
 }
 
 /** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
@@ -192,6 +193,7 @@ export interface ChatPort {
   /** Discord thread title: only slow-changing markers (paused, question, scheduled); live state is board-only (renames are rate limited). */
   setThreadStatus(threadId: string, s: { name: string; asking: boolean; scheduled: boolean }): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
+  unarchiveThread(threadId: string): Promise<void>;
   /** Posts to a thread or to 'main'. mention: ping the owner. files: absolute paths to attach. */
   /** `skip`: leading chunks a failed attempt already delivered. A rejection may carry `sent`, the chunks delivered so far. */
   say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void>;
@@ -224,6 +226,8 @@ export interface HubApi {
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
   /** The board's "+" button: `!new <title>` without a message in Main. ok: the new thread's id; else text is the reason. */
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
+  /** Reopens a thread closed with !close: unarchives it; its next message resumes the same Claude session. */
+  reopen(threadId: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;

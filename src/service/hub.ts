@@ -376,7 +376,7 @@ export class Hub implements HubApi {
     const now = this.clock.now();
     const threads = this.store.state.threads;
     for (const [id, m] of Object.entries(threads)) {
-      if (!m.closed) continue;
+      if (!m.closed || m.sessionId) continue; // a thread closed with !close is kept: it can be reopened
       m.closedAt ??= now;
       if (now - m.closedAt > STATE_RETENTION_MS) delete threads[id];
     }
@@ -975,6 +975,9 @@ export class Hub implements HubApi {
       prs: this.prFeed?.cards() ?? [],
       quota,
       unread: this.unread(),
+      closed: Object.values(this.store.state.threads)
+        .filter((m) => m.closed && m.sessionId)
+        .map((m) => ({ id: m.id, name: m.name, closedAt: m.closedAt ?? 0 })),
       health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
     };
   }
@@ -1025,6 +1028,26 @@ export class Hub implements HubApi {
     const text = await this.newThread(title);
     const threadId = Object.keys(this.store.state.threads).find((id) => !before.has(id));
     return threadId ? { ok: true, text, threadId } : { ok: false, text };
+  }
+
+  async reopen(threadId: string): Promise<{ ok: boolean; text: string }> {
+    const m = this.store.state.threads[threadId];
+    if (!m?.closed || !m.sessionId) return { ok: false, text: 'This thread cannot be reopened.' };
+    try {
+      await this.chat.unarchiveThread(threadId);
+    } catch (e) {
+      this.log.error('unarchive', { id: threadId, detail: full(e) });
+      return { ok: false, text: `Reopen failed: the thread could not be unarchived (${short(e).slice(0, 100)}).` };
+    }
+    m.closed = false;
+    delete m.closedAt;
+    m.folder = this.folders.assign(threadId, m.name);
+    this.store.state.folders = this.folders.toJSON();
+    this.needPut.add(threadId); // the next message resumes the Claude session (PUT with its sessionId)
+    this.addChat({ threadId, role: 'system', text: 'Thread reopened. Your next message resumes the session.' });
+    this.store.save();
+    this.publish();
+    return { ok: true, text: 'reopened' };
   }
 
   /** Publishes the board state to subscribers once per tick, however many changes happened. */
@@ -1104,7 +1127,11 @@ export class Hub implements HubApi {
       let meta: ThreadMeta | null = null;
       if (tid !== 'main') {
         const known = this.store.state.threads[tid];
-        if (known?.closed) return failed('This thread is closed.');
+        if (known?.closed) {
+          if (!known.sessionId) return failed('This thread is closed.');
+          const r = await this.reopen(tid);
+          if (!r.ok) return failed(r.text);
+        }
         meta = known ?? (i.threadName ? this.register(tid, i.threadName) : null); // never a placeholder name: it would be pushed to Discord
         if (!meta) return failed('Unknown thread.');
       }
@@ -1218,11 +1245,33 @@ export class Hub implements HubApi {
 
   private async ensureSession(meta: ThreadMeta): Promise<void> {
     if (this.mirror.has(meta.id) && !this.needPut.has(meta.id)) return;
-    const s = await this.runner.putSession(meta.id, {
-      model: meta.model || DEFAULT_MODEL,
-      cwd: meta.cwd || this.settings.sourceRoot,
-      appendSystemPrompt: this.systemPrompt(meta),
-    });
+    const put = () =>
+      this.runner.putSession(meta.id, {
+        model: meta.model || DEFAULT_MODEL,
+        cwd: meta.cwd || this.settings.sourceRoot,
+        appendSystemPrompt: this.systemPrompt(meta),
+        ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
+      });
+    let s: RunnerSession;
+    try {
+      s = await put();
+    } catch (e) {
+      // the runner refuses an unknown transcript (400) or one mapped elsewhere (409): start fresh instead of failing forever
+      const st = (e as { status?: number } | null)?.status;
+      if (!meta.sessionId || (st !== 400 && st !== 409)) throw e;
+      this.log.warn('resume refused', { id: meta.id, detail: short(e) });
+      delete meta.sessionId;
+      this.addChat({
+        threadId: meta.id,
+        role: 'system',
+        text: 'The old session could not be resumed; a new one starts.',
+      });
+      s = await put();
+    }
+    if (meta.sessionId) {
+      delete meta.sessionId; // the runner maps it again; a later !close records it anew
+      this.store.save();
+    }
     const had = this.mirror.has(meta.id);
     this.mirror.set(meta.id, s);
     this.needPut.delete(meta.id);
@@ -1598,7 +1647,7 @@ export class Hub implements HubApi {
   }
 
   // Ends a thread's bookkeeping (not the chat thread): used by !close and when a thread turns out to be deleted.
-  private forget(meta: ThreadMeta): void {
+  private forget(meta: ThreadMeta, keepHistory = false): void {
     meta.closed = true;
     meta.closedAt = this.clock.now();
     this.rmReviewCheckout(meta.cwd);
@@ -1615,8 +1664,10 @@ export class Hub implements HubApi {
     for (const [pr, tid] of Object.entries(this.store.state.prOrigin))
       if (tid === meta.id)
         for (const k of [...this.mergeFails.keys()]) if (k.startsWith(`${pr}@`)) this.mergeFails.delete(k);
-    this.store.dropChat(meta.id);
-    delete this.store.state.prefs.read[meta.id];
+    if (!keepHistory) {
+      this.store.dropChat(meta.id);
+      delete this.store.state.prefs.read[meta.id];
+    }
     this.store.save();
     this.publish();
   }
@@ -1634,7 +1685,12 @@ export class Hub implements HubApi {
         );
       }
     }
-    this.forget(meta);
+    // a session that ever ran (and not a review, whose checkout is deleted) can be resumed by a reopen
+    const s = this.mirror.get(id);
+    const sessionId = !meta.review && s?.lastActivityAt ? s.sessionId : undefined;
+    this.forget(meta, !!sessionId);
+    if (sessionId) meta.sessionId = sessionId;
+    this.store.save();
     const t = 'Session ended; archiving this thread.';
     await this.safe('say', () => this.chat.say(id, { text: t })); // reply first: an archived thread takes no bot message
     await this.safe('archive', () => this.chat.archiveThread(id));

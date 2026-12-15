@@ -40,7 +40,11 @@ export const COMMANDS: [string, string, string][] = [
   ['prs', '', 'PRs awaiting your review, plus all open agent PRs by state'],
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
-  ['close', '', 'thread: end the session and archive the thread'],
+  [
+    'close',
+    '',
+    'thread: end the session and archive the thread (history kept; a new message in it, or board search, reopens it and resumes the session)',
+  ],
   [
     'dump',
     '',

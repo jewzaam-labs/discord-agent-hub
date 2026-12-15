@@ -295,7 +295,78 @@ test('!close: runner session removed, schedules and to-dos dropped, folder relea
   const again = await h.thread('closing');
   assert.equal(h.hub.snapshot().sessions[0]!.folder, 'closing', 'folder name is free again');
   assert.ok(again);
-  assert.deepEqual(h.hub.history(id), []);
+  // owner decision 2026-12-15: !close keeps the chat history so the thread can be reopened
+  assert.ok(h.hub.history(id).some((m) => m.text === 'go'));
+});
+
+test('reopen: a closed thread comes back with its history and resumes the same Claude session', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('come back');
+  await say(h, id, 'go');
+  const claude = h.runner.sessions.get(id)!.sessionId;
+  await say(h, id, '!close');
+  assert.deepEqual(
+    h.hub.snapshot().closed.map((c) => [c.id, c.name]),
+    [[id, 'come back']],
+  );
+  const r = await h.hub.reopen(id);
+  assert.deepEqual(r, { ok: true, text: 'reopened' });
+  assert.deepEqual(h.chat.unarchived, [id]);
+  assert.equal(h.hub.hasThread(id), true);
+  assert.deepEqual(h.hub.snapshot().closed, []);
+  assert.ok(
+    h.hub.history(id).some((m) => m.text === 'go'),
+    'history is back',
+  );
+  assert.equal(h.hub.history(id).at(-1)!.text, 'Thread reopened. Your next message resumes the session.');
+  h.runner.puts.length = 0;
+  await say(h, id, 'again');
+  assert.equal(h.runner.puts[0]!.body.sessionId, claude, 'the runner resumes the old Claude session');
+  assert.equal(h.runner.sent.at(-1)!.text.endsWith('again'), true);
+  // a second close and reopen works the same way
+  await say(h, id, '!close');
+  assert.equal((await h.hub.reopen(id)).ok, true);
+  assert.equal((await h.hub.reopen(id)).ok, false, 'an open thread cannot be reopened');
+});
+
+test('reopen: a message in a closed thread (Discord unarchives it) reopens it; a never-started thread stays closed', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('back');
+  await say(h, id, 'go');
+  await say(h, id, '!close');
+  await say(h, id, 'more');
+  assert.equal(h.hub.hasThread(id), true);
+  assert.deepEqual(h.chat.unarchived, [id]);
+  assert.equal(h.runner.sent.at(-1)!.text.endsWith('more'), true);
+  const idle = await h.thread('never used');
+  await say(h, idle, '!close');
+  assert.deepEqual(h.hub.snapshot().closed, []);
+  assert.match(txt(await say(h, idle, 'late')), /This thread is closed/);
+  assert.equal((await h.hub.reopen(idle)).ok, false);
+});
+
+test('reopen: an unarchive failure keeps it closed; a refused resume starts a fresh session', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('x');
+  await say(h, id, 'go');
+  await say(h, id, '!close');
+  h.chat.failUnarchive = new Error('Missing Access');
+  const bad = await h.hub.reopen(id);
+  assert.equal(bad.ok, false);
+  assert.match(bad.text, /could not be unarchived/);
+  assert.equal(h.hub.hasThread(id), false);
+  h.chat.failUnarchive = null;
+  assert.equal((await h.hub.reopen(id)).ok, true);
+  h.runner.puts.length = 0;
+  h.runner.failNext('putSession', 400);
+  await say(h, id, 'again');
+  assert.equal(h.runner.puts.length, 1, 'the refused put is not recorded; the retry has no session id');
+  assert.equal(h.runner.puts[0]!.body.sessionId, undefined);
+  assert.ok(h.hub.history(id).some((m) => m.text === 'The old session could not be resumed; a new one starts.'));
+  assert.equal(h.runner.sent.at(-1)!.text.endsWith('again'), true);
 });
 
 test('!close survives a failing runner remove and a failing archive', async (t) => {

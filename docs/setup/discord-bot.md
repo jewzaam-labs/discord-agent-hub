@@ -33,7 +33,7 @@ Pick the server and confirm. The permission number grants exactly:
 | Embed Links              | 14  | Link previews in replies               |
 | Attach Files             | 15  | Screenshots and files from sessions    |
 | Read Message History     | 16  | Catch up after a restart               |
-| Manage Threads           | 34  | Rename and archive session threads     |
+| Manage Threads           | 34  | Rename, archive and unarchive threads  |
 | Create Public Threads    | 35  | One thread per session                 |
 | Send Messages in Threads | 38  | Replies inside session threads         |
 | Send Polls               | 49  | Questions from sessions shown as polls |
