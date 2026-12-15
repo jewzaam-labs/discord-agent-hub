@@ -1,5 +1,6 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, groupSessions, modelLine, orderThreads, stripIcons } from './format.js';
+import { fmtCountdown, fmtAgo, modelLine, stripIcons } from './format.js';
+import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
@@ -270,7 +271,7 @@ function popHeader(title) {
   return d;
 }
 function groupByThread(items) {
-  const ord = orderThreads(state.sessions);
+  const ord = ['main', ...orderSessions(state.sessions, state.order).map((x) => x.id)];
   const m = new Map();
   for (const it of items) {
     if (!m.has(it.threadId)) m.set(it.threadId, []);
@@ -361,36 +362,21 @@ function renderSide() {
   if (!state) return;
   const side = $('side');
   const frag = document.createDocumentFragment();
-  const mainSch = state.schedules.filter((x) => x.threadId === 'main' && x.status === 'open').length;
-  const mainTd = state.todos.filter((x) => x.threadId === 'main' && !x.done).length;
-  const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
-  const mb = h('div', 'minw0 sp');
-  const mm = h('div', 'm');
-  mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), unreadBadge('main'));
-  mb.append(h('div', 'n', 'Main'), mm);
-  mr.append(h('span', 'hd', '#'), mb);
-  on(mr, 'click', () => select('main'));
-  frag.append(mr);
-  const g = groupSessions(state.sessions);
-  for (const [k, label] of [
-    ['running', 'Running'],
-    ['idle', 'Idle'],
-    ['pending', 'Pending'],
-    ['stopped', 'Stopped'],
-  ]) {
-    const list = g[k];
-    const gh = h('div', 'gh');
-    const l = h('span', '', label);
-    l.append(h('b', '', String(list.length)));
-    const ag = h('span', 'ag');
-    ag.append(
-      h('span', '', '⏰ ' + list.reduce((n, s) => n + s.scheduleCount, 0)),
-      h('span', '', '☑ ' + list.reduce((n, s) => n + s.todoCount, 0)),
-    );
-    gh.append(l, ag);
-    frag.append(gh);
-    for (const s of list) frag.append(sessionRow(s));
+  $('unrb').classList.toggle('on', cfg.unreadOnly);
+  if (showMain(unreadOf, sel, cfg.unreadOnly)) {
+    const mainSch = state.schedules.filter((x) => x.threadId === 'main' && x.status === 'open').length;
+    const mainTd = state.todos.filter((x) => x.threadId === 'main' && !x.done).length;
+    const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
+    const mb = h('div', 'minw0 sp');
+    const mm = h('div', 'm');
+    mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), unreadBadge('main'));
+    mb.append(h('div', 'n', 'Main'), mm);
+    mr.append(h('span', 'hd', '#'), mb);
+    on(mr, 'click', () => select('main'));
+    frag.append(mr);
   }
+  const all = orderSessions(state.sessions, state.order);
+  for (const s of visibleSessions(all, unreadOf, sel, cfg.unreadOnly)) frag.append(sessionRow(s));
   side.replaceChildren(frag);
 }
 // the open thread in a visible tab is being read: its count is about to clear
@@ -416,9 +402,114 @@ function sessionRow(s) {
   n.title = threadName(s.id);
   body.append(n, m);
   r.append(h('span', 'dot ' + s.state), body);
-  on(r, 'click', () => select(s.id));
+  on(r, 'click', () => {
+    if (!longPressed) select(s.id);
+    longPressed = false;
+  });
+  r.draggable = true;
+  on(r, 'dragstart', (e) => {
+    dragId = s.id;
+    e.dataTransfer.setData('text/plain', s.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  on(r, 'dragend', () => clearDrop());
+  on(r, 'dragover', (e) => {
+    if (!dragId || dragId === s.id) return;
+    e.preventDefault();
+    const box = r.getBoundingClientRect();
+    clearDrop();
+    r.classList.add(e.clientY > box.top + box.height / 2 ? 'dropa' : 'dropb');
+  });
+  on(r, 'drop', (e) => {
+    e.preventDefault();
+    const after = r.classList.contains('dropa');
+    const id = dragId;
+    clearDrop();
+    if (id) setOrder(dropAt(state.order, id, s.id, after));
+  });
+  on(r, 'contextmenu', (e) => {
+    e.preventDefault();
+    openMenu(s.id, e.clientX, e.clientY);
+  });
+  let lp = 0;
+  on(r, 'touchstart', (e) => {
+    const t = e.touches[0];
+    lp = setTimeout(() => {
+      longPressed = true;
+      openMenu(s.id, t.clientX, t.clientY);
+    }, 500);
+  });
+  for (const ev of ['touchend', 'touchmove', 'touchcancel'])
+    on(r, ev, () => (clearTimeout(lp), longPressed && setTimeout(() => (longPressed = false), 400))); // after the click that follows
   return r;
 }
+let dragId = '';
+let longPressed = false;
+function clearDrop() {
+  dragId = '';
+  for (const e of document.querySelectorAll('.dropa, .dropb')) e.classList.remove('dropa', 'dropb');
+}
+// the order is the owner's: set locally at once, then on the hub (which pushes it back)
+async function setOrder(order) {
+  state.order = order;
+  renderSide();
+  const r = await post('/api/order', { order });
+  if (!r.ok) {
+    localMsg(sel, 'Reorder failed: ' + errText(r));
+    await loadState();
+  }
+}
+
+// right-click (long-press on touch) menu of a thread row
+const menu = h('div', 'ctx hidden');
+document.body.append(menu);
+function closeMenu() {
+  menu.classList.add('hidden');
+  menu.replaceChildren();
+}
+function openMenu(id, x, y) {
+  const s = session(id);
+  if (!s) return;
+  const item = (label, fn, cls) => on(h('button', 'btn' + (cls ? ' ' + cls : ''), label), 'click', fn);
+  const edge = (e) => () => (closeMenu(), setOrder(moveEdge(state.order, id, e)));
+  const rename = () => {
+    const inp = h('input');
+    inp.maxLength = 100;
+    inp.value = stripIcons(s.name);
+    on(inp, 'keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const name = inp.value.trim();
+      closeMenu();
+      if (name) act('/api/rename', { threadId: id, name });
+    });
+    menu.replaceChildren(inp);
+    inp.focus();
+    inp.select();
+  };
+  const items = [item('Rename', rename)];
+  if (state.discordGuildId) {
+    const a = h('a', 'btn', 'Open in Discord');
+    a.href = 'https://discord.com/channels/' + encodeURIComponent(state.discordGuildId) + '/' + encodeURIComponent(id);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    items.push(on(a, 'click', closeMenu));
+  }
+  items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
+  items.push(
+    twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => {
+      closeMenu();
+      post('/api/send', { threadId: id, text: '!close' });
+    }),
+  );
+  menu.replaceChildren(...items);
+  menu.classList.remove('hidden');
+  menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+}
+on(document, 'mousedown', (e) => menu.contains(e.target) || closeMenu());
+on(document, 'touchstart', (e) => menu.contains(e.target) || closeMenu());
+on(document, 'keydown', (e) => e.key === 'Escape' && closeMenu());
+on($('side'), 'scroll', closeMenu);
 
 // ---------- chat pane ----------
 let ui = null;
@@ -1303,6 +1394,10 @@ function profileMenu() {
 }
 on($('newb'), 'click', newThread);
 on($('findb'), 'click', findThread);
+on($('unrb'), 'click', () => {
+  cfg.unreadOnly = !cfg.unreadOnly;
+  saveCfg();
+});
 on($('me'), 'click', (e) => (e.stopPropagation(), profileMenu()));
 on(document, 'click', () => $('pmenu').replaceChildren());
 applyCfg();

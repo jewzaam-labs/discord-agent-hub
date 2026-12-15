@@ -16,7 +16,7 @@ export function parseSettings(raw) {
   const colors = { ...DEFAULT_COLORS };
   const c = o.colors && typeof o.colors === 'object' ? o.colors : {};
   for (const k of MODELS) if (typeof c[k] === 'string' && /^#[0-9a-f]{6}$/i.test(c[k])) colors[k] = c[k].toLowerCase();
-  return { width: Object.hasOwn(WIDTHS, o.width) ? o.width : DEFAULT_WIDTH, colors };
+  return { width: Object.hasOwn(WIDTHS, o.width) ? o.width : DEFAULT_WIDTH, colors, unreadOnly: o.unreadOnly === true };
 }
 
 /** Strict check of a settings update from the network: a subset of the known keys with valid values, else null. */
@@ -25,6 +25,7 @@ export function validateSettings(o) {
   const out = {};
   for (const k of Object.keys(o)) {
     if (k === 'width' && Object.hasOwn(WIDTHS, o.width)) out.width = o.width;
+    else if (k === 'unreadOnly' && typeof o.unreadOnly === 'boolean') out.unreadOnly = o.unreadOnly;
     else if (k === 'colors' && o.colors && typeof o.colors === 'object' && !Array.isArray(o.colors)) {
       out.colors = {};
       for (const [m, c] of Object.entries(o.colors)) {

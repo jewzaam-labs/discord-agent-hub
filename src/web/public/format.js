@@ -20,28 +20,6 @@ export function fmtAgo(ms) {
   return s + 's';
 }
 
-const byLastUser = (a, b) => {
-  const x = a.lastUserMessageAt;
-  const y = b.lastUserMessageAt;
-  if (x == null && y == null) return 0;
-  if (x == null) return 1;
-  if (y == null) return -1;
-  return y - x;
-};
-
-export function groupSessions(sessions) {
-  const g = { running: [], idle: [], pending: [], stopped: [] };
-  for (const s of sessions) (g[s.state] || g.stopped).push(s);
-  for (const k of Object.keys(g)) g[k].sort(byLastUser);
-  return g;
-}
-
-/** Thread order used by the popovers: Main first, then the left list order. */
-export function orderThreads(sessions) {
-  const g = groupSessions(sessions);
-  return ['main', ...['running', 'idle', 'pending', 'stopped'].flatMap((k) => g[k].map((s) => s.id))];
-}
-
 /** Removes leading status icons / pictographs (and the spaces after them) from a thread name. */
 export function stripIcons(name) {
   return String(name).replace(/^[\p{Extended_Pictographic}️‍\s]+/u, '');

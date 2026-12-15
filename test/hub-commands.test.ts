@@ -697,3 +697,66 @@ test('!review <PR url>: a failing label create (label exists) is ignored; a fail
     `!review failed: could not label o/r#8: ${'x'.repeat(200)}`,
   );
 });
+
+test('list order: new and reopened threads go to the top, close removes, set order sticks and ignores unknown ids', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const a = await h.thread('a');
+  const b = await h.thread('b');
+  const c = await h.thread('c');
+  assert.deepEqual(h.hub.snapshot().order, [c, b, a]);
+  h.hub.setOrder([a, 'ghost', a, c]); // unknown and repeated ids are ignored; the unlisted thread keeps its place below
+  assert.deepEqual(h.hub.snapshot().order, [a, c, b]);
+  await say(h, c, 'go'); // activity never reorders
+  await say(h, b, 'go');
+  assert.deepEqual(h.hub.snapshot().order, [a, c, b]);
+  await say(h, c, '!close');
+  assert.deepEqual(h.hub.snapshot().order, [a, b]);
+  assert.equal((await h.hub.reopen(c)).ok, true);
+  assert.deepEqual(h.hub.snapshot().order, [c, a, b]);
+  const d = await h.thread('d');
+  assert.deepEqual(h.hub.snapshot().order, [d, c, a, b]);
+});
+
+test('list order: persisted, and open threads missing from it are appended newest first', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const a = await h.thread('a');
+  const b = await h.thread('b');
+  h.hub.setOrder([a, b]);
+  const st = (
+    h.hub as unknown as { store: { state: { order: string[]; threads: Record<string, { created: number }> } } }
+  ).store.state;
+  assert.deepEqual(st.order, [a, b]);
+  st.order = [b]; // an older state file without the other thread
+  st.threads[a]!.created = 1;
+  assert.deepEqual(h.hub.snapshot().order, [b, a]);
+  st.order = [];
+  st.threads[b]!.created = 0;
+  assert.deepEqual(h.hub.snapshot().order, [a, b], 'newest created first');
+});
+
+test('rename: name cleaned, folder mapping and Discord thread follow; empty name refused', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('old');
+  assert.deepEqual(await h.hub.rename(id, '  \u0007new\nname  '), { ok: true, text: 'renamed' });
+  const s = h.hub.snapshot().sessions[0]!;
+  assert.equal(s.name, 'new name');
+  assert.equal(s.folder, 'new name');
+  assert.equal(h.chat.statuses.at(-1)!.name, 'new name');
+  assert.equal((await h.hub.rename(id, 'x'.repeat(150))).ok, true);
+  assert.equal(h.hub.snapshot().sessions[0]!.name.length, 100);
+  assert.equal((await h.hub.rename(id, ' \n ')).ok, false);
+  assert.equal((await h.hub.rename('nope', 'a')).ok, false);
+  assert.equal(h.hub.snapshot().sessions[0]!.name.length, 100);
+});
+
+test('the board gets the Discord server id for thread links (null without one)', (t) => {
+  const a = makeHub();
+  t.after(a.cleanup);
+  assert.equal(a.hub.snapshot().discordGuildId, null);
+  const b = makeHub({ hub: { guildId: '555' } });
+  t.after(b.cleanup);
+  assert.equal(b.hub.snapshot().discordGuildId, '555');
+});
