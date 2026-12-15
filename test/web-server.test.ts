@@ -46,6 +46,9 @@ const hub: HubApi = {
   saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
+  prefs: () => ({ settings: null, read: {} }),
+  setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
+  markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
 };
 
@@ -510,4 +513,64 @@ test('SSE: sign-out and sign-out-all end the open stream at once', { timeout: 10
     await out(sess);
     await ended; // bounded by the test timeout
   }
+});
+
+test('prefs: GET, POST validated and no-store; unknown keys, bad colours and bad widths refused', async () => {
+  const session = await signIn();
+  const g = await call('GET', '/api/prefs', { cookie: session });
+  assert.deepEqual(g.json, { settings: null, read: {} });
+  assert.equal((await call('GET', '/api/prefs')).status, 401);
+  assert.equal((await post('/api/prefs', { width: 'wide' }, session, null)).status, 403, 'origin is checked');
+  calls.length = 0;
+  const ok = await post('/api/prefs', { width: 'wide', colors: { opus: '#ABCDEF' } }, session);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(calls, ['settings:{"width":"wide","colors":{"opus":"#abcdef"}}']);
+  calls.length = 0;
+  for (const bad of [
+    { width: 'huge' },
+    { width: 7 },
+    { colors: { opus: 'red' } },
+    { colors: { gpt: '#000000' } },
+    { colors: [] },
+    { extra: 1 },
+    { colors: { opus: '#12345' } },
+  ])
+    assert.equal((await post('/api/prefs', bad, session)).status, 400, JSON.stringify(bad));
+  assert.equal((await post('/api/prefs', 'x'.repeat(2 * 1024 * 1024), session)).status, 413);
+  assert.deepEqual(calls, []);
+});
+
+test('read: validates thread and message, force defaults to false', async () => {
+  const session = await signIn();
+  calls.length = 0;
+  assert.equal((await post('/api/read', { threadId: 't1', upTo: 'm1' }, session)).status, 200);
+  assert.equal((await post('/api/read', { threadId: 'main', upTo: null, force: true }, session)).status, 200);
+  assert.deepEqual(calls, ['read:t1:m1:false', 'read:main:null:true']);
+  assert.equal((await post('/api/read', { threadId: 't1', upTo: 'gone' }, session)).status, 404);
+  assert.equal((await post('/api/read', { threadId: 'nope', upTo: 'm1' }, session)).status, 404);
+  assert.equal((await post('/api/read', { threadId: '../x', upTo: 'm1' }, session)).status, 400);
+  assert.equal((await post('/api/read', { threadId: 't1' }, session)).status, 400);
+  assert.equal((await post('/api/read', { threadId: 't1', upTo: 'a'.repeat(65) }, session)).status, 400);
+  assert.equal((await post('/api/read', { threadId: 't1', upTo: 'm1', force: 'yes' }, session)).status, 400);
+});
+
+test('events: prefs are sent on connect and pushed when they change', async () => {
+  const session = await signIn();
+  const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+    http
+      .get({ host: '127.0.0.1', port: base, path: '/api/events', headers: { cookie: session } }, resolve)
+      .on('error', reject);
+  });
+  res.setEncoding('utf8');
+  let buf = '';
+  const waitFor = (re: RegExp) =>
+    new Promise<void>((resolve) => {
+      const check = () => re.test(buf) && resolve();
+      res.on('data', (c: string) => ((buf += c), check()));
+      check();
+    });
+  await waitFor(/event: prefs\ndata: {"settings":null,"read":{}}\n\n/);
+  for (const l of listeners) l({ type: 'prefs', prefs: { settings: null, read: { t1: { id: 'm', t: 3 } } } });
+  await waitFor(/event: prefs\ndata: {"settings":null,"read":{"t1":{"id":"m","t":3}}}\n\n/);
+  res.destroy();
 });

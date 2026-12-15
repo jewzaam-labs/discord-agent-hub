@@ -1,6 +1,7 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
 import { fmtCountdown, fmtAgo, groupSessions, modelLine, newSessionId, orderThreads, stripIcons } from './format.js';
 import { parseBlocks } from './markdown.js';
+import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,10 +37,16 @@ const drafts = new Map(); // threadId -> composer text
 let rec = null;
 let localN = 0;
 const msgEls = new Map(); // message id -> element (selected thread only)
+// Read state lives on the hub (per owner). A thread is read while it is open in a visible tab, unless the owner chose "Mark unread".
+let prefs = { settings: null, read: {} };
+let openedFor = null; // thread whose "New" line was placed since it was opened
+let divider = ''; // id of the first unread message of the open thread: the "New" line goes above it
+let divEl = null;
+let hold = ''; // thread kept unread by "Mark unread from here" until the owner leaves it
 
 const now = () => Date.now() + skew;
 
-// ---------- settings (profile menu, kept in localStorage) ----------
+// ---------- settings (profile menu; the hub keeps them, localStorage is only a cache) ----------
 const SETTINGS_KEY = 'board.settings';
 let cfg = parseSettings(localGet());
 function localGet() {
@@ -56,6 +63,25 @@ function saveCfg() {
     /* storage blocked */
   }
   applyCfg();
+  clearTimeout(saveTimer); // colour pickers fire continuously: one save when they pause
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    post('/api/prefs', cfg);
+  }, 400);
+}
+let saveTimer = null;
+function onPrefs(p) {
+  prefs = p;
+  if (p.settings && !saveTimer) {
+    cfg = parseSettings(JSON.stringify(p.settings));
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg));
+    } catch {
+      /* storage blocked */
+    }
+    applyCfg();
+  } else if (!p.settings && localGet() !== null) post('/api/prefs', cfg); // first run with the hub: keep what this browser had
+  if (state) renderSide();
 }
 function applyCfg() {
   document.documentElement.style.setProperty('--cw', WIDTHS[cfg.width] + '%');
@@ -348,8 +374,8 @@ function renderSide() {
   const mb = h('div', 'minw0 sp');
   const mm = h('div', 'm');
   mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd));
-  mb.append(h('div', 'n', 'Main'), mm);
-  mr.append(h('span', 'hd', '#'), mb);
+  mb.append(h('div', 'n' + (unreadOf('main') ? ' unr' : ''), 'Main'), mm);
+  mr.append(h('span', 'hd', '#'), mb, unreadBadge('main'));
   on(mr, 'click', () => select('main'));
   frag.append(mr);
   const g = groupSessions(state.sessions);
@@ -374,6 +400,15 @@ function renderSide() {
   }
   side.replaceChildren(frag);
 }
+// the open thread in a visible tab is being read: its count is about to clear
+const reading = () => document.visibilityState === 'visible' && hold !== sel;
+const unreadOf = (id) => (id === sel && reading() ? 0 : (state.unread && state.unread[id]) || 0);
+function unreadBadge(id) {
+  const n = unreadOf(id);
+  const b = h('span', 'ub' + (n ? '' : ' hidden'), String(n));
+  b.title = n + ' unread';
+  return b;
+}
 function sessionRow(s) {
   const r = h('div', 's ' + s.state + (sel === s.id ? ' sel' : ''));
   const body = h('div', 'minw0');
@@ -385,8 +420,8 @@ function sessionRow(s) {
   if (s.todoCount) m.append(tag('☑ ' + s.todoCount));
   if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
-  body.append(h('div', 'n', threadName(s.id)), m);
-  r.append(h('span', 'dot ' + s.state), body);
+  body.append(h('div', 'n' + (unreadOf(s.id) ? ' unr' : ''), threadName(s.id)), m);
+  r.append(h('span', 'dot ' + s.state), body, unreadBadge(s.id));
   on(r, 'click', () => select(s.id));
   return r;
 }
@@ -457,6 +492,10 @@ function renderTitle() {
 function select(id) {
   if (ui) drafts.set(sel, ui.ta.value);
   sel = id;
+  openedFor = null;
+  divider = '';
+  divEl = null;
+  hold = '';
   if (ui) ui.ta.value = drafts.get(id) ?? '';
   pop = '';
   renderTop();
@@ -498,21 +537,102 @@ function onChat(m) {
   const list = chats.get(m.threadId);
   if (!list) return;
   upsert(list, m);
-  if (m.threadId === sel) paintMsg(m);
+  if (m.threadId === sel) {
+    paintMsg(m);
+    markRead();
+  }
 }
 function renderMsgs() {
+  const list = chats.get(sel) || [];
+  if (openedFor !== sel) {
+    // the first render of an opened thread: the "New" line sits above the first message not read yet
+    openedFor = sel;
+    const u = unreadFrom(list, prefs.read[sel]);
+    divider = u.index >= 0 ? list[u.index].id : '';
+  }
   msgEls.clear();
   ui.msgs.replaceChildren();
-  for (const m of chats.get(sel) || []) paintMsg(m, true);
-  ui.msgs.scrollTop = ui.msgs.scrollHeight;
+  divEl = null;
+  for (const m of list) paintMsg(m, true);
+  if (divEl) scrollToDivider();
+  else ui.msgs.scrollTop = ui.msgs.scrollHeight;
+  markRead();
 }
+function newLine() {
+  const d = h('div', 'newline');
+  d.append(h('span', '', 'New'));
+  return d;
+}
+function scrollToDivider() {
+  const box = ui.msgs;
+  box.scrollTop += divEl.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+}
+// moves the "New" line above message `id`
+function placeDivider(id) {
+  const el = msgEls.get(id);
+  if (!el) return;
+  if (divEl) divEl.remove();
+  divider = id;
+  divEl = newLine();
+  el.before(divEl);
+}
+const lastRead = (list) => list.findLast((m) => !m.id.startsWith('local-'));
+function syncUnread() {
+  const n = unreadFrom(chats.get(sel) || [], prefs.read[sel]).count;
+  if (!state.unread) state.unread = {};
+  if (n) state.unread[sel] = n;
+  else delete state.unread[sel];
+  renderSide();
+}
+// reading rule: the open thread in a visible tab (and not held unread) is read up to its last message
+function markRead() {
+  if (!ui || !reading() || openedFor !== sel) return;
+  const list = chats.get(sel);
+  const last = list && lastRead(list);
+  if (!last || (prefs.read[sel] && prefs.read[sel].id === last.id)) return;
+  prefs.read[sel] = { id: last.id, t: last.t };
+  syncUnread();
+  post('/api/read', { threadId: sel, upTo: last.id });
+}
+function markUnread(m) {
+  const list = chats.get(sel);
+  const prev = list
+    .slice(
+      0,
+      list.findIndex((x) => x.id === m.id),
+    )
+    .findLast((x) => !x.id.startsWith('local-'));
+  hold = sel;
+  placeDivider(m.id);
+  if (prev) prefs.read[sel] = { id: prev.id, t: prev.t };
+  else delete prefs.read[sel];
+  syncUnread();
+  post('/api/read', { threadId: sel, upTo: prev ? prev.id : null, force: true });
+}
+// back in the tab: what arrived meanwhile gets its "New" line, then counts as read
+on(document, 'visibilitychange', () => {
+  if (!ui || !state) return;
+  if (reading() && openedFor === sel) {
+    const list = chats.get(sel) || [];
+    const u = unreadFrom(list, prefs.read[sel]);
+    if (u.index >= 0) {
+      placeDivider(list[u.index].id);
+      scrollToDivider();
+    }
+    markRead();
+  }
+  renderSide();
+});
 function paintMsg(m, bulk) {
   const box = ui.msgs;
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const el = msgEl(m);
   const old = msgEls.get(m.id);
   if (old && old.isConnected) old.replaceWith(el);
-  else box.append(el);
+  else {
+    if (m.id === divider && !(divEl && divEl.isConnected)) box.append((divEl = newLine()));
+    box.append(el);
+  }
   msgEls.set(m.id, el);
   if (!bulk && near) box.scrollTop = box.scrollHeight;
 }
@@ -581,6 +701,16 @@ function when(m) {
   return ms < 5000 ? 'now' : fmtAgo(ms) + ' ago';
 }
 function msgEl(m) {
+  const el = bodyEl(m);
+  if (UNREAD_ROLES.includes(m.role) && !m.id.startsWith('local-')) {
+    el.classList.add('mm');
+    const b = on(h('button', 'mu', 'Mark unread'), 'click', () => markUnread(m));
+    b.title = 'Mark unread from here';
+    el.append(b);
+  }
+  return el;
+}
+function bodyEl(m) {
   if (m.role === 'inject') return h('div', 'inj', '⚡ ' + m.text);
   if (m.role === 'system') {
     const a = h('div', 'act');
@@ -1099,6 +1229,10 @@ function connect() {
     const m = parse(e);
     if (m) onChat(m);
   });
+  es.addEventListener('prefs', (e) => {
+    const p = parse(e);
+    if (p) onPrefs(p);
+  });
   es.addEventListener('typing', (e) => {
     const t = parse(e);
     if (!t) return;
@@ -1176,6 +1310,8 @@ async function requestSignin() {
 // ---------- boot ----------
 async function start() {
   buildChat();
+  const pr = await api('/api/prefs'); // before any chat renders: the "New" line needs the read markers
+  if (pr.ok && pr.data) onPrefs(pr.data);
   await loadState();
   connect();
   loadChat(sel);

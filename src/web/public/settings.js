@@ -19,6 +19,23 @@ export function parseSettings(raw) {
   return { width: Object.hasOwn(WIDTHS, o.width) ? o.width : DEFAULT_WIDTH, colors };
 }
 
+/** Strict check of a settings update from the network: a subset of the known keys with valid values, else null. */
+export function validateSettings(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const out = {};
+  for (const k of Object.keys(o)) {
+    if (k === 'width' && Object.hasOwn(WIDTHS, o.width)) out.width = o.width;
+    else if (k === 'colors' && o.colors && typeof o.colors === 'object' && !Array.isArray(o.colors)) {
+      out.colors = {};
+      for (const [m, c] of Object.entries(o.colors)) {
+        if (!MODELS.includes(m) || typeof c !== 'string' || !/^#[0-9a-f]{6}$/i.test(c)) return null;
+        out.colors[m] = c.toLowerCase();
+      }
+    } else return null;
+  }
+  return out;
+}
+
 /** 'claude-sonnet-5-5' -> 'sonnet'; null for an unknown model. */
 export function modelKey(model) {
   const m = String(model ?? '').toLowerCase();

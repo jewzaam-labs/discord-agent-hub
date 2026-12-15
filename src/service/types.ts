@@ -150,6 +150,13 @@ export interface BoardState {
   prs: PrCard[];
   quota: Quota | null; // null = hide
   health: { runner: boolean; discord: boolean; drop: boolean | null };
+  unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
+}
+
+/** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
+export interface Prefs {
+  settings: { width: string; colors: Record<string, string> } | null; // null = never saved (browsers keep their own)
+  read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
 }
 
 export interface ChatMessage {
@@ -167,7 +174,8 @@ export interface ChatMessage {
 export type HubEvent =
   | { type: 'state'; state: BoardState }
   | { type: 'chat'; message: ChatMessage } // new message, or the same id again with updated fields (voice bubble resolved)
-  | { type: 'typing'; threadId: string; on: boolean };
+  | { type: 'typing'; threadId: string; on: boolean }
+  | { type: 'prefs'; prefs: Prefs };
 
 // ---------- command results ----------
 export type CommandResult =
@@ -209,6 +217,11 @@ export interface HubApi {
   setDiscordUp(up: boolean): void;
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];
+  prefs(): Prefs;
+  /** Merges validated board settings into the owner's prefs. */
+  setSettings(s: { width?: string; colors?: Record<string, string> }): void;
+  /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
+  markRead(threadId: string, upTo: string | null, force: boolean): boolean;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
