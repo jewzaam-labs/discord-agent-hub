@@ -141,6 +141,7 @@ export interface HubOptions {
   log?: Logger;
   dropSecret?: Buffer;
   configDir?: string; // the resolved config dir (its secrets.env is never attached)
+  botName?: string; // Discord's display name of the bot account (default 'claude')
   deps?: {
     transcribe?: (file: string) => Promise<string>;
     checkout?: typeof review.checkout;
@@ -196,6 +197,7 @@ export class Hub implements HubApi {
   private chat: ChatPort;
   private settings: HubSettings;
   private configDir: string | undefined;
+  private botName: string;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
   private auth: AuthPort | null;
@@ -243,6 +245,7 @@ export class Hub implements HubApi {
     this.chat = o.chat;
     this.settings = o.settings;
     this.configDir = o.configDir;
+    this.botName = o.botName || 'claude';
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
     this.auth = o.auth ?? null;
@@ -979,6 +982,7 @@ export class Hub implements HubApi {
         .filter((m) => m.closed && m.sessionId)
         .map((m) => ({ id: m.id, name: m.name, closedAt: m.closedAt ?? 0 })),
       health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
+      botName: this.botName,
     };
   }
 

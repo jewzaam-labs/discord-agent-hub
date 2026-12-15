@@ -152,6 +152,7 @@ export interface BoardState {
   health: { runner: boolean; discord: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
   closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
+  botName: string; // the name Discord shows for the bot: the board labels its messages with it
 }
 
 /** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */

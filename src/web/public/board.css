@@ -485,6 +485,28 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#comp .act {
+  display: none;
+  margin-bottom: 6px;
+  color: var(--mut);
+  font-size: 12px;
+}
+#comp .act.on {
+  display: block;
+}
+#comp .act.on::after {
+  content: '…';
+  display: inline-block;
+  animation: actdots 1.2s steps(4, end) infinite;
+  overflow: hidden;
+  vertical-align: bottom;
+  width: 0;
+}
+@keyframes actdots {
+  to {
+    width: 1.2em;
+  }
+}
 #ch .typ {
   color: var(--mut);
   font-size: 12px;
