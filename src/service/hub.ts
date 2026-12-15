@@ -1578,7 +1578,7 @@ export class Hub implements HubApi {
       { timeoutMs: 30_000 },
     );
     return x.code === 0
-      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.`
+      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.${r.text ? ` The text after the URL was ignored: the automatic review takes no instructions.` : ''}`
       : `!review failed: could not label ${repo}#${r.n}: ${(x.stderr.trim() || `gh exited ${x.code}`).slice(0, 200)}`;
   }
 
