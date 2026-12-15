@@ -1,0 +1,46 @@
+#!/bin/sh
+# Issues the board's HTTPS certificate from a private CA kept next to the hub config, for use over a private network (tailnet).
+# Re-running reuses the CA and reissues only the board certificate, so devices that trust the CA keep working.
+#   sh scripts/make-cert.sh <dns-name> [ip ...]
+#   sh scripts/make-cert.sh host.example.ts.net 100.64.0.1
+# Output (folder <config>/tls, owner-only): ca.crt (install as trusted on each device), ca.key, board.crt, board.key.
+# Needs openssl (Git for Windows ships it). Config folder: %APPDATA%\discord-agent-hub on Windows, else ${XDG_CONFIG_HOME:-~/.config}/discord-agent-hub.
+set -eu
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' # Git Bash would rewrite "/CN=..." into a Windows path
+[ $# -ge 1 ] || { echo "usage: sh scripts/make-cert.sh <dns-name> [ip ...]" >&2; exit 2; }
+name=$1
+shift
+if [ -n "${APPDATA:-}" ]; then base=$(cygpath -u "$APPDATA" 2>/dev/null || printf '%s' "$APPDATA"); else base=${XDG_CONFIG_HOME:-$HOME/.config}; fi
+dir="$base/discord-agent-hub/tls"
+umask 077
+mkdir -p "$dir"
+cd "$dir"
+
+if [ ! -f ca.key ] || [ ! -f ca.crt ]; then
+  # 10 years: the CA only signs this board's certificate and stays on this machine.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+    -subj "/CN=discord-agent-hub local CA" -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt 2>/dev/null
+  echo "Created a new CA: install $dir/ca.crt as a trusted root on each device that opens the board."
+fi
+
+san="DNS:$name"
+for ip in "$@"; do san="$san,IP:$ip"; done
+cat > board.ext <<EOF
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=$san
+EOF
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$name" -keyout board.key -out board.csr 2>/dev/null
+# 397 days: within the maximum Apple and browsers accept for a server certificate.
+openssl x509 -req -in board.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 397 -extfile board.ext -out board.crt 2>/dev/null
+rm -f board.csr board.ext
+chmod 600 ca.key board.key
+
+win=$(cygpath -w "$dir" 2>/dev/null || printf "%s" "$dir")
+echo "Board certificate for $san, valid 397 days. config.json:"
+echo "  board.tlsCert = $win/board.crt"
+echo "  board.tlsKey  = $win/board.key"
+echo "  board.origin  = https://$name:<board.port>"
+openssl x509 -in board.crt -noout -enddate
