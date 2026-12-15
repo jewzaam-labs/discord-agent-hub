@@ -172,7 +172,7 @@ test('a failed post does not spend the owner-recovery slot', async () => {
   assert.ok((await q.auth.request('e', 'UA')).ok, 'the reserved slot is still there');
 });
 
-test('sessions: 7 day cap, 12 h idle, touch extends, sign-out, sign-out-all', async () => {
+test('sessions: 7 day cap with no idle expiry, sign-out, sign-out-all', async () => {
   const { auth, clock } = setup();
   const mk = async (src: string) => {
     const r = await req(auth, src);
@@ -180,12 +180,10 @@ test('sessions: 7 day cap, 12 h idle, touch extends, sign-out, sign-out-all', as
     return auth.status(r.requestId, r.nonce).token!;
   };
   const t1 = await mk('a');
-  clock.t += 11 * HOUR;
-  assert.ok(auth.validate(t1)); // touch
-  clock.t += 11 * HOUR;
-  assert.ok(auth.validate(t1, false)); // no touch
-  clock.t += 2 * HOUR;
-  assert.equal(auth.validate(t1), null); // idle > 12 h since the last touch
+  clock.t += 6 * 24 * HOUR;
+  assert.ok(auth.validate(t1, false)); // untouched for 6 days: still signed in (owner: no idle sign-out)
+  clock.t += 24 * HOUR;
+  assert.equal(auth.validate(t1), null); // 7 days after sign-in
 
   const t2 = await mk('a');
   for (let i = 0; i < 15; i++) {
