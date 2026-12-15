@@ -660,7 +660,7 @@ test('!review <PR url>: creates the label, adds it, no thread or checkout', asyn
   const r = await say(h, 'main', '!review https://github.com/o/r/pull/7 ignored text');
   assert.equal(
     txt(r),
-    'o/r#7 labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.',
+    'o/r#7 labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop. The text after the URL was ignored: the automatic review takes no instructions.',
   );
   assert.deepEqual(
     calls.map((c) => [c.cmd, ...c.args]),
@@ -689,7 +689,7 @@ test('!review <PR url>: a failing label create (label exists) is ignored; a fail
   const ok = labelHub(t, [{ code: 1, stderr: 'already exists' }, { code: 0 }]);
   assert.match(
     txt(await say(ok.h, 'main', '!review https://github.com/o/r/pull/7')),
-    /^o\/r#7 labelled automated-review/,
+    /^o\/r#7 labelled automated-review.*Remove the label to stop\.$/,
   );
   const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: ` ${'x'.repeat(300)}` }]);
   assert.equal(
