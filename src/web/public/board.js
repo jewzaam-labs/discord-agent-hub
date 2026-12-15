@@ -435,7 +435,11 @@ function buildChat() {
     const s = session(sel);
     sendCmd(s && s.paused ? '!resume' : '!pause');
   });
-  ch.append(title, model, typ, h('div', 'sp'), pause, stop);
+  const compact = on(h('button', 'btn', 'Compact'), 'click', () => sendCmd('/compact'));
+  compact.title = 'Compact the session context (/compact)';
+  const close = twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => sendCmd('!close'));
+  close.title = 'End the session and archive the thread (!close)';
+  ch.append(title, model, typ, h('div', 'sp'), pause, compact, close, stop);
   const msgs = h('div');
   msgs.id = 'msgs';
   const comp = h('div');
@@ -469,7 +473,7 @@ function buildChat() {
   box.append(attach, chips, ta, mic, send, fin);
   comp.append(recSlot, box);
   chat.append(ch, msgs, comp);
-  ui = { title, model, typ, pause, stop, msgs, recSlot, chips, ta, mic, send };
+  ui = { title, model, typ, pause, compact, close, stop, msgs, recSlot, chips, ta, mic, send };
   renderChips();
 }
 function renderTitle() {
@@ -479,7 +483,7 @@ function renderTitle() {
   ui.model.textContent = s ? modelLine(s.model, s.contextPercent) : '';
   ui.model.style.color = (s && modelColor(cfg, s.model)) || '';
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
-  ui.pause.classList.toggle('hidden', !s);
+  for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);
   ui.pause.textContent = s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
 }
@@ -1137,6 +1141,22 @@ async function onRecStop(r) {
 }
 
 // ---------- new thread and profile menu ----------
+// two clicks: the first only arms the button for 4 seconds, so a stray click does not act
+function twoClick(b, armedText, fn) {
+  const label = b.textContent;
+  let armed = 0;
+  return on(b, 'click', (e) => {
+    e.stopPropagation();
+    if (armed) {
+      clearTimeout(armed);
+      armed = 0;
+      b.textContent = label;
+      return fn();
+    }
+    b.textContent = armedText;
+    armed = setTimeout(() => ((armed = 0), (b.textContent = label)), 4000);
+  });
+}
 let openNew = ''; // thread made with "+": opened as soon as the board state lists it
 function openNewThread() {
   const id = openNew;
@@ -1201,16 +1221,7 @@ function profileMenu() {
     row.append(paintModel(h('span', '', k), k), inp, reset);
     menu.append(row);
   }
-  // two clicks: the first only arms the button for 4 seconds, so a stray click does not sign out
-  const so = h('button', 'btn dng so', 'Sign out');
-  let armed = 0;
-  on(so, 'click', (e) => {
-    e.stopPropagation();
-    if (armed) return signOut();
-    so.textContent = 'Click again to sign out';
-    armed = setTimeout(() => ((armed = 0), (so.textContent = 'Sign out')), 4000);
-  });
-  menu.append(so);
+  menu.append(twoClick(h('button', 'btn dng so', 'Sign out'), 'Click again to sign out', signOut));
 }
 on($('newb'), 'click', newThread);
 on($('me'), 'click', (e) => (e.stopPropagation(), profileMenu()));
