@@ -28,7 +28,18 @@ Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Create the Disco
 
 `node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a sign-in lockout, resets the per-hour request counters and reserves a slot so the next request is accepted even while other requests are open; `!signout-all` ends all board sessions (open event streams close at once).
 
-Flags: `--config-dir <dir>` (config folder, default `%APPDATA%discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), plus the logging flags below.
+Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), plus the logging flags below.
+
+### HTTPS on a private network (tailnet)
+
+The board is HTTPS only. On a tailnet without public certificates, issue one from a private CA:
+
+1. `sh scripts/make-cert.sh <tailnet DNS name> [tailnet IP ...]` (Git Bash on Windows). The first run creates the CA in `<config folder>/tls`; later runs reuse it and reissue only the board certificate (valid 397 days), so re-run before it expires.
+2. Put the printed `board.tlsCert`, `board.tlsKey` and `board.origin` into `config.json`, and set `board.host` to the tailnet IP (or `0.0.0.0`) so other tailnet devices reach it.
+3. Install `ca.crt` as a trusted root on every device that opens the board (Windows: Trusted Root Certification Authorities; iPhone: install the profile, then enable full trust in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Encryption & credentials > Install a certificate > CA certificate). Not verified on every platform here.
+4. Restart the hub and open `https://<tailnet DNS name>:<board.port>`.
+
+`ca.key` signs anything a device that trusts `ca.crt` will accept: it never leaves the hub machine.
 
 ### Logging flags (hub and drop)
 
@@ -58,7 +69,7 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 
 `!signout-all` and board sign-out do not reach the drop: a drop session cookie is a signed, stateless token and the drop holds no hub state. Its lifetime is therefore `sessionTtlMs`, default 5 minutes (the read token's lifetime), so a signed-out device keeps read access to listings and downloads for at most that long. Lower `sessionTtlMs` to narrow the window; raising it widens it.
 
-`drop.json` keys (default `%APPDATA%discord-agent-hubdrop.json`):
+`drop.json` keys (default `%APPDATA%\discord-agent-hub\drop.json`):
 
 | Key                   | Default                                                                           |
 | --------------------- | --------------------------------------------------------------------------------- |
