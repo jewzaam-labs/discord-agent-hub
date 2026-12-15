@@ -15,6 +15,8 @@ const s = (id: string, state: BoardSession['state'], last: number | null): Board
   background: 0,
   folder: id,
   contextPercent: null,
+  paused: false,
+  held: 0,
 });
 
 test('fmtCountdown matches the mock', () => {

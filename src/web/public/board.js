@@ -110,6 +110,7 @@ function setState(s) {
     if (id) {
       pendingNew = null;
       select(id);
+      if (ui) ui.ta.focus(); // type straight away
     }
   }
   if (sel !== 'main' && !s.sessions.some((x) => x.id === sel)) select('main');
@@ -382,6 +383,7 @@ function sessionRow(s) {
   m.append(ml);
   if (s.scheduleCount) m.append(tag('⏰ ' + s.scheduleCount));
   if (s.todoCount) m.append(tag('☑ ' + s.todoCount));
+  if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
   body.append(h('div', 'n', threadName(s.id)), m);
   r.append(h('span', 'dot ' + s.state), body);
@@ -400,7 +402,11 @@ function buildChat() {
   const typ = h('span', 'typ');
   const stop = on(h('button', 'btn dng', 'Stop'), 'click', () => post('/api/stop', { threadId: sel }));
   const model = h('span', 'typ');
-  ch.append(title, model, typ, h('div', 'sp'), stop);
+  const pause = on(h('button', 'btn'), 'click', () => {
+    const s = session(sel);
+    sendCmd(s && s.paused ? '!resume' : '!pause');
+  });
+  ch.append(title, model, typ, h('div', 'sp'), pause, stop);
   const msgs = h('div');
   msgs.id = 'msgs';
   const comp = h('div');
@@ -434,7 +440,7 @@ function buildChat() {
   box.append(attach, chips, ta, mic, send, fin);
   comp.append(recSlot, box);
   chat.append(ch, msgs, comp);
-  ui = { title, model, typ, stop, msgs, recSlot, chips, ta, mic, send };
+  ui = { title, model, typ, pause, stop, msgs, recSlot, chips, ta, mic, send };
   renderChips();
 }
 function renderTitle() {
@@ -444,6 +450,8 @@ function renderTitle() {
   ui.model.textContent = s ? modelLine(s.model, s.contextPercent) : '';
   ui.model.style.color = (s && modelColor(cfg, s.model)) || '';
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
+  ui.pause.classList.toggle('hidden', !s);
+  ui.pause.textContent = s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
 }
 function select(id) {
@@ -775,6 +783,14 @@ function resultText(r) {
   if (r.kind === 'todos')
     return r.items.length ? r.items.map((x) => (x.done ? '☑ ' : '☐ ') + x.text).join('\n') : 'No to-dos';
   return '';
+}
+// a board button for a text command: same path as typing it
+async function sendCmd(text) {
+  const tid = sel;
+  const r = await post('/api/send', { threadId: tid, text });
+  if (!r.ok) return localMsg(tid, 'Send failed: ' + errText(r));
+  const t = resultText(r.data && r.data.result);
+  if (t) localMsg(tid, t);
 }
 let sending = false;
 async function doSend() {

@@ -97,6 +97,8 @@ export interface BoardSession {
   review?: string; // reviewKey for !review threads
   folder: string; // drop folder name for the thread (see util/folder-name.ts)
   contextPercent: number | null; // share of the context window in use (runner mirror); null until reported
+  paused: boolean; // !pause: incoming messages are held
+  held: number; // messages held while paused
 }
 
 export interface ScheduleItem {
