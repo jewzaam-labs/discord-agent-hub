@@ -51,6 +51,7 @@ const STATIC: Record<string, [string, string]> = {
   '/order.js': ['order.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
+  '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
 };
 
 const ID = /^[\w-]{1,64}$/;
