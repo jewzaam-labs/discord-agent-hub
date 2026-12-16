@@ -20,6 +20,9 @@ export interface RawPr {
   reviewDecision?: string | null;
   reviewRequestedFrom: string[];
   labels?: string[]; // GitHub label names on the PR
+  // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
+  // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
+  reviewRunningSince?: string;
   // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
   checks: {
     name: string;
@@ -49,6 +52,9 @@ export interface Classified {
 }
 
 const REVIEW_CHECK = 'automated-review';
+const RUNNING_CONTEXT = 'automated-review/running';
+/** A pending running status older than this is a crashed review task's leftover, not a review. */
+const RUNNING_MAX_MS = 2 * 3600_000;
 /** A PR carrying this label is dismissed from the review lists (and skipped by the automatic review). State lives on GitHub. */
 export const DISMISS_LABEL = 'review-dismissed';
 const PASSING = new Set(['success', 'neutral', 'skipped']);
@@ -101,6 +107,9 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
 
   const rc = p.checks.find((c) => c.name === REVIEW_CHECK);
   const hasReview = p.agentReview?.sha === p.headSha;
+  const runStart = ms(p.reviewRunningSince);
+  if (runStart && !hasReview && now - runStart < RUNNING_MAX_MS)
+    return { state: 'reviewing', tag: `running ${mins(now - runStart)}m`, tone: 'b', detail: `sha ${sha7}` };
   if (rc?.status === 'in_progress') {
     const started = ms(rc.startedAt) || ms(p.pushedAt) || updated;
     return { state: 'reviewing', tag: `running ${mins(now - started)}m`, tone: 'b', detail: `sha ${sha7}` };
@@ -229,7 +238,7 @@ const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } he
   author { login } repository { nameWithOwner }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
-    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }
+    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } } } } } } }
   reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
   reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
@@ -266,7 +275,7 @@ interface GqlPr {
 }
 type GqlContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt: string | null }
-  | { __typename: 'StatusContext'; context: string; state: string };
+  | { __typename: 'StatusContext'; context: string; state: string; createdAt?: string };
 
 const MARKER = /^(Automated review on behalf of|Review generated with) /;
 const FINDING = /^#### [CI][0-9]+:/m;
@@ -277,6 +286,7 @@ const toStatus = (s: string): 'queued' | 'in_progress' | 'completed' =>
 export function toRawPr(g: GqlPr): RawPr {
   const commit = g.commits.nodes[0]?.commit;
   const checks: RawPr['checks'] = [];
+  let runningSince: string | undefined;
   for (const c of commit?.statusCheckRollup?.contexts.nodes ?? []) {
     if (!c) continue;
     if (c.__typename === 'CheckRun')
@@ -286,7 +296,9 @@ export function toRawPr(g: GqlPr): RawPr {
         conclusion: c.conclusion?.toLowerCase() ?? null,
         startedAt: c.startedAt,
       });
-    else if (c.__typename === 'StatusContext')
+    else if (c.__typename === 'StatusContext' && c.context === RUNNING_CONTEXT) {
+      if (c.state === 'PENDING') runningSince = c.createdAt;
+    } else if (c.__typename === 'StatusContext')
       checks.push({
         name: c.context,
         status: c.state === 'PENDING' || c.state === 'EXPECTED' ? 'in_progress' : 'completed',
@@ -332,6 +344,7 @@ export function toRawPr(g: GqlPr): RawPr {
     mergeable: g.mergeable,
     mergeStateStatus: g.mergeStateStatus,
     reviewDecision: g.reviewDecision,
+    ...(runningSince ? { reviewRunningSince: runningSince } : {}),
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
     reviewRequestedFrom: g.reviewRequests.nodes.flatMap((n) => {
       const r = n?.requestedReviewer;
