@@ -1175,6 +1175,7 @@ export class Hub implements HubApi {
         asking: s?.question != null,
         model: m.model,
         lastUserMessageAt: m.lastUserMessageAt,
+        ...(m.lastUserText ? { lastUserText: m.lastUserText } : {}),
         scheduleCount: this.schedules.open(m.id).length,
         todoCount: this.todos.list(m.id).length,
         background: s?.background ?? 0,
@@ -1496,14 +1497,15 @@ export class Hub implements HubApi {
     return m;
   }
 
-  private touchUser(meta: ThreadMeta): void {
+  private touchUser(meta: ThreadMeta, text?: string): void {
     meta.lastUserMessageAt = this.clock.now(); // the board's sort key: only text the user submitted moves it
+    if (text?.trim()) meta.lastUserText = text.trim().slice(0, 300);
     this.store.save();
     this.publish();
   }
 
   private async userText(meta: ThreadMeta, i: Incoming): Promise<CommandResult> {
-    this.touchUser(meta);
+    this.touchUser(meta, i.text);
     if (i.origin === 'web') await this.safe('mirror', () => this.chat.say(meta.id, { text: `🌐 ${i.text}` })); // Discord stays a complete record
     if (meta.paused) {
       const extra = (i.attachments ?? []).map((p) => `\n[attachment: ${p}]`).join('');

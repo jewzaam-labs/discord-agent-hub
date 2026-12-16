@@ -472,6 +472,7 @@ button:disabled {
   overflow: hidden;
 }
 #chat {
+  position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
   min-height: 0;
@@ -1198,4 +1199,39 @@ button:disabled {
 }
 .ctx input {
   width: 100%;
+}
+
+.tip {
+  position: fixed;
+  z-index: 45;
+  max-width: 320px;
+  padding: 8px 10px;
+  background: var(--card);
+  border: 1px solid #333b4d;
+  border-radius: 8px;
+  box-shadow: 0 10px 30px #000a;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.jump {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #f5b53d;
+  color: #111;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 6px 20px #000b;
+}
+.jump:hover {
+  background: #ffc95e;
 }
