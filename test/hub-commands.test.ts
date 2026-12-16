@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { HELP } from '../src/service/commands.ts';
-import { DUMP_PROMPT } from '../src/service/hub.ts';
+import { DUMP_PROMPT, spawnDetached } from '../src/service/hub.ts';
 import type { AuthPort } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
@@ -804,7 +804,7 @@ test('startReview: starts the review script detached with -Pr <url>', async (t) 
     settings: { reviewStartScript: script },
     hub: {
       deps: {
-        spawnDetached: (cmd, args) => {
+        spawnDetached: async (cmd, args) => {
           if (fail) throw new Error('spawn EACCES');
           seen.push({ cmd, args });
         },
@@ -820,4 +820,9 @@ test('startReview: starts the review script detached with -Pr <url>', async (t) 
   const missing = makeHub({ settings: { reviewStartScript: '/nope/r.ps1' } });
   t.after(missing.cleanup);
   assert.match((await missing.hub.startReview(url)).text, /not found at \/nope\/r\.ps1, set reviewStartScript/);
+});
+
+test('spawnDetached: resolves once the process runs, rejects when it cannot start', async () => {
+  await spawnDetached(process.execPath, ['-e', '']);
+  await assert.rejects(spawnDetached('no-such-command-xyz', []), /ENOENT/);
 });
