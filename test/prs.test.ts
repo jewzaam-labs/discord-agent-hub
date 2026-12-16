@@ -562,3 +562,44 @@ test('classifyPr: a PR labelled review-dismissed is in no list, approved or not'
   assert.equal(classifyPr(pr({ labels: ['review-dismissed'], reviewDecision: 'APPROVED' }), NOW, O), null);
   assert.ok(classifyPr(pr({ labels: ['other'] }), NOW, O));
 });
+
+test('a pending automated-review/running status on the head means Reviewing, with its real start time', () => {
+  const withStatus = (state: string) =>
+    toRawPr(
+      gql({
+        commits: {
+          nodes: [
+            {
+              commit: {
+                committedDate: '2026-12-12T11:40:00Z',
+                statusCheckRollup: {
+                  contexts: {
+                    nodes: [
+                      {
+                        __typename: 'StatusContext',
+                        context: 'automated-review/running',
+                        state,
+                        createdAt: iso(5 * MIN),
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+        reviewDecision: 'REVIEW_REQUIRED',
+      }) as never,
+    );
+  const running = withStatus('PENDING');
+  assert.equal(running.reviewRunningSince, iso(5 * MIN));
+  assert.equal(running.checks.length, 0, 'it is not a CI check: it must not block or fail anything');
+  assert.equal(withStatus('SUCCESS').reviewRunningSince, undefined);
+  const card = classifyPr({ ...running, agentReview: null, approvals: [] }, NOW, O);
+  assert.deepEqual([card?.state, card?.tag], ['reviewing', 'running 5m']);
+  // a crashed task's leftover (older than 2 h), or a review already posted at this head, is not "running"
+  const stale = { ...running, reviewRunningSince: iso(3 * 60 * MIN), agentReview: null, approvals: [] };
+  assert.equal(classifyPr(stale, NOW, O)?.state, 'pending');
+  const done = { ...running, agentReview: { sha: running.headSha, findings: 0 }, approvals: [] };
+  assert.notEqual(classifyPr(done, NOW, O)?.state, 'reviewing');
+});
