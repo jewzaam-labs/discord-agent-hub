@@ -193,6 +193,34 @@ data: ${JSON.stringify(e.prefs)}
     emit({ type: 'prefs', prefs: hub.prefs() });
   }
 
+  // Chat thumbnails: images only, never more than the upload cap, shown inline but sandboxed (an SVG cannot run script).
+  const IMAGE_TYPES: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+  };
+  function serveChatImage(res: http.ServerResponse, f: { path: string; name: string } | null): void {
+    const type = f ? IMAGE_TYPES[path.extname(f.path).toLowerCase()] : undefined;
+    if (!f || !type) throw new HttpError(404, 'not found');
+    let data: Buffer;
+    try {
+      if (fs.statSync(f.path).size > MAX_UPLOAD_BYTES) throw new Error('too large');
+      data = fs.readFileSync(f.path);
+    } catch {
+      throw new HttpError(404, 'not found');
+    }
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Content-Length': data.length,
+      'Content-Disposition': 'inline',
+      'Content-Security-Policy': 'sandbox',
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.end(data);
+  }
+
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;
@@ -278,6 +306,12 @@ data: ${JSON.stringify(e.prefs)}
       if (p === '/api/state') return send(res, 200, hub.snapshot());
       if (p === '/api/prefs') return send(res, 200, hub.prefs());
       if (p === '/api/events') return events(req, res, token);
+      const fm = /^\/api\/file\/([^/]+)\/([^/]+)\/(\d{1,3})$/.exec(p);
+      if (fm)
+        return serveChatImage(
+          res,
+          hub.chatFile(await requireThread(decodeSegment(fm[1]!)), decodeSegment(fm[2]!), Number(fm[3])),
+        );
       const m = /^\/api\/chat\/([^/]+)$/.exec(p);
       if (m) return send(res, 200, hub.history(await requireThread(decodeSegment(m[1]!))));
       throw new HttpError(404, 'not found');

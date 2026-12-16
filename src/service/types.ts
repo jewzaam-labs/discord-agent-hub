@@ -223,6 +223,7 @@ export interface HubApi {
   setDiscordUp(up: boolean): void;
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];
+  chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | null;
   prefs(): Prefs;
   /** Merges validated board settings into the owner's prefs. */
   setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void;

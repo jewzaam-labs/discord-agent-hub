@@ -1415,6 +1415,12 @@ export class Hub implements HubApi {
   }
 
   // ---------- incoming text and commands ----------
+  /** A file attached to a chat message (the board's thumbnails). Only a path the hub itself recorded on that message is served. */
+  chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | null {
+    const f = this.store.chat(threadId).find((m) => m.id === msgId)?.files?.[n];
+    return f ? { path: f.path, name: f.name } : null;
+  }
+
   incoming(i: Incoming): Promise<CommandResult> {
     return this.handle(i, true);
   }
@@ -1449,7 +1455,16 @@ export class Hub implements HubApi {
         if (!meta) return failed('Unknown thread.');
       }
       const parsed = t.trimStart().startsWith('!') ? parse(t) : null;
-      if (record) this.addChat({ threadId: tid, role: 'user', text: t, origin: i.origin });
+      const sentFiles =
+        i.origin === 'web' ? (i.attachments ?? []).map((p) => ({ name: path.basename(p), path: p })) : [];
+      if (record)
+        this.addChat({
+          threadId: tid,
+          role: 'user',
+          text: t,
+          origin: i.origin,
+          ...(sentFiles.length ? { files: sentFiles } : {}),
+        });
       let r: CommandResult;
       if (parsed) {
         r =

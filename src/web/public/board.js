@@ -973,7 +973,23 @@ function bodyEl(m) {
   el.append(body);
   if (m.files && m.files.length) {
     const f = h('div', 'files');
-    for (const x of m.files) f.append(h('span', 'att', '📄 ' + x.name));
+    m.files.forEach((x, n) => {
+      if (!/\.(png|jpe?g|gif|webp)$/i.test(x.name)) return f.append(h('span', 'att', '📄 ' + x.name));
+      // a thumbnail that opens the full image in a new tab; the hub serves it by message and index, never by path
+      const src = '/api/file/' + encodeURIComponent(m.threadId) + '/' + encodeURIComponent(m.id) + '/' + n;
+      const a = h('a', 'thumb');
+      a.href = src;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      const img = h('img');
+      img.src = src;
+      img.alt = x.name;
+      img.title = x.name;
+      img.loading = 'lazy';
+      on(img, 'load', () => updateJump());
+      a.append(img);
+      f.append(a);
+    });
     el.append(f);
   }
   return el;
