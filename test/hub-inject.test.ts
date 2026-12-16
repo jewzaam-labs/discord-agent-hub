@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { makeHub } from '../testkit/fake-runner.ts';
+
+const setup = async (t: { after(f: () => unknown): void }) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  await h.hub.start();
+  const dir = path.join(h.settings.stateDir, 'inject');
+  const put = (name: string, v: unknown) =>
+    fs.writeFileSync(path.join(dir, name), typeof v === 'string' ? v : JSON.stringify(v));
+  const poll = async () => {
+    h.clock.advance(31_000);
+    await h.settle();
+  };
+  return { h, dir, put, poll };
+};
+
+test('inject-ready marker exists while the hub runs and is removed at stop', async (t) => {
+  const { h } = await setup(t);
+  const marker = path.join(h.settings.stateDir, 'inject-ready');
+  assert.ok(fs.existsSync(marker));
+  assert.ok(fs.statSync(path.join(h.settings.stateDir, 'inject')).isDirectory());
+  await h.hub.stop();
+  assert.ok(!fs.existsSync(marker));
+});
+
+test('agent notice: raw, prefixed, chat entry inject; file deleted', async (t) => {
+  const { h, dir, put, poll } = await setup(t);
+  const id = await h.thread();
+  put('a.json', { threadId: id, text: 'PR is approved', from: 'pr-notify' });
+  put('b.json.tmp', { threadId: id, text: 'half', from: 'x' });
+  await poll();
+  assert.deepEqual(
+    h.runner.sent.map((s) => s.text),
+    ['[automated, pr-notify] PR is approved'],
+  );
+  assert.ok(h.hub.history(id).some((m) => m.role === 'inject' && m.text === 'PR is approved'));
+  assert.deepEqual(fs.readdirSync(dir), ['b.json.tmp']);
+});
+
+test('forUser notice is posted with a mention, not sent to the session', async (t) => {
+  const { h, put, poll } = await setup(t);
+  const id = await h.thread();
+  put('a.json', { threadId: id, text: 'needs you', from: 'pr-notify', forUser: true });
+  await poll();
+  assert.equal(h.runner.sent.length, 0);
+  assert.ok(h.chat.said.some((m) => m.target === id && m.text === 'needs you' && m.mention === true));
+  assert.ok(h.hub.history(id).some((m) => m.role === 'system' && m.text === 'needs you'));
+});
+
+test('invalid, unknown-thread and closed-thread files are deleted without delivery', async (t) => {
+  const { h, dir, put, poll } = await setup(t);
+  const id = await h.thread();
+  const closed = await h.thread('gone');
+  await h.hub.incoming({ threadId: closed, text: '!close', origin: 'discord' });
+  put('1.json', 'not json');
+  put('2.json', { threadId: id, text: '', from: 'x' });
+  put('3.json', { threadId: '../x', text: 't', from: 'x' });
+  put('4.json', { threadId: id, text: 't' });
+  put('5.json', { threadId: '999999', text: 't', from: 'x' });
+  put('6.json', { threadId: closed, text: 't', from: 'x' });
+  const before = h.chat.said.length;
+  await poll();
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(h.runner.sent.length, 0);
+  assert.equal(h.chat.said.length, before);
+});

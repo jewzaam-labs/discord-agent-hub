@@ -435,6 +435,7 @@ export class Hub implements HubApi {
     this.rulesSeen = this.curRules().hash;
     this.pruneUploads();
     this.pruneState();
+    this.openInject();
     await this.safe('health', async () => {
       const up = await this.runner.health();
       if (up !== this.runnerUp) this.healthEdge('runner', up);
@@ -453,6 +454,7 @@ export class Hub implements HubApi {
         }
       });
       await this.safe('rules', () => this.checkRules());
+      await this.safe('inject', () => this.pollInject());
     });
     this.every(60_000, async () => {
       await this.pollPrs();
@@ -462,7 +464,76 @@ export class Hub implements HubApi {
     });
     this.track(this.pollPrs());
     this.track(this.checkDrop());
+    this.track(this.pollInject());
     this.publish();
+  }
+
+  private injectDir(): string {
+    return path.join(this.settings.stateDir, 'inject');
+  }
+
+  // The marker tells local writers (the PR notifier) that this hub takes <stateDir>/inject/*.json.
+  private openInject(): void {
+    try {
+      ensureOwnerOnlyDir(this.injectDir());
+      fs.writeFileSync(path.join(this.settings.stateDir, 'inject-ready'), new Date().toISOString());
+    } catch (e) {
+      this.log.error('inject open', { detail: full(e) });
+    }
+  }
+
+  // <stateDir>/inject/<id>.json {threadId, text, from, forUser?}: notices from local automation. Each file is taken once.
+  private async pollInject(): Promise<void> {
+    const dir = this.injectDir();
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      if (this.stopped) return;
+      const f = path.join(dir, n);
+      let j: Record<string, unknown> | null = null;
+      try {
+        const v: unknown = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
+        j = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null;
+      } catch {
+        /* invalid: dropped below */
+      }
+      fs.rmSync(f, { force: true });
+      const { threadId, text, from, forUser } = j ?? {};
+      if (
+        typeof threadId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(threadId) ||
+        typeof text !== 'string' ||
+        !text.trim() ||
+        typeof from !== 'string' ||
+        !from.trim() ||
+        (forUser !== undefined && typeof forUser !== 'boolean')
+      ) {
+        this.log.warn('inject file invalid, dropped', { file: n });
+        continue;
+      }
+      const meta = this.live(threadId);
+      if (!meta) {
+        this.log.warn('inject for unknown or closed thread, dropped', { file: n });
+        continue;
+      }
+      const body = text.slice(0, 8000);
+      if (forUser === true) {
+        this.addChat({ threadId, role: 'system', text: body });
+        await this.safe('say', () => this.chat.say(threadId, { text: body, mention: true }));
+        continue;
+      }
+      try {
+        await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, { raw: true, typing: true });
+      } catch (e) {
+        this.log.error('inject delivery', { id: threadId, detail: full(e) });
+        continue;
+      }
+      this.addChat({ threadId, role: 'inject', text: body });
+    }
   }
 
   /** stop(): shuts the hub down. stop(threadId): interrupts that thread's running turn (HubApi). */
@@ -474,6 +545,7 @@ export class Hub implements HubApi {
     this.stopAc.abort();
     for (const h of [...this.timers]) this.clock.clearTimeout(h);
     this.timers.clear();
+    fs.rmSync(path.join(this.settings.stateDir, 'inject-ready'), { force: true });
     this.store.flush(); // state is safe on disk before we wait on anything that may hang
     let t: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>((r) => {

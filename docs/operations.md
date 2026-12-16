@@ -108,3 +108,7 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 - Messages arrive empty in Discord: Message Content intent is off.
 - Runner offline chip: check the runner and `runner.url` / token file.
 - Run `npm run check:discord` to validate bot setup.
+
+## Inject folder (notices from local automation)
+
+Machine tools outside the hub (the PR notifier) deliver a notice to a thread by writing `<stateDir>/inject/<id>.json` (write `<id>.json.tmp`, then rename; `.tmp` files are ignored): `{"threadId": "<thread id>", "text": "<1-8000 chars>", "from": "<short name>", "forUser": false}`. Write only while `<stateDir>/inject-ready` exists; the hub creates it at start and removes it at stop. Files are read at start and every 30 s, then deleted (also when invalid, unknown thread or closed thread; a warning without the text is logged). Default: the text goes to the session as raw input prefixed `[automated, <from>] ` and shows as an `inject` chat entry. `forUser: true`: the text is posted in the thread with a mention and shown as a `system` chat entry; the session does not see it.
