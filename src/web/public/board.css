@@ -278,6 +278,32 @@ button:disabled {
   font-size: 12px;
   cursor: pointer;
 }
+/* PR card: optional row action in a left column (same column as the Schedules popover), then the card text */
+.pc.pc {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.pc .pb {
+  flex: 1;
+  min-width: 0;
+}
+.pc .x,
+.pc .rs,
+.pc .note {
+  flex: none;
+  width: 74px;
+  padding-top: 2px;
+}
+.pc .note {
+  color: var(--mut);
+  font-size: 12px;
+}
+.pc .x {
+  color: var(--bad);
+  font-size: 12px;
+  cursor: pointer;
+}
 .sch.dim .tx {
   color: var(--mut);
 }

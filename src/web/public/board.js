@@ -249,18 +249,29 @@ function prPop(cards) {
     a.rel = 'noopener noreferrer';
     const t = h('div', 't');
     t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), h('span', 'tag ' + (c.tone || ''), c.tag));
-    a.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
+    const body = h('div', 'pb');
+    body.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
+    // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
+    const run = c.state === 'reviewing' ? 'cancel' : c.state === 'pending' ? 'start' : '';
+    if (run) a.append(prAction(c, run));
+    a.append(body);
     p.append(a);
-    // killing a running review: armed by a first click; the chip updates on the next feed poll
-    if (c.state === 'reviewing')
-      p.append(
-        twoClick(h('button', 'btn dng', 'Cancel'), 'Click again to cancel the review', async () => {
-          const r = await post('/api/review/cancel', { url: c.url });
-          localMsg(sel, r.ok ? r.data.text : 'Cancel failed: ' + errText(r));
-        }),
-      );
   }
   return p;
+}
+
+// Cancel kills work that cannot be restored: two clicks. Start now is harmless: one click. The card updates on the next feed poll.
+function prAction(c, run) {
+  const el = h('span', run === 'cancel' ? 'x' : 'rs', run === 'cancel' ? '✕ Cancel' : '▶ Start now');
+  const guard = (e) => (e.preventDefault(), e.stopPropagation()); // the card is a link to the PR
+  const done = async () => {
+    const note = on(h('span', 'note', '…'), 'click', guard);
+    el.replaceWith(note);
+    const r = await post('/api/review/' + run, { url: c.url });
+    note.textContent = r.ok ? (r.data.ok ? '' : '⚠ ') + r.data.text : '⚠ ' + errText(r);
+  };
+  if (run === 'cancel') return on(twoClick(el, 'Click again', done), 'click', guard);
+  return on(el, 'click', (e) => (guard(e), done()));
 }
 
 function popHeader(title) {

@@ -1,0 +1,40 @@
+# Board UI standards: buttons and actions
+
+Rules for where actions go on the board and how they look. They are drawn from placements the owner already accepted. New UI follows them, and a change to them is an owner decision. Consistency comes first: an action of the same kind looks and sits the same everywhere.
+
+## Placement by context
+
+| Context                                               | Where actions go                                                     | Style                                 | Examples (accepted)                                         |
+| ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------- |
+| Thread header (the open thread)                       | Right end of the header bar, in a row                                | Bordered buttons (`btn`)              | Pause, Compact, Close, Stop                                 |
+| Thread list header                                    | Right end, next to the "Threads" label                               | Square icon buttons (`ib`)            | 🔍 find, ✉ unread only, + new thread                        |
+| Thread list row                                       | Not on the row itself: right-click menu (long-press on touch)        | Menu items                            | Rename, Open in Discord, Move to top, Move to bottom, Close |
+| Popover rows (top chips: Schedules, To-dos, PR cards) | **Left column** of the row, fixed width (74 px), before the row text | Text action with a leading symbol     | ✕ Cancel, ↺ Restore, ↺ Retry, ▶ Start now                   |
+| Composer                                              | Inside the composer box, right side                                  | Icon buttons, then the primary button | 🎙 record, Send                                              |
+| Recording bar                                         | Inside the bar, after the timer                                      | Small text buttons (`rb`)             | ⏸ Pause, ⏹ Stop, ✕ Cancel                                   |
+| Message                                               | On hover, top right of the message                                   | Small overlay button                  | Mark unread                                                 |
+| Profile menu                                          | Bottom of the menu, full width                                       | Bordered button                       | Sign out                                                    |
+
+## Colour and symbol
+
+- **Stops or removes something:** red (`--bad`). Uses the ✕ symbol in text actions. Examples: Stop, Close, Cancel, Sign out.
+- **Starts, restores or retries:** accent blue (`--acc`). Uses ▶ or ↺. Examples: Start now, Restore, Retry.
+- **Neutral actions:** the default button colour. Examples: Pause, Compact, Move to top.
+- One primary (filled) button per area at most: Send in the composer, Create in the new-thread box.
+
+## Confirmation
+
+- **Irreversible, or kills running work:** two clicks. The first click changes the label to "Click again…" for 4 seconds (the `twoClick` helper). Examples: Close a thread, Cancel a running review, Sign out.
+- **Discards recorded input:** a modal with an explicit choice. Example: discarding a voice recording.
+- **Reversible or harmless:** one click, no confirmation. Examples: cancelling a schedule (it can be restored), Start now, Pause, Move to top.
+
+## Results
+
+- The result appears **where the action was**: it replaces the action text in place (e.g. "Review cancelled.", "⚠ No running review for that PR."). It does not go to the chat of whichever thread is open.
+- A failure starts with ⚠ and says why in one short line.
+- State shown elsewhere (chips, dots, counts) is never changed by the board on its own. It updates when the hub pushes the next state.
+
+## Links
+
+- A card that links somewhere (PR cards open the PR) keeps its whole surface as the link. A row action inside it stops the click from opening the link.
+- Links to other sites open in a new tab (`rel="noopener noreferrer"`).

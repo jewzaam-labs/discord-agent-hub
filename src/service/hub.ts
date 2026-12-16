@@ -1,5 +1,6 @@
 // The state and command service: owns threads, schedules, to-dos and the board model; drives the runner and the chat port.
 // Everything else (Discord adapter, web server, main) is a client of this class. See docs/architecture/design.md sections 2, 6, 7, 8, 12, 13.
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -188,6 +189,7 @@ export interface HubOptions {
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     run?: review.Run; // runs the review-cancel script (default: the real one)
+    spawnDetached?: (cmd: string, args: string[]) => void; // starts the review script without waiting (default: child_process.spawn, detached)
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
   };
 }
@@ -1311,6 +1313,24 @@ export class Hub implements HubApi {
     if (r.code === 0 && out === 'not-running') return { ok: true, text: 'No running review for that PR.' };
     const why = r.timedOut ? 'timed out' : (r.stderr.trim() || out || `exit ${r.code}`).split('\n')[0]!.slice(0, 100);
     return { ok: false, text: `Cancel failed: ${why}` };
+  }
+
+  async startReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const script =
+      this.settings.reviewStartScript ?? path.join(this.settings.sourceRoot, '_claude', 'tools', 'pr-autoreview.ps1');
+    if (!fs.existsSync(script))
+      return { ok: false, text: `Start failed: script not found at ${script}, set reviewStartScript in config.json.` };
+    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Pr', url];
+    // a review runs for many minutes: started detached, its progress shows on the PR card through the feed
+    const go =
+      this.deps.spawnDetached ??
+      ((cmd: string, a: string[]) => spawn(cmd, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref());
+    try {
+      go('powershell', args);
+    } catch (e) {
+      return { ok: false, text: `Start failed: ${short(e).slice(0, 100)}` };
+    }
+    return { ok: true, text: 'Review starting.' };
   }
 
   async reopen(threadId: string): Promise<{ ok: boolean; text: string }> {

@@ -52,6 +52,7 @@ const hub: HubApi = {
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
+  startReview: async (u) => (calls.push('start:' + u), { ok: true, text: 'Review starting.' }),
   cancelReview: async (u) => (calls.push('cancel:' + u), { ok: true, text: 'Review cancelled.' }),
   reopen: async (t) => (calls.push('reopen:' + t), { ok: t === 't1', text: t === 't1' ? 'reopened' : 'no' }),
   newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
@@ -559,7 +560,7 @@ test('read: validates thread and message, force defaults to false', async () => 
   assert.equal((await post('/api/read', { threadId: 't1', upTo: 'm1', force: 'yes' }, session)).status, 400);
 });
 
-test('/api/new, /api/reopen and /api/review/cancel: pass validated input to the hub', async () => {
+test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input to the hub', async () => {
   const session = await signIn();
   calls.length = 0;
   const r = await post('/api/new', { title: 'research x' }, session);
@@ -609,6 +610,10 @@ test('/api/new, /api/reopen and /api/review/cancel: pass validated input to the 
     assert.equal((await post('/api/review/cancel', { url: bad }, session)).status, 400, bad);
   assert.equal((await post('/api/review/cancel', {}, session)).status, 400);
   assert.deepEqual(calls, ['cancel:' + url]);
+  const rs = await post('/api/review/start', { url }, session);
+  assert.equal(rs.json.text, 'Review starting.');
+  assert.equal((await post('/api/review/start', { url: url + '/files' }, session)).status, 400);
+  assert.deepEqual(calls.at(-1), 'start:' + url);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {
