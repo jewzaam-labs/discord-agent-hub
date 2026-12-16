@@ -21,7 +21,6 @@ const PR_GROUPS = [
   ['pending', 'Pending', 'pend'],
   ['reviewing', 'Reviewing', 'blue'],
   ['ready', 'Ready', 'green'],
-  ['approved', 'Approved', 'appr'],
 ];
 
 const DOT_HELP = {
@@ -158,6 +157,17 @@ function threadName(id) {
 }
 
 // ---------- top bar ----------
+// Approved is not a group of its own: the hub merges a clean approved PR by itself, so it is hidden; one that is blocked
+// (checks failing, behind, conflict) needs attention and shows under Editing with an "approved" label.
+function prCards() {
+  return state.prs.flatMap((c) =>
+    c.state !== 'approved'
+      ? [c]
+      : c.tag === 'ready to merge'
+        ? []
+        : [{ ...c, state: 'editing', tag: 'approved · ' + c.tag, tone: 'y' }],
+  );
+}
 function renderTop() {
   if (!state) return;
   const top = $('top');
@@ -165,7 +175,7 @@ function renderTop() {
   const scroll = keep ? keep.scrollTop : 0;
   top.replaceChildren();
   for (const [key, label, cls] of PR_GROUPS) {
-    const cards = state.prs.filter((c) => c.state === key);
+    const cards = prCards().filter((c) => c.state === key);
     const chip = h('div', 'chip ' + cls + (pop === key ? ' open' : ''));
     chip.append(h('b', '', String(cards.length)), h('small', '', label));
     if (pop === key) chip.append(prPop(cards));
