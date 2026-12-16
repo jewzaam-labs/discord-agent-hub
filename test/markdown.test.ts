@@ -155,3 +155,10 @@ test('hostile or odd input never throws', () => {
   parseBlocks('*'.repeat(5000));
   parseBlocks('> '.repeat(500) + 'x');
 });
+
+test('a link whose url is wrapped in <angle brackets> (Discord no-embed form) is a link', () => {
+  assert.deepEqual(parseInline('[a#1](<https://github.com/o/r/pull/1>) x'), [
+    { t: 'a', href: 'https://github.com/o/r/pull/1', c: [{ t: 'text', v: 'a#1' }] },
+    { t: 'text', v: ' x' },
+  ]);
+});
