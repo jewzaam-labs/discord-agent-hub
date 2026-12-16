@@ -68,3 +68,34 @@ test('invalid, unknown-thread and closed-thread files are deleted without delive
   assert.equal(h.runner.sent.length, 0);
   assert.equal(h.chat.said.length, before);
 });
+
+test('a failed delivery keeps the file for the next poll; a later success delivers it once', async (t) => {
+  const { h, dir, put, poll } = await setup(t);
+  const id = await h.thread();
+  put('a.json', { threadId: id, text: 'CI failing', from: 'pr-review' });
+  h.runner.failNext('send', 503);
+  await poll();
+  assert.equal(h.runner.sent.length, 0);
+  assert.deepEqual(fs.readdirSync(dir), ['a.json'], 'kept for a retry');
+  assert.ok(!h.hub.history(id).some((m) => m.text === 'CI failing'), 'no chat entry before delivery');
+  await poll();
+  assert.deepEqual(
+    h.runner.sent.map((s) => s.text),
+    ['[automated, pr-review] CI failing'],
+  );
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(h.hub.history(id).filter((m) => m.text === 'CI failing').length, 1);
+});
+
+test('a forUser notice Discord refuses is retried, not lost', async (t) => {
+  const { h, dir, put, poll } = await setup(t);
+  const id = await h.thread();
+  put('a.json', { threadId: id, text: 'needs you', from: 'pr-review', forUser: true });
+  h.chat.failSayAll = new Error('discord down');
+  await poll();
+  assert.deepEqual(fs.readdirSync(dir), ['a.json']);
+  h.chat.failSayAll = null;
+  await poll();
+  assert.ok(h.chat.said.some((m) => m.target === id && m.text === 'needs you'));
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
