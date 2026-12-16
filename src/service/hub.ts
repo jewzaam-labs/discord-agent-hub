@@ -189,7 +189,7 @@ export interface HubOptions {
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     run?: review.Run; // runs the review-cancel script (default: the real one)
-    spawnDetached?: (cmd: string, args: string[]) => void; // starts the review script without waiting (default: child_process.spawn, detached)
+    spawnDetached?: (cmd: string, args: string[]) => Promise<void>; // starts the review script without waiting for it (default: spawnDetached below)
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
   };
 }
@@ -229,6 +229,18 @@ export function extractFiles(t: string): { text: string; requested: string[] } {
 }
 
 const PR_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
+
+/** Starts a process that outlives the call; resolves once it is running, rejects when it cannot start (ENOENT, EACCES, ...). */
+export function spawnDetached(cmd: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const c = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    c.once('error', reject); // stays attached: an 'error' with no listener would crash the hub
+    c.once('spawn', () => {
+      c.unref();
+      resolve();
+    });
+  });
+}
 
 export class Hub implements HubApi {
   private runner: RunnerPort;
@@ -1322,12 +1334,10 @@ export class Hub implements HubApi {
       return { ok: false, text: `Start failed: script not found at ${script}, set reviewStartScript in config.json.` };
     const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Pr', url];
     // a review runs for many minutes: started detached, its progress shows on the PR card through the feed
-    const go =
-      this.deps.spawnDetached ??
-      ((cmd: string, a: string[]) => spawn(cmd, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref());
     try {
-      go('powershell', args);
+      await (this.deps.spawnDetached ?? spawnDetached)('powershell', args);
     } catch (e) {
+      this.log.error('review start', { detail: short(e) });
       return { ok: false, text: `Start failed: ${short(e).slice(0, 100)}` };
     }
     return { ok: true, text: 'Review starting.' };
