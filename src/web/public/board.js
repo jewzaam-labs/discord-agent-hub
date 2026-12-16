@@ -652,6 +652,12 @@ function buildChat() {
       doSend();
     }
   });
+  on(ta, 'paste', (e) => {
+    const fl = [...((e.clipboardData && e.clipboardData.files) || [])];
+    if (!fl.length) return; // plain text pastes as usual
+    e.preventDefault();
+    for (const f of fl) addFile(sel, f);
+  });
   const mic = h('button', 'ib mic', '🎙');
   mic.title = 'Click to record';
   on(mic, 'click', onMic);
@@ -921,7 +927,19 @@ function msgEl(m) {
   return el;
 }
 function bodyEl(m) {
-  if (m.role === 'inject') return h('div', 'inj', '⚡ ' + m.text);
+  if (m.role === 'inject') {
+    const d = h('div', 'inj', '⚡ ');
+    // machine notices name PRs by URL: make them links (https only)
+    m.text.split(/(https:\/\/\S+)/).forEach((part, i) => {
+      if (i % 2 === 0) return d.append(document.createTextNode(part));
+      const a = h('a', '', part);
+      a.href = part;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      d.append(a);
+    });
+    return d;
+  }
   if (m.role === 'system') {
     const a = h('div', 'act');
     md(a, m.text);
