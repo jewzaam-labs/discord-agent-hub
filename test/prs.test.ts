@@ -556,3 +556,9 @@ test('PrFeed logs when the error changes and when it recovers', async () => {
   assert.match(logs[1]!, /boom b/);
   assert.match(logs[2]!, /recovered/);
 });
+
+test('classifyPr: a PR labelled review-dismissed is in no list, approved or not', () => {
+  assert.equal(classifyPr(pr({ labels: ['review-dismissed'] }), NOW, O), null);
+  assert.equal(classifyPr(pr({ labels: ['review-dismissed'], reviewDecision: 'APPROVED' }), NOW, O), null);
+  assert.ok(classifyPr(pr({ labels: ['other'] }), NOW, O));
+});
