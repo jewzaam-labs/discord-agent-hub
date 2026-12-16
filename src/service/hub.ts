@@ -100,6 +100,7 @@ const WEB_COMMANDS = new Set([
 const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
+const INJECT_TRIES = 120; // failed deliveries of one inject file before it is dropped (about an hour at the 30 s poll)
 const STATE_RETENTION_MS = 30 * 24 * 3600_000; // closed thread records, unused rules snapshots
 
 // Ported from the router's dump.js; machine paths and accounts are filled in from the settings by dumpPrompt().
@@ -249,6 +250,7 @@ export class Hub implements HubApi {
   private shown = new Map<string, string>();
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
+  private injectFails = new Map<string, number>(); // inject file name -> failed deliveries so far (kept for a retry)
   private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused (persisted in hub.json)
@@ -482,7 +484,8 @@ export class Hub implements HubApi {
     }
   }
 
-  // <stateDir>/inject/<id>.json {threadId, text, from, forUser?}: notices from local automation. Each file is taken once.
+  // <stateDir>/inject/<id>.json {threadId, text, from, forUser?}: notices from local automation. A file is removed once it is
+  // delivered or can never be (invalid, unknown or closed thread); a failed delivery stays for the next poll, up to INJECT_TRIES.
   private async pollInject(): Promise<void> {
     const dir = this.injectDir();
     let names: string[];
@@ -501,7 +504,18 @@ export class Hub implements HubApi {
       } catch {
         /* invalid: dropped below */
       }
-      fs.rmSync(f, { force: true });
+      const drop = (): void => {
+        fs.rmSync(f, { force: true });
+        this.injectFails.delete(n);
+      };
+      const failed = (e: unknown): void => {
+        const tries = (this.injectFails.get(n) ?? 0) + 1;
+        this.injectFails.set(n, tries);
+        if (tries < INJECT_TRIES)
+          return this.log.warn('inject delivery failed, will retry', { file: n, detail: short(e) });
+        this.log.error('inject delivery failed, dropped', { file: n, tries, detail: full(e) });
+        drop();
+      };
       const { threadId, text, from, forUser } = j ?? {};
       if (
         typeof threadId !== 'string' ||
@@ -513,26 +527,26 @@ export class Hub implements HubApi {
         (forUser !== undefined && typeof forUser !== 'boolean')
       ) {
         this.log.warn('inject file invalid, dropped', { file: n });
+        drop();
         continue;
       }
       const meta = this.live(threadId);
       if (!meta) {
         this.log.warn('inject for unknown or closed thread, dropped', { file: n });
+        drop();
         continue;
       }
       const body = text.slice(0, 8000);
-      if (forUser === true) {
-        this.addChat({ threadId, role: 'system', text: body });
-        await this.safe('say', () => this.chat.say(threadId, { text: body, mention: true }));
-        continue;
-      }
       try {
-        await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, { raw: true, typing: true });
+        if (forUser === true) await this.chat.say(threadId, { text: body, mention: true });
+        else
+          await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, { raw: true, typing: true });
       } catch (e) {
-        this.log.error('inject delivery', { id: threadId, detail: full(e) });
+        failed(e);
         continue;
       }
-      this.addChat({ threadId, role: 'inject', text: body });
+      drop();
+      this.addChat({ threadId, role: forUser === true ? 'system' : 'inject', text: body }); // after delivery: a retry adds no duplicate
     }
   }
 
