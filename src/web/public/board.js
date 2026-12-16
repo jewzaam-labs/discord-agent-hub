@@ -3,6 +3,7 @@ import { fmtCountdown, fmtAgo, modelLine, stripIcons } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
+import { hostUpdate } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -427,6 +428,7 @@ function tag(text, cls) {
 let sidePending = false;
 function renderSide() {
   if (!state) return;
+  reportHost();
   if (dragId) {
     sidePending = true; // a re-render would destroy the row being dragged and end the drag
     return;
@@ -453,6 +455,31 @@ function renderSide() {
 // the open thread in a visible tab is being read: its count is about to clear
 const reading = () => document.visibilityState === 'visible' && hold !== sel;
 const unreadOf = (id) => (id === sel && reading() ? 0 : (state.unread && state.unread[id]) || 0);
+// Desktop app (WebView2 host): report what the owner has not seen so it can badge the tray icon and raise toasts.
+// Does nothing in a browser. The host answers with {type:'open', id} when a toast is clicked.
+const host = window.chrome && window.chrome.webview;
+let hostSnap = null;
+function reportHost() {
+  if (!host || !state) return;
+  const rows = [{ id: 'main', name: 'Main', n: unreadOf('main'), asking: false }];
+  for (const s of state.sessions) {
+    rows.push({
+      id: s.id,
+      name: stripIcons(s.name),
+      n: unreadOf(s.id),
+      asking: !!s.asking && !(s.id === sel && reading()),
+    });
+  }
+  const r = hostUpdate(hostSnap, rows);
+  hostSnap = r.snap;
+  host.postMessage(r.msg);
+}
+if (host) {
+  host.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m && m.type === 'open' && typeof m.id === 'string' && (m.id === 'main' || session(m.id))) select(m.id);
+  });
+}
 function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
