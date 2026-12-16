@@ -680,7 +680,15 @@ function buildChat() {
     updateJump();
   });
   chat.append(ch, msgs, comp, jump);
-  on(msgs, 'scroll', updateJump);
+  on(msgs, 'scroll', () => {
+    stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 24;
+    updateJump();
+  });
+  // the pane shrinks or grows after a scroll (the "is working" line appears, the composer returns to one line): stay at the bottom
+  new ResizeObserver(() => {
+    if (stick) msgs.scrollTop = msgs.scrollHeight;
+    updateJump();
+  }).observe(msgs);
   ui = { jump, comp, title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
   renderChips();
 }
@@ -854,6 +862,7 @@ function paintMsg(m, bulk) {
   if (!bulk && (near || m.role === 'user' || m.role === 'voice')) box.scrollTop = box.scrollHeight;
   updateJump();
 }
+let stick = true; // the chat is at the bottom: it follows size changes (a late "is working" line, a growing image)
 // "jump to latest" overlay: shown while the chat is scrolled up
 function updateJump() {
   if (!ui) return;
@@ -1191,6 +1200,7 @@ async function doSend() {
   drafts.delete(tid);
   if (sel === tid) {
     ui.ta.value = '';
+    stick = true;
     ui.msgs.scrollTop = ui.msgs.scrollHeight; // your own message: show the bottom now, the echo keeps it there
   }
   renderChips();
