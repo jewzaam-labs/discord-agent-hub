@@ -56,6 +56,7 @@ const hub: HubApi = {
   dropConfigured: () => dropOn,
   startReview: async (u) => (calls.push('start:' + u), { ok: true, text: 'Review starting.' }),
   dismissReview: async (u) => (calls.push('dismiss:' + u), { ok: true, text: 'Dismissed.' }),
+  queueReview: async (u) => (calls.push('queue:' + u), { ok: true, text: 'Queued for review.' }),
   cancelReview: async (u) => (calls.push('cancel:' + u), { ok: true, text: 'Review cancelled.' }),
   reopen: async (t) => (calls.push('reopen:' + t), { ok: t === 't1', text: t === 't1' ? 'reopened' : 'no' }),
   newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
@@ -634,6 +635,8 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.equal((await post('/api/review/dismiss', { url }, session)).json.text, 'Dismissed.');
   assert.equal((await post('/api/review/dismiss', { url: 'x' }, session)).status, 400);
   assert.deepEqual(calls.at(-1), 'dismiss:' + url);
+  assert.equal((await post('/api/review/queue', { url }, session)).json.text, 'Queued for review.');
+  assert.deepEqual(calls.at(-1), 'queue:' + url);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {

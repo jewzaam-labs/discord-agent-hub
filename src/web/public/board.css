@@ -215,6 +215,9 @@ button:disabled {
 .pc.y {
   border-color: var(--pend);
 }
+.pc.r {
+  border-color: var(--bad);
+}
 .pc.pu {
   border-color: var(--pur);
 }
@@ -242,6 +245,10 @@ button:disabled {
 .tag.b {
   background: #10294a;
   color: var(--acc);
+}
+.tag.r {
+  background: #3d1519;
+  color: var(--bad);
 }
 .tag.pu {
   background: #2b1d4a;

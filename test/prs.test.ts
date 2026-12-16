@@ -34,7 +34,7 @@ const ok = (name = 'test') => ({ name, status: 'completed' as const, conclusion:
 const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
   ['draft is never shown', { isDraft: true }, null],
   ['draft approved is never shown', { isDraft: true, reviewDecision: 'APPROVED' }, null],
-  ['ready: clean agent review, stable', {}, { state: 'ready', tag: 'agent clean', tone: 'g' }],
+  ['ready: clean agent review, stable', {}, { state: 'ready', tag: 'automated-review', tone: 'g' }],
   ['not requested from the user and not by the agent: hidden', { reviewRequestedFrom: [], author: 'someone' }, null],
   ['requested, other author: still ready', { author: 'dependabot[bot]' }, { state: 'ready' }],
   ['agent PR without a request, clean review: finished, hidden', { reviewRequestedFrom: [] }, null],
@@ -602,4 +602,20 @@ test('a pending automated-review/running status on the head means Reviewing, wit
   assert.equal(classifyPr(stale, NOW, O)?.state, 'pending');
   const done = { ...running, agentReview: { sha: running.headSha, findings: 0 }, approvals: [] };
   assert.notEqual(classifyPr(done, NOW, O)?.state, 'reviewing');
+});
+
+test('classifyPr: no workflow and no label = manual-review, in Ready for the owner; the label or the workflow makes it automatic', () => {
+  const manual = classifyPr(pr({ autoReview: false, agentReview: null }), NOW, O);
+  assert.deepEqual([manual?.state, manual?.tag, manual?.tone], ['ready', 'manual-review', 'r']);
+  assert.equal(
+    classifyPr(pr({ autoReview: false, agentReview: null, reviewRequestedFrom: [], author: 'x' }), NOW, O),
+    null,
+    'not for the owner',
+  );
+  assert.equal(
+    classifyPr(pr({ autoReview: false, labels: ['automated-review'], agentReview: null }), NOW, O)?.state,
+    'pending',
+  );
+  assert.equal(classifyPr(pr({ autoReview: true, agentReview: null }), NOW, O)?.state, 'pending');
+  assert.equal(classifyPr(pr({ agentReview: null }), NOW, O)?.state, 'pending', 'unknown counts as automatic');
 });

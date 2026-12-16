@@ -1326,6 +1326,16 @@ export class Hub implements HubApi {
     return { ok: false, text: `Cancel failed: ${why}` };
   }
 
+  /** The board's "Queue review" on a manual-review PR: the same as `!review <url>`, it labels the PR automated-review and the normal flow takes over. */
+  async queueReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const r = review.parseReviewArg(url);
+    if (!r?.n) return { ok: false, text: 'Queue failed: not a pull request url.' };
+    const t = await this.labelPr(r);
+    if (t.startsWith('!review failed')) return { ok: false, text: t.replace('!review failed', 'Queue failed') };
+    await this.pollPrs(); // the card moves to Pending now, not at the next poll
+    return { ok: true, text: 'Queued for review.' };
+  }
+
   /** Dismisses a PR from the review lists with the `review-dismissed` label (created in the repo when missing); the label is the state. */
   async dismissReview(url: string): Promise<{ ok: boolean; text: string }> {
     const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
