@@ -349,18 +349,18 @@ describe('DiscordAdapter', () => {
       );
     });
 
-    it('mention: pings only the owner, on the last chunk', async () => {
+    it('mention: true is ignored, nobody is ever pinged (owner rule 2026-12-16)', async () => {
       await a.say(th.id, { text: 'done', mention: true });
-      assert.equal(th.sent[0]!.opts.content, 'done\n<@U1>');
-      assert.deepEqual(th.sent[0]!.opts.allowedMentions, { users: ['U1'] });
+      assert.equal(th.sent[0]!.opts.content, 'done');
+      assert.deepEqual(th.sent[0]!.opts.allowedMentions, { parse: [] });
       await a.say(th.id, { text: 'y'.repeat(2000), mention: true });
-      assert.equal(th.sent.at(-1)!.opts.content, '<@U1>'); // own chunk when it does not fit
-      assert.deepEqual(th.sent.at(-1)!.opts.allowedMentions, { users: ['U1'] });
+      assert.equal(th.sent.length, 2);
+      assert.deepEqual(th.sent.at(-1)!.opts.allowedMentions, { parse: [] });
     });
 
     it('text with @everyone or other users never pings them', async () => {
       await a.say(th.id, { text: '@everyone <@U2>', mention: true });
-      assert.deepEqual(th.sent[0]!.opts.allowedMentions, { users: ['U1'] });
+      assert.deepEqual(th.sent[0]!.opts.allowedMentions, { parse: [] });
     });
 
     it('target main goes to the main channel', async () => {
@@ -586,8 +586,8 @@ describe('DiscordAdapter', () => {
     it('single select: a vote answers with the label, the poll is ended, nothing else is posted', async () => {
       await a.ask(th.id, Q1());
       const m = th.sent[0]!;
-      assert.deepEqual(m.opts.allowedMentions, { users: ['U1'] });
-      assert.equal(m.content, '<@U1>');
+      assert.deepEqual(m.opts.allowedMentions, { parse: [] });
+      assert.equal(m.content, '❓');
       assert.deepEqual(m.pollData, {
         question: { text: 'Which?' },
         answers: [{ text: 'Alpha' }, { text: 'Beta' }, { text: 'Gamma' }],
@@ -691,7 +691,7 @@ describe('DiscordAdapter', () => {
       assert.equal(m.pollData, undefined);
       assert.match(
         m.opts.content!,
-        /^<@U1> q+\n1\. Alpha - first\n2\. Beta\n3\. Gamma\nReply with a number or your own text\.$/,
+        /^q+\n1\. Alpha - first\n2\. Beta\n3\. Gamma\nReply with a number or your own text\.$/,
       );
       assert.ok(m.opts.content!.length <= 2000);
       d.say(th, '3');
@@ -973,7 +973,7 @@ describe('DiscordAdapter', () => {
       const ref = await a.postRequest(req);
       const m = d.main.sent[0]!;
       assert.equal(ref, m.id);
-      assert.deepEqual(m.opts.allowedMentions, { users: ['U1'] });
+      assert.deepEqual(m.opts.allowedMentions, { parse: [] });
       const row = (
         m.opts.components as { type: number; components: { label: string; custom_id: string; style: number }[] }[]
       )[0]!;
@@ -1031,10 +1031,10 @@ describe('DiscordAdapter', () => {
       await a.deleteRequest('does-not-exist');
     });
 
-    it('notify posts text in main and pings the owner', async () => {
+    it('notify posts text in main without pinging the owner', async () => {
       await a.notify('Sign-in locked for one hour.');
-      assert.equal(d.main.sent[0]!.opts.content, 'Sign-in locked for one hour.\n<@U1>');
-      assert.deepEqual(d.main.sent[0]!.opts.allowedMentions, { users: ['U1'] });
+      assert.equal(d.main.sent[0]!.opts.content, 'Sign-in locked for one hour.');
+      assert.deepEqual(d.main.sent[0]!.opts.allowedMentions, { parse: [] });
     });
   });
 

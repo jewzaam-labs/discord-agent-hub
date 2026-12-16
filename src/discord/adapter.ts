@@ -488,7 +488,6 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     m: { text: string; files?: string[]; mention?: boolean; skip?: number },
   ): Promise<void> {
     const ch = await this.channel(target);
-    const uid = this.cfg.userId;
     const notes: string[] = [];
     let attach: { data: Buffer; name: string }[] = [];
     if (m.files?.length) {
@@ -511,14 +510,10 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
       notes.push(...v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`));
     }
     const parts = chunk([m.text, ...notes].filter(Boolean).join('\n'));
-    if (m.mention) {
-      const tail = `<@${uid}>`;
-      const last = parts.length - 1;
-      if (last >= 0 && parts[last]!.length + 1 + tail.length <= 2000) parts[last] += '\n' + tail;
-      else parts.push(tail);
-    }
     if (!parts.length && attach.length) parts.push('​');
-    const allowedMentions = m.mention ? { users: [uid] } : { parse: [] };
+    // Owner rule (2026-12-16): the hub never @-mentions anyone; Discord's unread-mention badge cannot be turned off.
+    // `mention` stays in the API for callers and is ignored here.
+    const allowedMentions = { parse: [] };
     for (const [i, content] of parts.entries()) {
       if (i < (m.skip ?? 0)) continue;
       const o: SendOptions = { content, allowedMentions };
@@ -641,13 +636,12 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const q = pq.qs[pq.i];
     if (!q) return;
     const ch = await this.channel(tid);
-    const uid = this.cfg.userId;
-    const allowedMentions = { users: [uid] };
+    const allowedMentions = { parse: [] };
     const cur: Cur = { q, sel: new Set(), msg: null, timer: undefined };
     // post first: a failed send must leave no open question (and no timer) behind
     try {
-      if (fitsPoll(q)) cur.msg = await ch.send({ content: `<@${uid}>`, poll: pollData(q), allowedMentions });
-      else for (const content of chunk(`<@${uid}> ${textQuestion(q)}`)) await ch.send({ content, allowedMentions }); // a long question is split, never cut
+      if (fitsPoll(q)) cur.msg = await ch.send({ content: '❓', poll: pollData(q), allowedMentions });
+      else for (const content of chunk(textQuestion(q))) await ch.send({ content, allowedMentions }); // a long question is split, never cut
     } catch (e) {
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       throw e;
@@ -781,13 +775,12 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   // ---------- AuthNotifier ----------
   async postRequest(r: SignInRequest): Promise<string> {
     const ch = await this.channel('main');
-    const uid = this.cfg.userId;
     const buttons = r.codes.map((code) => ({ type: 2, style: 1, label: code, custom_id: `signin:${r.id}:${code}` }));
     buttons.push({ type: 2, style: 4, label: 'Deny', custom_id: `signin-deny:${r.id}` });
     const m = await ch.send({
-      content: `<@${uid}> Board sign-in request from ${plain(r.source, 60)} (${uaLabel(r.userAgent)}, unverified), expires <t:${Math.floor(r.expiresAt / 1000)}:R>. Pick the code shown on the board, or Deny.`,
+      content: `Board sign-in request from ${plain(r.source, 60)} (${uaLabel(r.userAgent)}, unverified), expires <t:${Math.floor(r.expiresAt / 1000)}:R>. Pick the code shown on the board, or Deny.`,
       components: [{ type: 1, components: buttons }],
-      allowedMentions: { users: [uid] },
+      allowedMentions: { parse: [] },
     });
     return m.id;
   }
