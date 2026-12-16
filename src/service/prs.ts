@@ -120,7 +120,16 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
     };
   }
   // Clean review: it needs the user, once the PR has been quiet for the debounce window (a fresh push resets it).
-  if (!requested || now - Math.max(updated, ms(p.pushedAt)) < o.debounceMs) return null;
+  // Until then it stays visible under Reviewing: a PR must never drop out of every chip while it settles.
+  if (!requested) return null;
+  const quiet = now - Math.max(updated, ms(p.pushedAt));
+  if (quiet < o.debounceMs)
+    return {
+      state: 'reviewing',
+      tag: 'review clean, settling',
+      tone: 'b',
+      detail: `ready in ${Math.max(1, Math.ceil((o.debounceMs - quiet) / 1000))}s`,
+    };
   return { state: 'ready', tag: 'agent clean', tone: 'g', detail: `updated ${ago(now - updated)}` };
 }
 

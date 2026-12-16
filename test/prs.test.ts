@@ -179,10 +179,10 @@ for (const [name, over, want] of cases)
 test('classifyPr: debounce boundary uses updatedAt and pushedAt, whichever is newer', () => {
   const at = (u: number, p?: number) =>
     classifyPr(pr({ updatedAt: iso(u), pushedAt: p === undefined ? undefined : iso(p) }), NOW, O);
-  assert.equal(at(180_000 - 1), null);
+  assert.equal(at(180_000 - 1)?.state, 'reviewing', 'settling, not hidden');
   assert.equal(at(180_000)?.state, 'ready');
-  assert.equal(at(10 * MIN, 180_000 - 1), null, 'recent push, old update');
-  assert.equal(at(180_000 - 1, 10 * MIN), null, 'recent update, old push');
+  assert.equal(at(10 * MIN, 180_000 - 1)?.state, 'reviewing', 'recent push, old update');
+  assert.equal(at(180_000 - 1, 10 * MIN)?.state, 'reviewing', 'recent update, old push');
   assert.equal(at(10 * MIN, 10 * MIN)?.state, 'ready');
   assert.equal(at(10 * MIN, undefined)?.state, 'ready', 'no pushedAt');
 });
