@@ -52,6 +52,7 @@ const hub: HubApi = {
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
+  cancelReview: async (u) => (calls.push('cancel:' + u), { ok: true, text: 'Review cancelled.' }),
   reopen: async (t) => (calls.push('reopen:' + t), { ok: t === 't1', text: t === 't1' ? 'reopened' : 'no' }),
   newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
 };
@@ -558,7 +559,7 @@ test('read: validates thread and message, force defaults to false', async () => 
   assert.equal((await post('/api/read', { threadId: 't1', upTo: 'm1', force: 'yes' }, session)).status, 400);
 });
 
-test('/api/new and /api/reopen: pass validated input to the hub', async () => {
+test('/api/new, /api/reopen and /api/review/cancel: pass validated input to the hub', async () => {
   const session = await signIn();
   calls.length = 0;
   const r = await post('/api/new', { title: 'research x' }, session);
@@ -592,6 +593,22 @@ test('/api/new and /api/reopen: pass validated input to the hub', async () => {
   assert.equal((await post('/api/rename', { threadId: 'main', name: 'a' }, session)).status, 400);
   assert.equal((await post('/api/prefs', { unreadOnly: true }, session)).status, 200);
   assert.equal((await post('/api/prefs', { unreadOnly: 'yes' }, session)).status, 400);
+  calls.length = 0;
+  const url = 'https://github.com/o/r.x/pull/12';
+  const rc = await post('/api/review/cancel', { url }, session);
+  assert.equal(rc.status, 200);
+  assert.equal(rc.json.text, 'Review cancelled.');
+  assert.deepEqual(calls, ['cancel:' + url]);
+  for (const bad of [
+    'https://github.com/o/r/issues/1',
+    'http://github.com/o/r/pull/1',
+    url + '/files',
+    url + '\n-x',
+    'x',
+  ])
+    assert.equal((await post('/api/review/cancel', { url: bad }, session)).status, 400, bad);
+  assert.equal((await post('/api/review/cancel', {}, session)).status, 400);
+  assert.deepEqual(calls, ['cancel:' + url]);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {

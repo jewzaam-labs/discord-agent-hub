@@ -251,6 +251,14 @@ function prPop(cards) {
     t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), h('span', 'tag ' + (c.tone || ''), c.tag));
     a.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
     p.append(a);
+    // killing a running review: armed by a first click; the chip updates on the next feed poll
+    if (c.state === 'reviewing')
+      p.append(
+        twoClick(h('button', 'btn dng', 'Cancel'), 'Click again to cancel the review', async () => {
+          const r = await post('/api/review/cancel', { url: c.url });
+          localMsg(sel, r.ok ? r.data.text : 'Cancel failed: ' + errText(r));
+        }),
+      );
   }
   return p;
 }

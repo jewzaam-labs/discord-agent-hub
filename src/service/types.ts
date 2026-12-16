@@ -235,6 +235,8 @@ export interface HubApi {
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
   /** Reopens a thread closed with !close: unarchives it; its next message resumes the same Claude session. */
   reopen(threadId: string): Promise<{ ok: boolean; text: string }>;
+  /** Stops the running automated review of a PR (runs the reviewCancelScript). */
+  cancelReview(url: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
@@ -313,6 +315,7 @@ export interface HubSettings {
   reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
   memoryScript?: string; // memory.ps1 named in the !dump prompt
   registryScript?: string; // registry.ps1 named in the !dump prompt
+  reviewCancelScript?: string; // pr-autoreview-cancel.ps1 run by the board's Cancel button
   handoffDir?: string; // folder for !compact handoff notes (default <sourceRoot>/work/handoff)
   autoCompactPct?: number; // context percent that starts an automatic !compact (config.ts default 70, 0 = off)
 }
