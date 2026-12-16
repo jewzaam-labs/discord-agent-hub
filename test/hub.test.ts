@@ -442,3 +442,33 @@ test('a web message with an attachment records the file on the chat message; cha
   assert.equal(h.hub.chatFile(id, 'nope', 0), null);
   assert.equal(h.hub.chatFile('other', m.id, 0), null);
 });
+
+test('chatFile re-checks the stored path: a file outside the attachable roots is not served', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  const outside = path.join(fs.mkdtempSync(path.join(h.settings.stateDir, '..', 'outside-')), 'secret.png');
+  fs.writeFileSync(outside, 'x');
+  const store = (h.hub as unknown as { store: { addChat(m: object): void } }).store;
+  store.addChat({
+    id: 'f1',
+    threadId: id,
+    role: 'assistant',
+    text: '',
+    t: 1,
+    files: [{ name: 'secret.png', path: outside }],
+  });
+  assert.equal(h.hub.chatFile(id, 'f1', 0), null);
+  const inRoot = path.join(h.settings.fileRoots[0]!, 'ok.png');
+  fs.mkdirSync(path.dirname(inRoot), { recursive: true });
+  fs.writeFileSync(inRoot, 'x');
+  store.addChat({
+    id: 'f2',
+    threadId: id,
+    role: 'assistant',
+    text: '',
+    t: 2,
+    files: [{ name: 'ok.png', path: inRoot }],
+  });
+  assert.equal(h.hub.chatFile(id, 'f2', 0)?.name, 'ok.png');
+});
