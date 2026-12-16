@@ -17,13 +17,20 @@ const on = (e, ev, fn) => (e.addEventListener(ev, fn), e);
 const MAX_HUB_UPLOAD = 19 * 1024 * 1024; // the hub takes 20 MiB; 1 MiB margin. Above this: gzip if it then fits, else the drop
 const MIMES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const PR_GROUPS = [
-  ['ready', 'Ready', 'green'],
+  ['editing', 'Editing', 'edit'],
   ['pending', 'Pending', 'pend'],
   ['reviewing', 'Reviewing', 'blue'],
-  ['editing', 'Editing', 'edit'],
+  ['ready', 'Ready', 'green'],
   ['approved', 'Approved', 'appr'],
 ];
 
+const DOT_HELP = {
+  running: 'Green: working on a turn now',
+  pending: 'Yellow: waiting for a free slot to start',
+  idle: 'Blue: session is alive and waiting for your message',
+  stopped: 'Grey: no process; it starts when you send a message',
+};
+let dragId = ''; // thread being dragged in the list
 let state = null;
 let skew = 0; // server clock minus local clock, so countdowns follow the hub's clock
 let sel = 'main';
@@ -166,6 +173,8 @@ function renderTop() {
       e.stopPropagation();
       togglePop(key);
     });
+    on(chip, 'mouseenter', () => hoverIn(key));
+    on(chip, 'mouseleave', hoverOut);
     top.append(chip);
   }
   const hl = state.health;
@@ -183,6 +192,9 @@ function renderTop() {
   ct.append(h('span', '', '☐'), h('b', '', String(openTd)), h('small', '', 'TODOs'));
   on(cs, 'click', (e) => (e.stopPropagation(), togglePop('sched')));
   on(ct, 'click', (e) => (e.stopPropagation(), togglePop('todo')));
+  on(cs, 'mouseenter', () => hoverIn('sched'));
+  on(ct, 'mouseenter', () => hoverIn('todo'));
+  on(sg, 'mouseleave', hoverOut);
   sg.append(cs, ct);
   if (pop === 'sched') sg.append(schedPop());
   else if (pop === 'todo') sg.append(todoPop());
@@ -214,13 +226,38 @@ function renderTop() {
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
 }
+let popHover = false; // the popup was opened by hovering: it closes when the pointer leaves chip and popup
+let hoverTimer = 0;
 function togglePop(k) {
+  if (popHover && pop === k) {
+    popHover = false; // a click on a hover-opened popup pins it
+    return;
+  }
+  popHover = false;
   pop = pop === k ? '' : k;
   renderTop();
+}
+function hoverIn(key) {
+  clearTimeout(hoverTimer);
+  if (pop === key || (pop && !popHover)) return; // already open, or pinned open by a click
+  pop = key;
+  popHover = true;
+  renderTop();
+}
+function hoverOut() {
+  if (!popHover) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    if (!popHover) return;
+    pop = '';
+    popHover = false;
+    renderTop();
+  }, 200); // crossing the gap between chip and popup must not close it
 }
 on(document, 'click', () => {
   if (pop) {
     pop = '';
+    popHover = false;
     renderTop();
   }
 });
@@ -377,8 +414,13 @@ setInterval(() => document.querySelectorAll('.tm[data-due], .tm[data-since]').fo
 function tag(text, cls) {
   return h('span', 'tag' + (cls ? ' ' + cls : ''), text);
 }
+let sidePending = false;
 function renderSide() {
   if (!state) return;
+  if (dragId) {
+    sidePending = true; // a re-render would destroy the row being dragged and end the drag
+    return;
+  }
   const side = $('side');
   const frag = document.createDocumentFragment();
   $('unrb').classList.toggle('on', cfg.unreadOnly);
@@ -420,13 +462,18 @@ function sessionRow(s) {
   const n = h('div', 'n', threadName(s.id));
   n.title = threadName(s.id);
   body.append(n, m);
-  r.append(h('span', 'dot ' + s.state), body);
+  const dot = h('span', 'dot ' + s.state);
+  dot.title = DOT_HELP[s.state] || s.state;
+  r.append(dot, body);
+  on(r, 'mouseenter', () => showTip(r, s.lastUserText));
+  on(r, 'mouseleave', hideTip);
   on(r, 'click', () => {
     if (!longPressed) select(s.id);
     longPressed = false;
   });
   r.draggable = true;
   on(r, 'dragstart', (e) => {
+    hideTip();
     dragId = s.id;
     e.dataTransfer.setData('text/plain', s.id);
     e.dataTransfer.effectAllowed = 'move';
@@ -436,7 +483,7 @@ function sessionRow(s) {
     if (!dragId || dragId === s.id) return;
     e.preventDefault();
     const box = r.getBoundingClientRect();
-    clearDrop();
+    clearMarks();
     r.classList.add(e.clientY > box.top + box.height / 2 ? 'dropa' : 'dropb');
   });
   on(r, 'drop', (e) => {
@@ -444,10 +491,11 @@ function sessionRow(s) {
     const after = r.classList.contains('dropa');
     const id = dragId;
     clearDrop();
-    if (id) setOrder(dropAt(state.order, id, s.id, after));
+    if (id) setOrder(dropAt(fullOrder(), id, s.id, after));
   });
   on(r, 'contextmenu', (e) => {
     e.preventDefault();
+    hideTip();
     openMenu(s.id, e.clientX, e.clientY);
   });
   let lp = 0;
@@ -462,12 +510,40 @@ function sessionRow(s) {
     on(r, ev, () => (clearTimeout(lp), longPressed && setTimeout(() => (longPressed = false), 400))); // after the click that follows
   return r;
 }
-let dragId = '';
+// hover preview of the thread's last message from the user
+const tip = h('div', 'tip hidden');
+document.body.append(tip);
+let tipTimer = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tip.classList.add('hidden');
+}
+function showTip(row, text) {
+  hideTip();
+  if (!text) return;
+  tipTimer = setTimeout(() => {
+    tip.textContent = '';
+    tip.append(h('b', '', 'You: '), document.createTextNode(text.length > 160 ? text.slice(0, 160) + '…' : text));
+    tip.classList.remove('hidden');
+    const b = row.getBoundingClientRect();
+    tip.style.left = b.right + 8 + 'px';
+    tip.style.top = Math.max(0, Math.min(b.top, innerHeight - tip.offsetHeight - 4)) + 'px';
+  }, 350);
+}
 let longPressed = false;
-function clearDrop() {
-  dragId = '';
+function clearMarks() {
   for (const e of document.querySelectorAll('.dropa, .dropb')) e.classList.remove('dropa', 'dropb');
 }
+function clearDrop() {
+  dragId = '';
+  clearMarks();
+  if (sidePending) {
+    sidePending = false;
+    renderSide();
+  }
+}
+// every open thread in list order: the stored order may lack threads the owner never moved
+const fullOrder = () => orderSessions(state.sessions, state.order).map((x) => x.id);
 // the order is the owner's: set locally at once, then on the hub (which pushes it back)
 async function setOrder(order) {
   state.order = order;
@@ -490,7 +566,7 @@ function openMenu(id, x, y) {
   const s = session(id);
   if (!s) return;
   const item = (label, fn, cls) => on(h('button', 'btn' + (cls ? ' ' + cls : ''), label), 'click', fn);
-  const edge = (e) => () => (closeMenu(), setOrder(moveEdge(state.order, id, e)));
+  const edge = (e) => () => (closeMenu(), setOrder(moveEdge(fullOrder(), id, e)));
   const rename = () => {
     const inp = h('input');
     inp.maxLength = 100;
@@ -583,8 +659,13 @@ function buildChat() {
   box.append(attach, chips, ta, mic, send, fin);
   const act = h('div', 'act');
   comp.append(act, recSlot, box);
-  chat.append(ch, msgs, comp);
-  ui = { title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
+  const jump = on(h('button', 'jump hidden', '↓ Jump to latest'), 'click', () => {
+    msgs.scrollTop = msgs.scrollHeight;
+    updateJump();
+  });
+  chat.append(ch, msgs, comp, jump);
+  on(msgs, 'scroll', updateJump);
+  ui = { jump, comp, title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
   renderChips();
 }
 function renderTitle() {
@@ -596,10 +677,12 @@ function renderTitle() {
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
   for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);
   ui.pause.textContent = s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause';
+  ui.send.textContent = s && s.paused ? '⏸ Queue' : 'Send';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
   // like Discord's "is typing…": visible above the composer while a turn or background tasks run
   const parts = [];
   if (s && s.state === 'running') parts.push((state.botName || 'claude') + ' is working');
+  if (s && s.paused) parts.push('⏸ Paused: messages are queued' + (s.held ? ' (' + s.held + ' held)' : ''));
   if (s && s.background) parts.push(s.background + ' background task' + (s.background > 1 ? 's' : '') + ' running');
   ui.act.textContent = parts.join(' · ');
   ui.act.classList.toggle('on', parts.length > 0);
@@ -623,6 +706,7 @@ function select(id) {
     ui.msgs.replaceChildren();
   }
   loadChat(id);
+  if (matchMedia('(pointer: fine)').matches) ui.ta.focus({ preventScroll: true }); // type straight away
 }
 
 async function loadChat(id) {
@@ -671,6 +755,7 @@ function renderMsgs() {
   for (const m of list) paintMsg(m, true);
   if (divEl) scrollToDivider();
   else ui.msgs.scrollTop = ui.msgs.scrollHeight;
+  updateJump();
   markRead();
 }
 function newLine() {
@@ -749,7 +834,17 @@ function paintMsg(m, bulk) {
     box.append(el);
   }
   msgEls.set(m.id, el);
-  if (!bulk && near) box.scrollTop = box.scrollHeight;
+  // follow new messages when already at the bottom, and always for what the owner just sent
+  if (!bulk && (near || m.role === 'user' || m.role === 'voice')) box.scrollTop = box.scrollHeight;
+  updateJump();
+}
+// "jump to latest" overlay: shown while the chat is scrolled up
+function updateJump() {
+  if (!ui) return;
+  const b = ui.msgs;
+  const away = b.scrollHeight - b.scrollTop - b.clientHeight > 200;
+  ui.jump.classList.toggle('hidden', !away);
+  ui.jump.style.bottom = ui.comp.offsetHeight + 14 + 'px';
 }
 function localMsg(threadId, text) {
   const m = { id: 'local-' + ++localN, threadId, role: 'system', text, t: now() };
@@ -1058,33 +1153,46 @@ async function doSend() {
   if (!text) return;
   sending = true;
   ui.send.disabled = true;
-  const body = { threadId: tid, text };
-  if (paths.length) body.attachments = paths;
-  const r = await post('/api/send', body);
-  sending = false;
-  ui.send.disabled = false;
-  if (!r.ok) {
-    localMsg(tid, 'Send failed: ' + errText(r));
-    return;
-  }
-  if (r.data && r.data.delivered === false) {
-    // not delivered: keep the text and the attachment chips for a retry (the hub's reason arrives as a chat message)
-    return;
-  }
-  // clear the composer only if it still holds what was sent (the user may have typed more while it was in flight)
-  if ((sel === tid ? ui.ta.value : (drafts.get(tid) ?? '')).trim() === typed) {
-    drafts.delete(tid);
-    if (sel === tid) ui.ta.value = '';
-  }
+  // clear at once, not after the round trip: a slow reply (long text, Discord mirror, pause) must not leave the sent text in the box
   const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');
   const cur = chipsFor(tid);
   for (const c of sent) {
     const i = cur.indexOf(c);
     if (i >= 0) cur.splice(i, 1);
   }
+  drafts.delete(tid);
+  if (sel === tid) {
+    ui.ta.value = '';
+    ui.msgs.scrollTop = ui.msgs.scrollHeight; // your own message: show the bottom now, the echo keeps it there
+  }
   renderChips();
+  const restore = () => {
+    // not sent: put back the text (unless the user already typed something new) and the attachment chips for a retry
+    if (sel === tid ? !ui.ta.value : !drafts.get(tid)) {
+      if (sel === tid) ui.ta.value = typed;
+      else drafts.set(tid, typed);
+    }
+    for (const c of sent) if (!cur.includes(c)) cur.push(c);
+    renderChips();
+  };
+  const body = { threadId: tid, text };
+  if (paths.length) body.attachments = paths;
+  const r = await post('/api/send', body);
+  sending = false;
+  ui.send.disabled = false;
+  if (!r.ok) {
+    restore();
+    localMsg(tid, 'Send failed: ' + errText(r));
+    return;
+  }
+  if (r.data && r.data.delivered === false) {
+    restore(); // the hub's reason arrives as a chat message
+    return;
+  }
   const t = resultText(r.data && r.data.result);
   if (t) localMsg(tid, t);
+  else if (session(tid) && session(tid).paused)
+    localMsg(tid, '⏸ Queued, not sent: the thread is paused. It goes out on Resume.');
 }
 
 // ---------- voice ----------

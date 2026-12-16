@@ -826,3 +826,11 @@ test('spawnDetached: resolves once the process runs, rejects when it cannot star
   await spawnDetached(process.execPath, ['-e', '']);
   await assert.rejects(spawnDetached('no-such-command-xyz', []), /ENOENT/);
 });
+
+test('the snapshot carries the last user message, truncated, for the board hover preview', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await say(h, id, 'x'.repeat(500));
+  assert.equal(h.hub.snapshot().sessions[0]!.lastUserText, 'x'.repeat(300));
+});

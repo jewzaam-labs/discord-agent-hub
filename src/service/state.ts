@@ -21,6 +21,7 @@ export interface ThreadMeta {
   model: string;
   created: number;
   lastUserMessageAt: number | null;
+  lastUserText?: string; // the user's last message, truncated: the board's hover preview
   review?: string;
   held?: { t: number; text: string }[];
   paused?: boolean;
@@ -78,7 +79,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       };
       // optional fields: keep only a well-formed value, drop the rest
       const t = s.threads[id] as unknown as Record<string, unknown>;
-      for (const k of ['review', 'rulesHash']) if (typeof t[k] !== 'string') delete t[k];
+      for (const k of ['review', 'rulesHash', 'lastUserText']) if (typeof t[k] !== 'string') delete t[k];
       if (typeof t['closedAt'] !== 'number') delete t['closedAt'];
       for (const k of ['paused', 'closed']) if (typeof t[k] !== 'boolean') delete t[k];
       if (Array.isArray(t['held']))

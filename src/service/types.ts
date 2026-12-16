@@ -91,6 +91,7 @@ export interface BoardSession {
   asking: boolean; // an AskUserQuestion is open (the hourglass prefix in Discord)
   model: string;
   lastUserMessageAt: number | null; // ms; the only sort key inside a group
+  lastUserText?: string; // the user's last message, truncated (hover preview)
   scheduleCount: number; // open schedules
   todoCount: number; // open to-dos
   background: number;
