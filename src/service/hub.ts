@@ -1420,7 +1420,28 @@ export class Hub implements HubApi {
   /** A file attached to a chat message (the board's thumbnails). Only a path the hub itself recorded on that message is served. */
   chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | null {
     const f = this.store.chat(threadId).find((m) => m.id === msgId)?.files?.[n];
-    return f ? { path: f.path, name: f.name } : null;
+    if (!f) return null;
+    // The stored path is re-checked, never trusted: a file the agent sent must still be inside the attachable roots and off the
+    // deny list (the same check as the Discord send); a file the owner uploaded must still be inside the hub's upload folders.
+    let real: string;
+    try {
+      real = fs.realpathSync(f.path);
+    } catch {
+      return null;
+    }
+    const inside = (root: string): boolean => {
+      try {
+        const rel = path.relative(fs.realpathSync(root), real);
+        return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+      } catch {
+        return false;
+      }
+    };
+    const upload =
+      inside(this.settings.quarantineRoot) &&
+      path.relative(fs.realpathSync(this.settings.quarantineRoot), real).startsWith('hub-upload-');
+    if (!upload && validate([real], this.fileOpts()).ok.length === 0) return null;
+    return { path: real, name: f.name };
   }
 
   incoming(i: Incoming): Promise<CommandResult> {
