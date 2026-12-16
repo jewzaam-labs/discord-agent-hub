@@ -130,8 +130,8 @@ export interface PrCard {
   number: number;
   title: string;
   state: PrState;
-  tag: string; // short label in the card ('agent clean', 'queued', 'checks failing', ...)
-  tone: 'g' | 'y' | 'b' | 'pu' | ''; // tag colour as in the mock
+  tag: string; // short label in the card ('automated-review', 'manual-review', 'queued', 'checks failing', ...)
+  tone: 'g' | 'y' | 'b' | 'pu' | 'r' | ''; // tag colour as in the mock
   detail: string; // second line ('updated 6m', 'sha 5e3c217', 'sent back 22m ago')
   updatedAt: number;
 }
@@ -242,6 +242,7 @@ export interface HubApi {
   /** Starts the automated review of a queued PR now, beside the machine's review tick (runs the reviewStartScript detached). */
   startReview(url: string): Promise<{ ok: boolean; text: string }>;
   dismissReview(url: string): Promise<{ ok: boolean; text: string }>;
+  queueReview(url: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;

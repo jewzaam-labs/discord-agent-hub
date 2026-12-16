@@ -23,6 +23,9 @@ export interface RawPr {
   // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
   // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
   reviewRunningSince?: string;
+  // The repo has .github/workflows/automated-review.yml on its default branch; undefined = unknown (treated as yes).
+  // shortcut: a workflow under another file name is not seen, add it to the query when a repo needs it.
+  autoReview?: boolean;
   // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
   checks: {
     name: string;
@@ -57,6 +60,8 @@ const RUNNING_CONTEXT = 'automated-review/running';
 const RUNNING_MAX_MS = 2 * 3600_000;
 /** A PR carrying this label is dismissed from the review lists (and skipped by the automatic review). State lives on GitHub. */
 export const DISMISS_LABEL = 'review-dismissed';
+/** The label that opts a PR in to the automatic review; a PR in a repo with the workflow is opted in already. */
+export const AUTO_LABEL = 'automated-review';
 const PASSING = new Set(['success', 'neutral', 'skipped']);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -105,6 +110,12 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
   if (!requested && !same(p.author, o.agentUser)) return null;
 
+  // The automatic review skips a PR with neither the workflow nor the label: it is for the owner to look at, and he can queue it.
+  if (!(p.labels?.includes(AUTO_LABEL) || p.autoReview !== false))
+    return requested
+      ? { state: 'ready', tag: 'manual-review', tone: 'r', detail: `updated ${ago(now - updated)}` }
+      : null;
+
   const rc = p.checks.find((c) => c.name === REVIEW_CHECK);
   const hasReview = p.agentReview?.sha === p.headSha;
   const runStart = ms(p.reviewRunningSince);
@@ -132,7 +143,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   }
   // Clean review of the current head, and the owner's review is requested: it needs the user.
   if (!requested) return null;
-  return { state: 'ready', tag: 'agent clean', tone: 'g', detail: `updated ${ago(now - updated)}` };
+  return { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` };
 }
 
 const ORDER: PrState[] = ['ready', 'pending', 'reviewing', 'editing', 'approved'];
@@ -235,7 +246,7 @@ export class PrFeed {
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
 
 const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
-  author { login } repository { nameWithOwner }
+  author { login } repository { nameWithOwner autoReviewWorkflow: object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } } } } } } }
@@ -255,7 +266,7 @@ interface GqlPr {
   reviewDecision: string | null;
   labels?: { nodes: ({ name: string } | null)[] };
   author: { login: string } | null;
-  repository: { nameWithOwner: string };
+  repository: { nameWithOwner: string; autoReviewWorkflow?: { __typename: string } | null };
   reviewRequests: { nodes: ({ requestedReviewer: { login?: string; slug?: string } | null } | null)[] };
   commits: {
     nodes: ({
@@ -345,6 +356,7 @@ export function toRawPr(g: GqlPr): RawPr {
     mergeStateStatus: g.mergeStateStatus,
     reviewDecision: g.reviewDecision,
     ...(runningSince ? { reviewRunningSince: runningSince } : {}),
+    autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
     reviewRequestedFrom: g.reviewRequests.nodes.flatMap((n) => {
       const r = n?.requestedReviewer;

@@ -211,7 +211,7 @@ test('!prs reports cards grouped by state with links; not configured; stale note
       number: 1,
       title: 'Fix it',
       state: 'ready',
-      tag: 'agent clean',
+      tag: 'automated-review',
       tone: 'g',
       detail: '',
       updatedAt: 1,
@@ -235,7 +235,7 @@ test('!prs reports cards grouped by state with links; not configured; stale note
   const r = txt(await say(h, 'main', '!prs'));
   assert.match(
     r,
-    /\*\*Ready for your review\*\* \(1\)\n- \[o\/r#1\]\(<https:\/\/github.com\/o\/r\/pull\/1>\) Fix it \(agent clean\)/,
+    /\*\*Ready for your review\*\* \(1\)\n- \[o\/r#1\]\(<https:\/\/github.com\/o\/r\/pull\/1>\) Fix it \(automated-review\)/,
   );
   assert.match(r, /\*\*Approved\*\* \(1\)\n- \[o\/r#2\]/);
   feed.lastError = 'gh failed';
@@ -853,4 +853,26 @@ test('dismissReview: labels the PR review-dismissed (creating the label), reject
     ok: false,
     text: 'Dismiss failed: boom',
   });
+});
+
+test('queueReview: labels the PR automated-review and reports it queued; a failed add is reported', async (t) => {
+  const ok = labelHub(t, []);
+  assert.deepEqual(await ok.h.hub.queueReview('https://github.com/o/r/pull/7'), {
+    ok: true,
+    text: 'Queued for review.',
+  });
+  assert.deepEqual(ok.calls[1]!.args, [
+    'api',
+    '-X',
+    'POST',
+    'repos/o/r/issues/7/labels',
+    '-f',
+    'labels[]=automated-review',
+  ]);
+  assert.equal((await ok.h.hub.queueReview('https://github.com/o/r')).ok, false);
+  const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: 'nope' }]);
+  assert.match(
+    (await bad.h.hub.queueReview('https://github.com/o/r/pull/8')).text,
+    /^Queue failed: could not label o\/r#8: nope/,
+  );
 });

@@ -382,19 +382,22 @@ data: ${JSON.stringify(e.prefs)}
       if (!r.ok) throw new HttpError(400, r.text);
       return send(res, 200, r);
     }
-    if (p === '/api/review/cancel' || p === '/api/review/start' || p === '/api/review/dismiss') {
+    if (
+      p === '/api/review/cancel' ||
+      p === '/api/review/start' ||
+      p === '/api/review/dismiss' ||
+      p === '/api/review/queue'
+    ) {
       const url = str(b.url, 200);
       if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(url))
         throw new HttpError(400, 'invalid url');
-      return send(
-        res,
-        200,
-        await (p === '/api/review/start'
-          ? hub.startReview(url)
-          : p === '/api/review/dismiss'
-            ? hub.dismissReview(url)
-            : hub.cancelReview(url)),
-      );
+      const act = {
+        '/api/review/start': hub.startReview,
+        '/api/review/dismiss': hub.dismissReview,
+        '/api/review/queue': hub.queueReview,
+        '/api/review/cancel': hub.cancelReview,
+      }[p]!;
+      return send(res, 200, await act.call(hub, url));
     }
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);
