@@ -209,7 +209,7 @@ export function loadSettings(
   const handoffDir = optPath(root, 'handoffDir', 'handoffDir');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
-    (['reviewScriptsDir', 'memoryScript', 'registryScript', 'reviewCancelScript'] as const)
+    (['reviewScriptsDir', 'memoryScript', 'registryScript', 'reviewCancelScript', 'reviewStartScript'] as const)
       .map((k) => [k, optPath(root, k, k)] as const)
       .filter(([, v]) => v !== undefined),
   );

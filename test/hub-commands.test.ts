@@ -793,3 +793,31 @@ test('cancelReview: runs the cancel script and maps its output', async (t) => {
   assert.equal(m.ok, false);
   assert.match(m.text, /not found at \/nope\/c\.ps1, set reviewCancelScript/);
 });
+
+test('startReview: starts the review script detached with -Pr <url>', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'start-')), 'r.ps1');
+  fs.writeFileSync(script, '');
+  const url = 'https://github.com/o/r/pull/4';
+  const seen: { cmd: string; args: string[] }[] = [];
+  let fail = false;
+  const h = makeHub({
+    settings: { reviewStartScript: script },
+    hub: {
+      deps: {
+        spawnDetached: (cmd, args) => {
+          if (fail) throw new Error('spawn EACCES');
+          seen.push({ cmd, args });
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  assert.deepEqual(await h.hub.startReview(url), { ok: true, text: 'Review starting.' });
+  assert.equal(seen[0]!.cmd, 'powershell');
+  assert.deepEqual(seen[0]!.args.slice(-4), ['-File', script, '-Pr', url]);
+  fail = true;
+  assert.deepEqual(await h.hub.startReview(url), { ok: false, text: 'Start failed: spawn EACCES' });
+  const missing = makeHub({ settings: { reviewStartScript: '/nope/r.ps1' } });
+  t.after(missing.cleanup);
+  assert.match((await missing.hub.startReview(url)).text, /not found at \/nope\/r\.ps1, set reviewStartScript/);
+});
