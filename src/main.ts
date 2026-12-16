@@ -69,7 +69,6 @@ export function makePrFeed(
   return new PrFeed({
     githubUser: settings.githubUser,
     agentUser: settings.agentUser,
-    debounceMs: 180_000,
     fetch,
     announced: loadAnnounced(settings.stateDir),
     log,

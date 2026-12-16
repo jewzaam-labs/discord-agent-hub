@@ -8,7 +8,7 @@ import type { Run } from '../src/service/review.ts';
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const iso = (agoMs: number) => new Date(NOW - agoMs).toISOString();
 const MIN = 60_000;
-const O: PrOptions = { debounceMs: 180_000, githubUser: 'jewzaam', agentUser: 'thelenorith' };
+const O: PrOptions = { githubUser: 'jewzaam', agentUser: 'thelenorith' };
 const SHA = 'a'.repeat(40);
 
 function pr(over: Partial<RawPr> = {}): RawPr {
@@ -176,18 +176,12 @@ for (const [name, over, want] of cases)
     for (const [k, v] of Object.entries(want)) assert.deepEqual((got as unknown as Record<string, unknown>)[k], v, k);
   });
 
-test('classifyPr: debounce boundary uses updatedAt and pushedAt, whichever is newer', () => {
-  const at = (u: number, p?: number) =>
-    classifyPr(pr({ updatedAt: iso(u), pushedAt: p === undefined ? undefined : iso(p) }), NOW, O);
-  assert.equal(at(180_000 - 1)?.state, 'reviewing', 'settling, not hidden');
-  assert.equal(at(180_000)?.state, 'ready');
-  assert.equal(at(10 * MIN, 180_000 - 1)?.state, 'reviewing', 'recent push, old update');
-  assert.equal(at(180_000 - 1, 10 * MIN)?.state, 'reviewing', 'recent update, old push');
-  assert.equal(at(10 * MIN, 10 * MIN)?.state, 'ready');
-  assert.equal(at(10 * MIN, undefined)?.state, 'ready', 'no pushedAt');
+test('classifyPr: a clean review of the current head is Ready at once, however fresh the PR', () => {
+  const fresh = { updatedAt: iso(1000), pushedAt: iso(1000) };
+  assert.equal(classifyPr(pr(fresh), NOW, O)?.state, 'ready');
 });
 
-test('classifyPr: debounce applies to ready only', () => {
+test('classifyPr: fresh PRs keep their other states', () => {
   const fresh = { updatedAt: iso(1000), pushedAt: iso(1000) };
   assert.equal(classifyPr(pr({ ...fresh, agentReview: null }), NOW, O)?.state, 'pending');
   assert.equal(classifyPr(pr({ ...fresh, agentReview: { sha: SHA, findings: 2 } }), NOW, O)?.state, 'editing');
@@ -543,7 +537,6 @@ test('PrFeed logs when the error changes and when it recovers', async () => {
   const feed = new PrFeed({
     githubUser: 'u',
     agentUser: 'a',
-    debounceMs: 0,
     fetch: async () => {
       if (mode === 'ok') return [];
       throw new Error(mode === 'a' ? 'boom a' : 'boom b');
