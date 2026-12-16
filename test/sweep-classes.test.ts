@@ -81,27 +81,25 @@ test('config: a JSON syntax error never quotes the file content', () => {
   fs.rmSync(d, { recursive: true, force: true });
 });
 
-test('prs: a throwing approved-green consumer is logged, and the signal is still not repeated', async () => {
+test('prs: a throwing merged consumer is logged, and the merge is still not announced twice', async () => {
   const logs: [string, string][] = [];
   let calls = 0;
-  const pr = {
-    repo: 'o/r',
-    number: 1,
-    url: 'https://github.com/o/r/pull/1',
-    title: 't',
-    headSha: 'a'.repeat(40),
-  } as unknown as RawPr;
+  let cur = [
+    { repo: 'o/r', number: 1, url: 'https://github.com/o/r/pull/1', title: 't', isDraft: true },
+  ] as unknown as RawPr[];
   const f = new PrFeed({
-    fetch: async () => [pr],
-    onApprovedGreen: () => {
+    fetch: async () => cur,
+    isMerged: async () => true,
+    onMerged: () => {
       calls++;
       throw new Error('consumer broke');
     },
     log: recordingLogger(logs),
   } as unknown as ConstructorParameters<typeof PrFeed>[0]);
-  const signal = (f as unknown as { signal(p: RawPr): void }).signal.bind(f);
-  signal(pr);
-  signal(pr);
+  await f.poll();
+  cur = [];
+  await f.poll();
+  await f.poll();
   assert.equal(calls, 1);
   assert.equal(logs.length, 1);
   assert.match(logs[0]![1], /consumer broke/);

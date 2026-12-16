@@ -9,7 +9,7 @@ import { createClient, detachBootLog } from './discord/client.ts';
 import { loadSecret } from './drop/config.ts';
 import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
-import { PrFeed, ghFetch } from './service/prs.ts';
+import { PrFeed, ghFetch, ghIsMerged } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import { makeLogGate } from './util/log-dedupe.ts';
@@ -61,7 +61,7 @@ export function parseArgs(argv: string[]): Args {
 /** The PR feed with its remembered announcements and the late-bound merge signal. */
 export function makePrFeed(
   settings: ReturnType<typeof loadSettings> & { githubUser: string; agentUser: string },
-  hub: () => { onApprovedGreen(p: RawPr): void } | null,
+  hub: () => { onMerged(p: { repo: string; number: number; url: string }): void } | null,
   fetch: () => Promise<RawPr[]> = () =>
     ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners }),
   log: Pick<Logger, 'info' | 'warn'> = nullLogger,
@@ -73,7 +73,8 @@ export function makePrFeed(
     fetch,
     announced: loadAnnounced(settings.stateDir),
     log,
-    onApprovedGreen: (p) => hub()?.onApprovedGreen(p),
+    onMerged: (p) => hub()?.onMerged(p),
+    isMerged: (p) => ghIsMerged(p),
   });
 }
 

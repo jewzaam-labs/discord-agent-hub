@@ -298,15 +298,8 @@ test('I1: a scheduled item that fails to reach the session posts its note once, 
   assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
 });
 
-test('I2: a failed merge instruction mentions the user and lets the next poll signal again', async (t) => {
-  const forgotten: string[] = [];
-  const feed = {
-    cards: () => [],
-    lastError: null,
-    announced: () => [],
-    poll: async () => {},
-    forget: (k: string) => void forgotten.push(k),
-  };
+test('I2: a failed merge notice is logged, adds nothing to the chat and is not retried', async (t) => {
+  const feed = { cards: () => [], lastError: null, announced: () => [], poll: async () => {} };
   const h = await started(t, {
     hub: {
       prFeed: feed as never,
@@ -318,20 +311,10 @@ test('I2: a failed merge instruction mentions the user and lets the next poll si
   await h.settle();
   const said = h.chat.said.length;
   h.runner.failNext('send', 500);
-  h.hub.onApprovedGreen({
-    repo: 'o/r',
-    number: 5,
-    author: 'agent',
-    url: 'https://github.com/o/r/pull/5',
-    headSha: 'abc',
-  } as never);
+  h.hub.onMerged({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5' });
   await h.settle();
-  assert.deepEqual(forgotten, ['o/r#5@abc']);
-  const note = h.chat.said.slice(said);
-  assert.equal(note.length, 1);
-  assert.equal(note[0]!.mention, true);
-  assert.match(note[0]!.text, /Merge it yourself/);
-  assert.ok(!note.some((s) => /asked this session to merge/.test(s.text)));
+  assert.equal(h.chat.said.length, said);
+  assert.ok(!h.chat.texts(id).some((x) => /was merged/.test(x)));
 });
 
 test('I3: the board attaches by handle only; a raw path is refused', async (t) => {
@@ -369,31 +352,13 @@ test('drop config rejects non-positive or non-finite rate and ttl values', () =>
   assert.equal(parseConfig({ ...base, sessionTtlMs: 5 }).sessionTtlMs, 5);
 });
 
-test('C0: an approved PR by another author gets no merge instruction; a later thread cannot take over the origin', async (t) => {
+test('C0: a later thread cannot take over the origin of a PR: the merge notice goes to the first thread', async (t) => {
   const h = await started(t);
   const a = await h.thread('a');
   const b = await h.thread('b');
   await final(h, a, 'Opened https://github.com/o/r/pull/5');
   await final(h, b, 'see https://github.com/o/r/pull/5');
-  const sent = h.runner.sent.length;
-  h.hub.onApprovedGreen({
-    repo: 'o/r',
-    number: 5,
-    author: 'someone',
-    url: 'https://github.com/o/r/pull/5',
-    headSha: 'abc',
-  } as never);
-  await h.settle();
-  assert.equal(h.runner.sent.length, sent);
-  assert.match(h.chat.said.at(-1)!.text, /not authored by agent/);
-  assert.equal(h.chat.said.at(-1)!.target, 'main');
-  h.hub.onApprovedGreen({
-    repo: 'o/r',
-    number: 5,
-    author: 'Agent',
-    url: 'https://github.com/o/r/pull/5',
-    headSha: 'abc',
-  } as never);
+  h.hub.onMerged({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5' });
   await h.settle();
   assert.equal(h.runner.sent.at(-1)!.key, a, 'the first thread keeps the origin');
 });

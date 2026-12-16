@@ -17,7 +17,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import type { PrFeed, RawPr } from './prs.ts';
+import type { PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -54,7 +54,6 @@ import type {
 const threadState = (s: RunnerSession | undefined): ThreadState =>
   !s ? 'stopped' : s.state === 'stopped' && s.live ? 'idle' : s.state;
 
-const MAX_MERGE_TRIES = 10;
 export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (docs/architecture/design.md section 13)
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the hub; larger ones use the drop directly
 export const DEFAULT_MODEL = 'sonnet';
@@ -268,7 +267,6 @@ export class Hub implements HubApi {
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
   private injectFails = new Map<string, number>(); // inject file name -> failed deliveries so far (kept for a retry)
-  private mergeFails = new Map<string, number>(); // `${repo}#${n}@${head}` -> failed merge instructions so far
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused (persisted in hub.json)
   private inflight = new Set<number>(); // event seqs whose handler has not finished
@@ -1080,7 +1078,7 @@ export class Hub implements HubApi {
   private recordPrOrigin(meta: ThreadMeta, t: string): void {
     if (meta.review) return; // a review thread talks about other people's PRs
     const o = this.store.state.prOrigin;
-    // shortcut: the first thread to mention a URL keeps it (never overwritten); approvedGreen also requires the agent as author
+    // shortcut: the first thread to mention a URL keeps it (never overwritten)
     for (const m of t.matchAll(PR_URL)) {
       const key = `${m[1]}#${m[2]}`;
       if (!o[key]) {
@@ -1991,9 +1989,6 @@ export class Hub implements HubApi {
     this.turnFiles.delete(meta.id);
     this.ackPending.delete(meta.id);
     this.needPut.delete(meta.id);
-    for (const [pr, tid] of Object.entries(this.store.state.prOrigin))
-      if (tid === meta.id)
-        for (const k of [...this.mergeFails.keys()]) if (k.startsWith(`${pr}@`)) this.mergeFails.delete(k);
     if (!keepHistory) {
       this.store.dropChat(meta.id);
       delete this.store.state.prefs.read[meta.id];
@@ -2221,62 +2216,25 @@ export class Hub implements HubApi {
     this.publish();
   }
 
-  /** PrFeed `onApprovedGreen` callback (main wires it): once per head commit, tells the authoring session to merge. */
-  onApprovedGreen(p: RawPr): void {
-    this.track(this.approvedGreen(p));
+  /** PrFeed `onMerged` callback (main wires it): tells the session that authored the PR that it was merged (a no-op turn when nothing is left to do). */
+  onMerged(p: { repo: string; number: number; url: string }): void {
+    this.track(this.mergedNotice(p));
     this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
     this.store.save();
   }
 
-  private async approvedGreen(p: RawPr): Promise<void> {
-    // Only the agent account's PRs are merged by a session; anyone else's PR is the user's call.
-    const agent = this.settings.agentUser ?? ''; // the feed only runs when it is set
-    if (!agent || String(p.author ?? '').toLowerCase() !== agent.toLowerCase()) {
-      await this.notify(
-        'main',
-        `PR ${p.url} is approved and all required checks are green, but it is not authored by ${agent || 'the agent account'}. Merge it yourself.`,
-        true,
-      );
-      return;
-    }
+  private async mergedNotice(p: { repo: string; number: number; url: string }): Promise<void> {
     const origin = this.store.state.prOrigin[`${p.repo}#${p.number}`];
     const meta = origin ? this.live(origin) : null;
-    if (!meta) {
-      await this.notify(
-        'main',
-        `PR ${p.url} is approved and all required checks are green, but no session of mine is known to have authored it. Merge it yourself.`,
-        true,
-      );
-      return;
-    }
-    const msg = `PR ${p.url} is approved and all required checks are green: merge it with a rebase merge.`;
+    if (!meta) return; // nobody known to have authored it: nothing to tell
+    const msg = `PR ${p.url} was merged.`;
     try {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {
-      this.log.error('merge instruction', { id: meta.id, detail: full(e) });
-      const key = `${p.repo}#${p.number}@${p.headSha}`;
-      const fails = (this.mergeFails.get(key) ?? 0) + 1;
-      this.mergeFails.set(key, fails);
-      const giveUp = fails >= MAX_MERGE_TRIES;
-      if (!giveUp) this.prFeed?.forget(key); // the next poll signals again
-      this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
-      this.store.save();
-      // One notice on the first failure and one when giving up; the retries in between are silent.
-      if (fails === 1 || fails === MAX_MERGE_TRIES)
-        await this.notify(
-          meta.id,
-          giveUp
-            ? `Could not reach the session to merge ${p.url} after ${fails} tries. Giving up: merge it yourself.`
-            : `Could not reach the session to merge ${p.url} (approved, checks green). Merge it yourself; I will keep trying quietly.`,
-          true,
-        );
+      this.log.error('merge notice', { id: meta.id, detail: full(e) }); // best effort: the notice is not retried
       return;
     }
-    this.mergeFails.delete(`${p.repo}#${p.number}@${p.headSha}`);
     this.addChat({ threadId: meta.id, role: 'inject', text: msg });
-    await this.safe('say', () =>
-      this.chat.say(meta.id, { text: `🔀 ${p.url} is approved and green: asked this session to merge it.` }),
-    );
   }
 
   private async checkDrop(): Promise<void> {

@@ -88,20 +88,20 @@ test('makePrFeed wires remembered announcements and the late-bound merge signal'
   const { makePrFeed } = await import('../src/main.ts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
   try {
-    fs.writeFileSync(path.join(dir, 'hub.json'), JSON.stringify({ version: 1, announcedPrs: ['o/r#1@abc'] }));
+    fs.writeFileSync(path.join(dir, 'hub.json'), JSON.stringify({ version: 1, announcedPrs: ['merged:o/r#1'] }));
     const settings = { githubUser: 'u', agentUser: 'a', stateDir: dir } as Parameters<typeof makePrFeed>[0];
     const got: number[] = [];
-    let hub: { onApprovedGreen(p: { number: number }): void } | null = null;
+    let hub: { onMerged(p: { number: number }): void } | null = null;
     const feed = makePrFeed(
       settings,
       () => hub as never,
       async () => [],
     );
-    assert.deepEqual(feed.announced(), ['o/r#1@abc']);
-    const o = (feed as unknown as { o: { onApprovedGreen(p: { number: number }): void } }).o;
-    o.onApprovedGreen({ number: 1 }); // hub not built yet: ignored
-    hub = { onApprovedGreen: (p) => void got.push(p.number) };
-    o.onApprovedGreen({ number: 2 });
+    assert.deepEqual(feed.announced(), ['merged:o/r#1']);
+    const o = (feed as unknown as { o: { onMerged(p: { number: number }): void } }).o;
+    o.onMerged({ number: 1 } as never); // hub not built yet: ignored
+    hub = { onMerged: (p) => void got.push(p.number) };
+    o.onMerged({ number: 2 } as never);
     assert.deepEqual(got, [2]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

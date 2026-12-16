@@ -238,92 +238,65 @@ test('PrFeed: orders states, then updatedAt desc; hides null', async () => {
   assert.equal(f.cards()[0]?.updatedAt, NOW - 15 * MIN);
 });
 
-test('PrFeed: approved+green signals once per head commit', async () => {
-  const sigs: string[] = [];
-  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
-  let changes = 0;
+test('PrFeed: a PR that leaves the open list and is merged is announced once', async () => {
+  const got: string[] = [];
+  let cur: RawPr[] = [pr({})];
   const f = new PrFeed({
     ...O,
-    fetch: async () => [cur],
+    fetch: async () => cur,
     now: () => NOW,
-    onApprovedGreen: (p) => sigs.push(p.headSha),
-    onChange: () => changes++,
+    isMerged: async () => true,
+    onMerged: (p) => got.push(p.url),
   });
   await f.poll();
+  assert.deepEqual(got, [], 'still open');
+  cur = [];
   await f.poll();
   await f.poll();
-  assert.deepEqual(sigs, [SHA]);
-  assert.equal(changes, 1, 'unchanged polls do not notify');
-  cur = { ...cur, headSha: 'd'.repeat(40), approvals: [{ login: 'jewzaam', sha: 'd'.repeat(40) }] };
-  await f.poll();
-  assert.deepEqual(sigs, [SHA, 'd'.repeat(40)]);
-  assert.deepEqual(f.announced(), [`jewzaam-labs/hub#7@${SHA}`, `jewzaam-labs/hub#7@${'d'.repeat(40)}`]);
+  assert.equal(got.length, 1);
+  assert.deepEqual(f.announced(), ['merged:jewzaam-labs/hub#7']);
 });
 
-test('PrFeed: blocked approved PR does not signal; turning green does', async () => {
-  const sigs: RawPr[] = [];
-  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND', checks: [ok()] });
-  const f = new PrFeed({ ...O, fetch: async () => [cur], now: () => NOW, onApprovedGreen: (p) => sigs.push(p) });
-  await f.poll();
-  assert.equal(sigs.length, 0);
-  assert.equal(f.cards()[0]?.tag, 'behind base');
-  cur = { ...cur, mergeStateStatus: 'CLEAN' };
-  await f.poll();
-  assert.equal(sigs.length, 1);
-});
+test('PrFeed: a closed (not merged) PR, a failed merge check and an already announced merge are not announced', async () => {
+  const got: number[] = [];
+  const logs: string[] = [];
+  let merged: boolean | Error = false;
+  let cur: RawPr[] = [pr({})];
+  const mk = (announced?: string[]) =>
+    new PrFeed({
+      ...O,
+      fetch: async () => cur,
+      now: () => NOW,
+      announced,
+      isMerged: async () => {
+        if (merged instanceof Error) throw merged;
+        return merged;
+      },
+      onMerged: (p) => got.push(p.number),
+      log: { info: () => {}, warn: (_m: string, f?: { detail?: string }) => void logs.push(String(f?.detail)) },
+    });
+  const a = mk();
+  await a.poll();
+  cur = [];
+  await a.poll();
+  assert.deepEqual(got, []);
 
-test('PrFeed: announced option suppresses a repeat after restart; a throwing callback is not retried', async () => {
-  const cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
-  const key = `jewzaam-labs/hub#7@${SHA}`;
-  const sigs: string[] = [];
-  const f = new PrFeed({
-    ...O,
-    fetch: async () => [cur],
-    now: () => NOW,
-    announced: [key],
-    onApprovedGreen: () => sigs.push('x'),
-  });
-  await f.poll();
-  assert.equal(sigs.length, 0);
-  assert.deepEqual(f.announced(), [key]);
+  cur = [pr({})];
+  merged = new Error('gh down');
+  const b = mk();
+  await b.poll();
+  cur = [];
+  await b.poll();
+  assert.deepEqual(got, []);
+  assert.match(logs.join(' '), /merge check failed.*gh down/);
 
-  let n = 0;
-  const g = new PrFeed({
-    ...O,
-    fetch: async () => [cur],
-    now: () => NOW,
-    onApprovedGreen: () => {
-      n++;
-      throw new Error('boom');
-    },
-  });
-  await g.poll();
-  await g.poll();
-  assert.equal(n, 1);
-});
-
-test('PrFeed: a dismissed approval followed by a new approval at a new head signals again', async () => {
-  const sigs: string[] = [];
-  let cur = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] });
-  const f = new PrFeed({
-    ...O,
-    fetch: async () => [cur],
-    now: () => NOW,
-    onApprovedGreen: (p) => sigs.push(p.headSha),
-  });
-  await f.poll();
-  cur = { ...cur, reviewDecision: 'REVIEW_REQUIRED', headSha: 'e'.repeat(40), agentReview: null, checks: [] };
-  await f.poll();
-  assert.equal(f.cards()[0]?.state, 'pending');
-  cur = {
-    ...cur,
-    reviewDecision: 'APPROVED',
-    mergeStateStatus: 'CLEAN',
-    checks: [ok()],
-    approvals: [{ login: 'jewzaam', sha: 'e'.repeat(40) }],
-  };
-  await f.poll();
-  assert.deepEqual(sigs, [SHA, 'e'.repeat(40)]);
+  cur = [pr({})];
+  merged = true;
+  const c = mk(['merged:jewzaam-labs/hub#7']);
+  await c.poll();
+  cur = [];
+  await c.poll();
+  assert.deepEqual(got, [], 'announced before a restart');
 });
 
 test('PrFeed: fetch error keeps previous cards and sets lastError; recovery clears it', async () => {
