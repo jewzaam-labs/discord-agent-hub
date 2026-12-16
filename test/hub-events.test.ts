@@ -398,26 +398,20 @@ test('PR urls in a final reply register the authoring thread; review threads do 
   const rid = /<#(\d+)>/.exec((rv as { text: string }).text)![1]!;
   await final(h, rid, 'review of https://github.com/o/r/pull/6 done');
 
-  h.hub.onApprovedGreen(approved);
+  h.hub.onMerged(approved);
   await h.settle();
-  const merge = h.runner.sent.filter((s) => s.key === id).at(-1)!;
-  assert.equal(
-    merge.text,
-    'PR https://github.com/o/r/pull/5 is approved and all required checks are green: merge it with a rebase merge.',
-  );
-  assert.match(h.chat.texts(id).at(-1)!, /asked this session to merge it/);
-  assert.equal(h.chat.said.at(-1)!.mention, undefined);
+  const note = h.runner.sent.filter((s) => s.key === id).at(-1)!;
+  assert.equal(note.text, 'PR https://github.com/o/r/pull/5 was merged.');
 
-  // a PR no thread authored, or one only a review thread talked about: Main is told, with a mention
-  h.hub.onApprovedGreen({ ...approved, number: 6, url: 'https://github.com/o/r/pull/6' });
-  h.hub.onApprovedGreen({ ...approved, number: 99, url: 'https://github.com/o/r/pull/99' });
+  // a PR no thread authored, or one only a review thread talked about: nobody is told
+  const sent = h.runner.sent.length;
+  h.hub.onMerged({ ...approved, number: 6, url: 'https://github.com/o/r/pull/6' });
+  h.hub.onMerged({ ...approved, number: 99, url: 'https://github.com/o/r/pull/99' });
   await h.settle();
-  const mains = h.chat.said.filter((s) => s.target === 'main');
-  assert.equal(mains.length, 2);
-  assert.ok(mains.every((m) => m.mention === true && /Merge it yourself/.test(m.text)));
+  assert.equal(h.runner.sent.length, sent);
 });
 
-test('approved-and-green starts a stopped authoring session', async (t) => {
+test('a merged PR starts a stopped authoring session', async (t) => {
   const h = await started(t);
   const id = await h.thread('author');
   await say(h, id, 'go');
@@ -426,16 +420,10 @@ test('approved-and-green starts a stopped authoring session', async (t) => {
   await h.settle();
   const k = h.hub.snapshot().sessions[0]!.lastUserMessageAt;
   h.clock.advance(1000);
-  h.hub.onApprovedGreen({
-    repo: 'o/r',
-    number: 5,
-    author: 'agent',
-    url: 'https://github.com/o/r/pull/5',
-    headSha: 'x',
-  } as RawPr);
+  h.hub.onMerged({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5' });
   await h.settle();
   assert.equal(h.runner.sessions.get(id)!.state, 'running');
-  assert.match(h.runner.sent.at(-1)!.text, /merge it with a rebase merge/);
+  assert.match(h.runner.sent.at(-1)!.text, /was merged/);
   assert.equal(h.hub.snapshot().sessions[0]!.lastUserMessageAt, k);
 });
 
@@ -448,7 +436,7 @@ test('the PR feed is polled at start and every minute; announced keys are kept',
   h.clock.advance(60_000);
   await h.settle();
   assert.equal(polls, 2);
-  h.hub.onApprovedGreen({ repo: 'o/r', number: 5, author: 'agent', url: 'u', headSha: 'abc' } as RawPr);
+  h.hub.onMerged({ repo: 'o/r', number: 5, url: 'u' });
   await h.hub.stop();
   const saved = JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'hub.json'), 'utf8'));
   assert.deepEqual(saved.announcedPrs, ['o/r#5@abc']);

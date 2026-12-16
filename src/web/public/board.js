@@ -1203,6 +1203,8 @@ async function doSend() {
     for (const c of sent) if (!cur.includes(c)) cur.push(c);
     renderChips();
   };
+  // judged before the send: a command such as !resume changes the state the answer is compared with
+  const queued = !text.startsWith('!') && !!(session(tid) && session(tid).paused);
   const body = { threadId: tid, text };
   if (paths.length) body.attachments = paths;
   const r = await post('/api/send', body);
@@ -1219,8 +1221,7 @@ async function doSend() {
   }
   const t = resultText(r.data && r.data.result);
   if (t) localMsg(tid, t);
-  else if (session(tid) && session(tid).paused)
-    localMsg(tid, '⏸ Queued, not sent: the thread is paused. It goes out on Resume.');
+  else if (queued) localMsg(tid, '⏸ Queued, not sent: the thread is paused. It goes out on Resume.');
 }
 
 // ---------- voice ----------

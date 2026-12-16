@@ -132,12 +132,15 @@ export class PrFeed {
     fetch: () => Promise<RawPr[]>;
     now?: () => number;
     onChange?: () => void;
-    onApprovedGreen?: (p: RawPr) => void;
+    /** A PR that left the open list and GitHub reports as merged (once per PR; remembered in `announced`). */
+    onMerged?: (p: { repo: string; number: number; url: string; title: string }) => void;
+    isMerged?: (p: { repo: string; number: number; url: string }) => Promise<boolean>;
     announced?: string[];
     log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
   private seen: Set<string>;
+  private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
 
   constructor(o: PrFeed['o']) {
     this.o = o;
@@ -165,8 +168,8 @@ export class PrFeed {
           detail: c.detail,
           updatedAt: ms(p.updatedAt),
         });
-        if (c.green) this.signal(p);
       }
+      await this.detectMerged(prs);
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
       if (this.lastError) this.o.log?.info('pr feed', { detail: 'recovered' });
@@ -179,27 +182,37 @@ export class PrFeed {
     if (JSON.stringify([this.list, this.lastError]) !== before) this.o.onChange?.();
   }
 
-  // Once per head commit; remembered first so a throwing callback cannot make it fire again.
-  private signal(p: RawPr): void {
-    const key = `${p.repo}#${p.number}@${p.headSha}`;
-    if (this.seen.has(key)) return;
-    this.seen.add(key);
-    if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string);
-    try {
-      this.o.onApprovedGreen?.(p);
-    } catch (e) {
-      // the signal is not repeated; the failure must still be visible
-      this.o.log?.warn('pr feed', { detail: `approved-green callback failed: ${String((e as Error)?.stack ?? e)}` });
+  // A PR that was open on the last poll and is gone now: ask GitHub whether it was merged (not just closed or cut by the 30-PR limit).
+  // Remembered before the callback runs, so a throwing consumer cannot make it fire twice. A restart forgets what was open: a merge
+  // during the downtime is not announced.
+  private async detectMerged(prs: RawPr[]): Promise<void> {
+    const now = new Map(
+      prs.map((p) => [`${p.repo}#${p.number}`, { repo: p.repo, number: p.number, url: p.url, title: p.title }]),
+    );
+    const gone = [...this.open].filter(([k]) => !now.has(k));
+    this.open = now;
+    for (const [k, p] of gone) {
+      const key = `merged:${k}`;
+      if (this.seen.has(key) || !this.o.isMerged || !this.o.onMerged) continue;
+      let merged = false;
+      try {
+        merged = await this.o.isMerged(p);
+      } catch (e) {
+        this.o.log?.warn('pr feed', { detail: `merge check failed for ${k}: ${String((e as Error)?.message ?? e)}` });
+      }
+      if (!merged) continue;
+      this.seen.add(key);
+      if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string);
+      try {
+        this.o.onMerged(p);
+      } catch (e) {
+        this.o.log?.warn('pr feed', { detail: `merged callback failed: ${String((e as Error)?.stack ?? e)}` });
+      }
     }
   }
 
   cards(): PrCard[] {
     return this.list;
-  }
-
-  /** Un-remembers a signal whose delivery failed, so the next poll fires it again. */
-  forget(key: string): void {
-    this.seen.delete(key);
   }
 
   announced(): string[] {
@@ -359,4 +372,12 @@ export async function ghFetch(o: {
   for (const conn of Object.values(data))
     for (const g of conn.nodes) if (g?.number) byKey.set(`${g.repository.nameWithOwner}#${g.number}`, toRawPr(g));
   return [...byKey.values()];
+}
+
+/** Whether GitHub says this PR is merged (one GraphQL point; only asked for a PR that just left the open list). */
+export async function ghIsMerged(p: { url: string }, run: Run = realRun): Promise<boolean> {
+  const r = await run('gh', ['pr', 'view', p.url, '--json', 'state', '--jq', '.state'], { timeoutMs: 30_000 });
+  if (r.timedOut || r.code !== 0)
+    throw new Error(`gh pr view failed: ${r.stderr.trim().split('\n')[0]?.slice(0, 200) || `exit ${r.code}`}`);
+  return r.stdout.trim() === 'MERGED';
 }
