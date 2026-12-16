@@ -19,6 +19,7 @@ export interface RawPr {
   mergeStateStatus?: string;
   reviewDecision?: string | null;
   reviewRequestedFrom: string[];
+  labels?: string[]; // GitHub label names on the PR
   // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
   checks: {
     name: string;
@@ -48,6 +49,8 @@ export interface Classified {
 }
 
 const REVIEW_CHECK = 'automated-review';
+/** A PR carrying this label is dismissed from the review lists (and skipped by the automatic review). State lives on GitHub. */
+export const DISMISS_LABEL = 'review-dismissed';
 const PASSING = new Set(['success', 'neutral', 'skipped']);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -77,7 +80,7 @@ function blockingReason(p: RawPr, o: PrOptions): string | undefined {
 }
 
 export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
-  if (p.isDraft) return null;
+  if (p.isDraft || p.labels?.includes(DISMISS_LABEL)) return null;
   const updated = ms(p.updatedAt);
   const sha7 = p.headSha.slice(0, 7);
 
@@ -222,7 +225,7 @@ export class PrFeed {
 // ---------- GitHub (GraphQL; field names checked against GitHub's public schema, octokit/graphql-schema) ----------
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
 
-const FIELDS = `number url title isDraft headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
+const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
   author { login } repository { nameWithOwner }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
@@ -241,6 +244,7 @@ interface GqlPr {
   mergeable: RawPr['mergeable'];
   mergeStateStatus: string;
   reviewDecision: string | null;
+  labels?: { nodes: ({ name: string } | null)[] };
   author: { login: string } | null;
   repository: { nameWithOwner: string };
   reviewRequests: { nodes: ({ requestedReviewer: { login?: string; slug?: string } | null } | null)[] };
@@ -328,6 +332,7 @@ export function toRawPr(g: GqlPr): RawPr {
     mergeable: g.mergeable,
     mergeStateStatus: g.mergeStateStatus,
     reviewDecision: g.reviewDecision,
+    labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
     reviewRequestedFrom: g.reviewRequests.nodes.flatMap((n) => {
       const r = n?.requestedReviewer;
       return r?.login ? [r.login] : r?.slug ? [r.slug] : [];

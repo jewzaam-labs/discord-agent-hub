@@ -17,7 +17,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import type { PrFeed } from './prs.ts';
+import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -1324,6 +1324,43 @@ export class Hub implements HubApi {
     if (r.code === 0 && out === 'not-running') return { ok: true, text: 'No running review for that PR.' };
     const why = r.timedOut ? 'timed out' : (r.stderr.trim() || out || `exit ${r.code}`).split('\n')[0]!.slice(0, 100);
     return { ok: false, text: `Cancel failed: ${why}` };
+  }
+
+  /** Dismisses a PR from the review lists with the `review-dismissed` label (created in the repo when missing); the label is the state. */
+  async dismissReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return { ok: false, text: 'Dismiss failed: not a pull request url.' };
+    const gh = this.deps.gh ?? review.run;
+    // fails when the label already exists: fine, the next call decides
+    await gh(
+      'gh',
+      [
+        'label',
+        'create',
+        DISMISS_LABEL,
+        '-R',
+        m[1]!,
+        '--color',
+        '6e7781',
+        '--description',
+        'Dismissed from the review lists: no automatic review',
+      ],
+      { timeoutMs: 30_000 },
+    );
+    const x = await gh(
+      'gh',
+      ['api', '-X', 'POST', `repos/${m[1]}/issues/${m[2]}/labels`, '-f', `labels[]=${DISMISS_LABEL}`],
+      {
+        timeoutMs: 30_000,
+      },
+    );
+    if (x.code !== 0)
+      return {
+        ok: false,
+        text: `Dismiss failed: ${(x.stderr.trim() || `gh exited ${x.code}`).split('\n')[0]!.slice(0, 100)}`,
+      };
+    await this.pollPrs(); // the card leaves the lists now, not at the next poll
+    return { ok: true, text: 'Dismissed.' };
   }
 
   async startReview(url: string): Promise<{ ok: boolean; text: string }> {

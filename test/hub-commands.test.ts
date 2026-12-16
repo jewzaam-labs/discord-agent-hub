@@ -834,3 +834,23 @@ test('the snapshot carries the last user message, truncated, for the board hover
   await say(h, id, 'x'.repeat(500));
   assert.equal(h.hub.snapshot().sessions[0]!.lastUserText, 'x'.repeat(300));
 });
+
+test('dismissReview: labels the PR review-dismissed (creating the label), rejects non-PR urls, reports a failed add', async (t) => {
+  const ok = labelHub(t, [{ code: 1, stderr: 'already exists' }, { code: 0 }]);
+  assert.deepEqual(await ok.h.hub.dismissReview('https://github.com/o/r/pull/7'), { ok: true, text: 'Dismissed.' });
+  assert.deepEqual(ok.calls[0]!.args.slice(0, 4), ['label', 'create', 'review-dismissed', '-R']);
+  assert.deepEqual(ok.calls[1]!.args, [
+    'api',
+    '-X',
+    'POST',
+    'repos/o/r/issues/7/labels',
+    '-f',
+    'labels[]=review-dismissed',
+  ]);
+  assert.equal((await ok.h.hub.dismissReview('https://github.com/o/r/issues/7')).ok, false);
+  const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: 'boom\nmore' }]);
+  assert.deepEqual(await bad.h.hub.dismissReview('https://github.com/o/r/pull/8'), {
+    ok: false,
+    text: 'Dismiss failed: boom',
+  });
+});

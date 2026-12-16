@@ -288,6 +288,18 @@ button:disabled {
   flex: 1;
   min-width: 0;
 }
+.pc .pact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  width: 74px;
+}
+.pc .pact .x,
+.pc .pact .rs,
+.pc .pact .note {
+  width: auto;
+}
 .pc .x,
 .pc .rs,
 .pc .note {

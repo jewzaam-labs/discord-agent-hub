@@ -300,16 +300,24 @@ function prPop(cards) {
     body.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
     const run = c.state === 'reviewing' ? 'cancel' : c.state === 'pending' ? 'start' : '';
-    if (run) a.append(prAction(c, run));
+    const acts = h('div', 'pact');
+    if (run) acts.append(prAction(c, run));
+    acts.append(prAction(c, 'dismiss')); // placeholders that will never be reviewed leave the lists
+    a.append(acts);
     a.append(body);
     p.append(a);
   }
   return p;
 }
 
-// Cancel kills work that cannot be restored: two clicks. Start now is harmless: one click. The card updates on the next feed poll.
+// Cancel kills work that cannot be restored and Dismiss cannot be undone from here: two clicks. Start now is harmless: one click. The card updates on the next feed poll.
 function prAction(c, run) {
-  const el = h('span', run === 'cancel' ? 'x' : 'rs', run === 'cancel' ? '✕ Cancel' : '▶ Start now');
+  const stop = run !== 'start';
+  const el = h(
+    'span',
+    stop ? 'x' : 'rs',
+    run === 'cancel' ? '✕ Cancel' : run === 'dismiss' ? '✕ Dismiss' : '▶ Start now',
+  );
   const guard = (e) => (e.preventDefault(), e.stopPropagation()); // the card is a link to the PR
   const done = async () => {
     const note = on(h('span', 'note', '…'), 'click', guard);
@@ -317,7 +325,7 @@ function prAction(c, run) {
     const r = await post('/api/review/' + run, { url: c.url });
     note.textContent = r.ok ? (r.data.ok ? '' : '⚠ ') + r.data.text : '⚠ ' + errText(r);
   };
-  if (run === 'cancel') return on(twoClick(el, 'Click again', done), 'click', guard);
+  if (stop) return on(twoClick(el, 'Click again', done), 'click', guard);
   return on(el, 'click', (e) => (guard(e), done()));
 }
 

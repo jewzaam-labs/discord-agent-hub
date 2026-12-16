@@ -241,6 +241,7 @@ export interface HubApi {
   cancelReview(url: string): Promise<{ ok: boolean; text: string }>;
   /** Starts the automated review of a queued PR now, beside the machine's review tick (runs the reviewStartScript detached). */
   startReview(url: string): Promise<{ ok: boolean; text: string }>;
+  dismissReview(url: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
