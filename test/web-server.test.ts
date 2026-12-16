@@ -17,12 +17,14 @@ const state = {
   sessions: [],
   health: { runner: true, discord: true, drop: null },
 } as unknown as BoardState;
+let imgPath = '';
 const calls: string[] = [];
 const listeners = new Set<(e: HubEvent) => void>();
 const hub: HubApi = {
   snapshot: () => state,
   setDiscordUp: () => {},
   history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
+  chatFile: (t, id, n) => (t === 't1' && id === '1' && n === 0 ? { path: imgPath, name: 'x.png' } : null),
   subscribe: (fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -282,6 +284,20 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal((await call('GET', '/api/chat/t1', { cookie: session })).json[0].threadId, 't1');
   assert.equal((await call('GET', '/api/chat/main', { cookie: session })).status, 200);
   assert.equal((await call('GET', '/api/chat/zzz', { cookie: session })).status, 404);
+  // chat thumbnails: an image recorded on a message is served inline and sandboxed; anything else is 404
+  imgPath = path.join(os.tmpdir(), `hub-thumb-${process.pid}.png`);
+  fs.writeFileSync(imgPath, Buffer.from([137, 80, 78, 71]));
+  const img = await call('GET', '/api/file/t1/1/0', { cookie: session });
+  assert.equal(img.status, 200);
+  assert.equal(img.headers['content-type'], 'image/png');
+  assert.equal(img.headers['content-security-policy'], 'sandbox');
+  assert.equal((await call('GET', '/api/file/t1/1/1', { cookie: session })).status, 404);
+  assert.equal((await call('GET', '/api/file/t1/2/0', { cookie: session })).status, 404);
+  assert.equal((await call('GET', '/api/file/t1/1/0')).status, 401);
+  fs.renameSync(imgPath, imgPath + '.txt');
+  imgPath += '.txt';
+  assert.equal((await call('GET', '/api/file/t1/1/0', { cookie: session })).status, 404, 'not an image');
+  fs.rmSync(imgPath, { force: true });
   const bad = await call('GET', '/api/chat/%E0%A4%A', { cookie: session });
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.json, { error: 'bad url' });

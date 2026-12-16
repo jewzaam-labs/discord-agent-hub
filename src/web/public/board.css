@@ -1235,3 +1235,17 @@ button:disabled {
 .jump:hover {
   background: #ffc95e;
 }
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.thumb img {
+  display: block;
+  max-width: 260px;
+  max-height: 180px;
+  border-radius: 8px;
+  border: 1px solid #333b4d;
+}

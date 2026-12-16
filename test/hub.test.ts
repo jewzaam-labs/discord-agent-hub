@@ -428,3 +428,17 @@ test('an unknown thread without a Discord name is not registered under a placeho
   assert.deepEqual(r, { kind: 'text', text: 'Unknown thread.', failed: true });
   assert.equal(h.hub.snapshot().sessions.length, 0);
 });
+
+test('a web message with an attachment records the file on the chat message; chatFile serves only recorded files', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  const up = await h.hub.saveUpload(id, 'shot.png', new Uint8Array([1, 2, 3]));
+  await h.hub.incoming({ threadId: id, text: 'look', origin: 'web', attachments: [up.handle] });
+  const m = h.hub.history(id).find((x) => x.role === 'user')!;
+  assert.equal(m.files?.[0]?.name, 'shot.png');
+  assert.equal(h.hub.chatFile(id, m.id, 0)?.path, m.files![0]!.path);
+  assert.equal(h.hub.chatFile(id, m.id, 1), null);
+  assert.equal(h.hub.chatFile(id, 'nope', 0), null);
+  assert.equal(h.hub.chatFile('other', m.id, 0), null);
+});
