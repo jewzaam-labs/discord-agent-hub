@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { HELP } from '../src/service/commands.ts';
@@ -759,4 +760,36 @@ test('the board gets the Discord server id for thread links (null without one)',
   const b = makeHub({ hub: { guildId: '555' } });
   t.after(b.cleanup);
   assert.equal(b.hub.snapshot().discordGuildId, '555');
+});
+
+test('cancelReview: runs the cancel script and maps its output', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cancel-')), 'c.ps1');
+  fs.writeFileSync(script, '');
+  const url = 'https://github.com/o/r/pull/3';
+  let res = { code: 0 as number | null, stdout: 'stopped\r\n', stderr: '', timedOut: false };
+  const seen: { cmd: string; args: string[]; ms?: number }[] = [];
+  const h = makeHub({
+    settings: { reviewCancelScript: script },
+    hub: {
+      deps: {
+        run: async (cmd, args, o) => (seen.push({ cmd, args, ms: o?.timeoutMs }), res),
+      },
+    },
+  });
+  t.after(h.cleanup);
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'Review cancelled.' });
+  assert.equal(seen[0]!.cmd, 'powershell');
+  assert.deepEqual(seen[0]!.args.slice(-3), ['-File', script, url]);
+  assert.equal(seen[0]!.ms, 60_000);
+  res = { ...res, stdout: 'not-running\n' };
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'No running review for that PR.' });
+  res = { code: 1, stdout: '', stderr: 'boom\nmore', timedOut: false };
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: false, text: 'Cancel failed: boom' });
+  res = { code: 0, stdout: 'huh', stderr: '', timedOut: false };
+  assert.equal((await h.hub.cancelReview(url)).ok, false);
+  const missing = makeHub({ settings: { reviewCancelScript: '/nope/c.ps1' }, hub: { deps: { run: async () => res } } });
+  t.after(missing.cleanup);
+  const m = await missing.hub.cancelReview(url);
+  assert.equal(m.ok, false);
+  assert.match(m.text, /not found at \/nope\/c\.ps1, set reviewCancelScript/);
 });

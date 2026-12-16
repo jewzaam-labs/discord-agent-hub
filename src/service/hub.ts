@@ -187,6 +187,7 @@ export interface HubOptions {
     sayRetryMs?: number; // base backoff between tries of a failed final post (default 1000)
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
+    run?: review.Run; // runs the review-cancel script (default: the real one)
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
   };
 }
@@ -1292,6 +1293,24 @@ export class Hub implements HubApi {
     const text = await this.newThread(title);
     const threadId = Object.keys(this.store.state.threads).find((id) => !before.has(id));
     return threadId ? { ok: true, text, threadId } : { ok: false, text };
+  }
+
+  async cancelReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const script =
+      this.settings.reviewCancelScript ??
+      path.join(this.settings.sourceRoot, '_claude', 'tools', 'pr-autoreview-cancel.ps1');
+    if (!fs.existsSync(script))
+      return {
+        ok: false,
+        text: `Cancel failed: script not found at ${script}, set reviewCancelScript in config.json.`,
+      };
+    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, url];
+    const r = await (this.deps.run ?? review.run)('powershell', args, { timeoutMs: 60_000 });
+    const out = r.stdout.trim();
+    if (r.code === 0 && out === 'stopped') return { ok: true, text: 'Review cancelled.' };
+    if (r.code === 0 && out === 'not-running') return { ok: true, text: 'No running review for that PR.' };
+    const why = r.timedOut ? 'timed out' : (r.stderr.trim() || out || `exit ${r.code}`).split('\n')[0]!.slice(0, 100);
+    return { ok: false, text: `Cancel failed: ${why}` };
   }
 
   async reopen(threadId: string): Promise<{ ok: boolean; text: string }> {
