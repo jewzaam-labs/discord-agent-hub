@@ -3,7 +3,7 @@ import { fmtCountdown, fmtAgo, modelLine, stripIcons } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
-import { hostUpdate } from './host.js';
+import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -461,23 +461,14 @@ const host = window.chrome && window.chrome.webview;
 let hostSnap = null;
 function reportHost() {
   if (!host || !state) return;
-  const rows = [{ id: 'main', name: 'Main', n: unreadOf('main'), asking: false }];
-  for (const s of state.sessions) {
-    rows.push({
-      id: s.id,
-      name: stripIcons(s.name),
-      n: unreadOf(s.id),
-      asking: !!s.asking && !(s.id === sel && reading()),
-    });
-  }
-  const r = hostUpdate(hostSnap, rows);
+  const r = hostUpdate(hostSnap, hostRows(state.sessions, unreadOf, sel, reading(), stripIcons));
   hostSnap = r.snap;
-  host.postMessage(r.msg);
+  if (r.msg) host.postMessage(r.msg);
 }
 if (host) {
   host.addEventListener('message', (e) => {
-    const m = e.data;
-    if (m && m.type === 'open' && typeof m.id === 'string' && (m.id === 'main' || session(m.id))) select(m.id);
+    const id = openTarget(e.data, state ? state.sessions : []);
+    if (id) select(id);
   });
 }
 function unreadBadge(id) {
