@@ -16,7 +16,7 @@ Layout: left = session list (Discord-style thread list) with a pinned Main entry
 - **Order inside a group:** the last time the user submitted text. Agent replies, review injections and rule updates never reorder the list.
 - **Left list shows only:** thread name, model, schedule count, to-do count, background-task count (always the right-most label). Never: question preview, current tool, timers, review label.
 - **Group headers** show the thread count plus the aggregate schedule and to-do counts, so a to-do hiding in a stopped thread is visible.
-- **Top strip:** pull request chips Ready, Pending, Reviewing, Editing (findings sent back to the authoring agent), plus Approved (approved but not yet merged, with the blocking reason; see section 12). Each opens a dropdown of cards; a card opens the PR on GitHub. "Ready" means review requested, PR not draft, no review pending or running, stable for a debounce window (3 minutes in the mock). Finished reviews are not shown.
+- **Top strip:** pull request chips Ready, Pending, Reviewing, Editing (findings sent back to the authoring agent), plus Approved (approved but not yet merged, with the blocking reason; see section 12). Each opens a dropdown of cards; a card opens the PR on GitHub. "Ready" means review requested, PR not draft, no review pending or running. Finished reviews are not shown.
 - **Top right:** Schedules and TODOs are separate chips plus the 7-day quota (the 5-hour window does not matter on the current plan).
 - **Schedules and TODOs popovers:** both anchor to the right edge of the TODOs chip so switching does not shift them; rows grouped by thread in the left-list order (Main first); thread headings use the exact thread name (case kept, ellipsis when long) and are clickable.
   - Schedule row, pending: Cancel (left), alarm-clock icon, countdown, message text only (no `!in`/`!remind`). Countdown shows the two largest units, right-aligned per segment, no zero padding (`1d 3h`, `7h 1m`, `59m 2s`, `0m 45s`). Long text truncates with an ellipsis.
@@ -195,7 +195,7 @@ Recommendation: build one web UI. Serve it from the gateway so any browser works
 - Separate OS account for agent sessions: how the runner starts a session under the second account on Windows and on Linux, and what that account needs (Claude Code login, source folders).
 - Browser recorder: test the format probe and the gateway's remux/transcode in Chrome, Firefox and Safari once the page exists.
 
-Decided 2026-12-12: repository name `discord-agent-hub`; Ready debounce 3 minutes; `!pause`/`!resume` kept only if carried over unchanged, else dropped; code ownership B (section 12); large files go to the Pi with no size cap and no retention (section 13).
+Decided 2026-12-12: repository name `discord-agent-hub`; Ready has no debounce (removed 2026-12-16: the review is tied to the head commit); `!pause`/`!resume` kept only if carried over unchanged, else dropped; code ownership B (section 12); large files go to the Pi with no size cap and no retention (section 13).
 
 ## 11. Sources (beyond those named inline)
 
