@@ -760,10 +760,10 @@ function buildChat() {
     for (const f of fl) addFile(sel, f);
   });
   const mic = h('button', 'ib mic', '🎙');
-  mic.title = 'Click to record';
+  mic.title = 'Record a voice message (Done sends it)';
   on(mic, 'click', onMic);
   const send = on(h('button', 'btn pri', 'Send'), 'click', doSend);
-  box.append(pause, attach, chips, ta, mic, send, fin);
+  box.append(attach, pause, mic, chips, ta, send, fin);
   const act = h('div', 'act');
   comp.append(act, recSlot, box);
   const jump = on(h('button', 'jump hidden', '↓ Jump to latest'), 'click', () => {
@@ -1433,8 +1433,8 @@ function renderRec() {
   } else {
     bar.append(
       on(h('button', 'rb', rec.paused ? '▶ Resume' : '⏸ Pause'), 'click', togglePause),
-      on(h('button', 'rb', '⏹ Stop'), 'click', stopRec),
       on(h('button', 'rb c', '✕ Cancel'), 'click', askDiscard),
+      on(h('button', 'rb d', '✓ Done'), 'click', stopRec),
     );
   }
   slot.append(bar);

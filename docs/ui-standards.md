@@ -6,12 +6,12 @@ Rules for where actions go on the board and how they look. They are drawn from p
 
 | Context                                               | Where actions go                                                     | Style                                 | Examples (accepted)                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------- |
-| Thread header (the open thread)                       | Right end of the header bar, in a row                                | Bordered buttons (`btn`)              | Pause, Compact, Close, Stop                                 |
+| Thread header (the open thread)                       | Right end of the header bar, in a row                                | Bordered buttons (`btn`)              | Compact, Close, Stop                                        |
 | Thread list header                                    | Right end, next to the "Threads" label                               | Square icon buttons (`ib`)            | 🔍 find, ✉ unread only, + new thread                        |
 | Thread list row                                       | Not on the row itself: right-click menu (long-press on touch)        | Menu items                            | Rename, Open in Discord, Move to top, Move to bottom, Close |
 | Popover rows (top chips: Schedules, To-dos, PR cards) | **Left column** of the row, fixed width (74 px), before the row text | Text action with a leading symbol     | ✕ Cancel, ↺ Restore, ↺ Retry, ▶ Start now                   |
 | Composer                                              | Inside the composer box, right side                                  | Icon buttons, then the primary button | 🎙 record, Send                                              |
-| Recording bar                                         | Inside the bar, after the timer                                      | Small text buttons (`rb`)             | ⏸ Pause, ⏹ Stop, ✕ Cancel                                   |
+| Recording bar                                         | Inside the bar, after the timer                                      | Small text buttons (`rb`)             | ⏸ Pause, ✕ Cancel, ✓ Done (sends)                           |
 | Message                                               | On hover, top right of the message                                   | Small overlay button                  | Mark unread                                                 |
 | Profile menu                                          | Bottom of the menu, full width                                       | Bordered button                       | Sign out                                                    |
 
