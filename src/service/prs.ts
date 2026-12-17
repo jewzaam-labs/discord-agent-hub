@@ -99,7 +99,9 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // The owner only follows PRs that ask for his review (owner rule 2026-12-17: agents always request it). A draft has dropped the
   // request, so a PR he was ever asked about still counts; one that never asked for him is in no list.
   const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
-  const changesByOwner = !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
+  // His changes-requested review stands only until he is asked again: GitHub drops a request once he reviews, so a request that is there now
+  // was made after that review (owner 2026-12-17: re-requested and resolved = Ready, setup-k3s#152).
+  const changesByOwner = !requested && !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
   const known = requested || changesByOwner || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
   const approvedByOwner =
     p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha);
