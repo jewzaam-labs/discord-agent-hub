@@ -833,6 +833,11 @@ button:disabled {
 .rb.c {
   color: var(--bad);
 }
+.rb.d {
+  background: var(--acc);
+  color: #001;
+  font-weight: 600;
+}
 .modal {
   position: fixed;
   inset: 0;
