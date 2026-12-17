@@ -32,7 +32,7 @@ Rules for where actions go on the board and how they look. They are drawn from p
 
 - The result appears **where the action was**: it replaces the action text in place (e.g. "Review cancelled.", "⚠ No running review for that PR."). It does not go to the chat of whichever thread is open.
 - A failure starts with ⚠ and says why in one short line.
-- State shown elsewhere (chips, dots, counts) is never changed by the board on its own. It updates when the hub pushes the next state.
+- State shown elsewhere (chips, dots, counts) updates when the hub pushes the next state. The one exception is an action whose outcome is certain (Queue, Start now, Dismiss, Restore): the board moves the card at once so the owner sees it worked, and the next push replaces it with the real state.
 
 ## Links
 

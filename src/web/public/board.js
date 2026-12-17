@@ -335,6 +335,19 @@ function prPop(cards) {
 }
 
 // Cancel kills work that cannot be restored and Dismiss cannot be undone from here: two clicks. Start now is harmless: one click. The card updates on the next feed poll.
+// The board shows the state the action is certain to cause at once, so the owner does not wonder "did it work?"; the hub's next
+// push (it refreshes the feed right after queue, dismiss and restore) replaces it with the real one. Cancel has no certain outcome.
+const EXPECT = {
+  queue: { state: 'pending', tag: 'queued', tone: 'b' },
+  start: { state: 'reviewing', tag: 'starting', tone: 'b' },
+  dismiss: { state: 'dismissed', tag: 'dismissed', tone: '' },
+};
+function expectPr(url, run) {
+  if (run === 'restore')
+    state.prs = state.prs.filter((x) => x.url !== url); // where it lands depends on GitHub: gone until the push
+  else if (EXPECT[run]) Object.assign(state.prs.find((x) => x.url === url) || {}, EXPECT[run]);
+  renderTop();
+}
 function prAction(c, run) {
   const stop = run === 'cancel' || run === 'dismiss';
   const el = h(
@@ -345,7 +358,7 @@ function prAction(c, run) {
       : run === 'dismiss'
         ? '✕ Dismiss'
         : run === 'queue'
-          ? '▶ Queue review'
+          ? '▶ Queue'
           : run === 'restore'
             ? '↺ Restore'
             : '▶ Start now',
@@ -356,6 +369,7 @@ function prAction(c, run) {
     el.replaceWith(note);
     const r = await post('/api/review/' + run, { url: c.url });
     note.textContent = r.ok ? (r.data.ok ? '' : '⚠ ') + r.data.text : '⚠ ' + errText(r);
+    if (r.ok && r.data.ok) expectPr(c.url, run);
   };
   if (stop) return on(twoClick(el, 'Click again', done), 'click', guard);
   return on(el, 'click', (e) => (guard(e), done()));
