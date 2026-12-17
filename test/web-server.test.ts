@@ -305,6 +305,9 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.json, { error: 'bad url' });
   assert.deepEqual((await call('GET', '/api/state', { cookie: session })).json, state);
+  const host = (await call('GET', '/api/host', { cookie: session })).json;
+  for (const k of ['cpu', 'mem']) assert.ok(Number.isInteger(host[k]) && host[k] >= 0 && host[k] <= 100, k);
+  assert.equal((await call('GET', '/api/host')).status, 401);
 });
 
 test('drop token', async () => {
