@@ -642,5 +642,18 @@ test('classifyPr: the owner asking for changes puts the PR in Editing even if he
     null,
     'only the owner counts',
   );
-  assert.equal(classifyPr(pr({ isDraft: true, changesRequestedBy: ['jewzaam'] }), NOW, O)?.tag, 'changes requested');
+  assert.equal(
+    classifyPr(pr({ isDraft: true, reviewRequestedFrom: [], changesRequestedBy: ['jewzaam'] }), NOW, O)?.tag,
+    'changes requested',
+  );
+});
+
+test('classifyPr: a changes-requested review no longer holds the PR in Editing once the owner is asked to review again', () => {
+  const c = classifyPr(
+    pr({ reviewRequestedFrom: ['jewzaam'], changesRequestedBy: ['jewzaam'], reviewDecision: 'CHANGES_REQUESTED' }),
+    NOW,
+    O,
+  );
+  assert.notEqual(c?.state, 'editing');
+  assert.equal(c?.state, 'ready');
 });
