@@ -629,3 +629,18 @@ test('classifyPr: no workflow and no label = manual-review, in Ready for the own
   assert.equal(classifyPr(pr({ autoReview: true, agentReview: null }), NOW, O)?.state, 'pending');
   assert.equal(classifyPr(pr({ agentReview: null }), NOW, O)?.state, 'pending', 'unknown counts as automatic');
 });
+
+test('classifyPr: the owner asking for changes puts the PR in Editing even if he was never a requested reviewer', () => {
+  const c = classifyPr(
+    pr({ reviewRequestedFrom: [], changesRequestedBy: ['jewzaam'], reviewDecision: 'CHANGES_REQUESTED' }),
+    NOW,
+    O,
+  );
+  assert.deepEqual([c?.state, c?.tag], ['editing', 'changes requested']);
+  assert.equal(
+    classifyPr(pr({ reviewRequestedFrom: [], changesRequestedBy: ['someone'] }), NOW, O),
+    null,
+    'only the owner counts',
+  );
+  assert.equal(classifyPr(pr({ isDraft: true, changesRequestedBy: ['jewzaam'] }), NOW, O)?.tag, 'changes requested');
+});

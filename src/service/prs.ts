@@ -21,6 +21,8 @@ export interface RawPr {
   reviewRequestedFrom: string[];
   // Everyone ever asked to review (from the timeline). Converting a PR to draft drops the request, but the owner still follows it.
   everRequestedFrom?: string[];
+  // Logins whose latest decisive review is CHANGES_REQUESTED: the owner asking for changes puts the PR in Editing, even if he was never a requested reviewer.
+  changesRequestedBy?: string[];
   labels?: string[]; // GitHub label names on the PR
   // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
   // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
@@ -97,13 +99,17 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // The owner only follows PRs that ask for his review (owner rule 2026-12-17: agents always request it). A draft has dropped the
   // request, so a PR he was ever asked about still counts; one that never asked for him is in no list.
   const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
-  const known = requested || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
+  const changesByOwner = !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
+  const known = requested || changesByOwner || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
   const approvedByOwner =
     p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha);
   if (!known && !approvedByOwner) return null;
   // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
   if (p.labels?.includes(DISMISS_LABEL))
     return { state: 'dismissed', tag: 'dismissed', tone: '', detail: `updated ${ago(now - updated)}` };
+  // The owner asked for changes: the authoring agent has work to do, whatever the PR's other state is.
+  if (changesByOwner)
+    return { state: 'editing', tag: 'changes requested', tone: 'y', detail: `updated ${ago(now - updated)}` };
   // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): Editing until it is ready.
   if (p.isDraft) return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
   const sha7 = p.headSha.slice(0, 7);
@@ -350,6 +356,9 @@ export function toRawPr(g: GqlPr): RawPr {
     )
     .sort((a, b) => Date.parse(a.submittedAt ?? '') - Date.parse(b.submittedAt ?? '') || 0);
   for (const r of byTime) latest.set(r.author!.login.toLowerCase(), r);
+  const changesRequestedBy = [...latest.values()].flatMap((r) =>
+    r.state === 'CHANGES_REQUESTED' ? [r.author!.login] : [],
+  );
   const approvals = [...latest.values()].flatMap((r) =>
     r.state === 'APPROVED' && r.commit ? [{ login: r.author!.login, sha: r.commit.oid }] : [],
   );
@@ -370,6 +379,7 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(runningSince ? { reviewRunningSince: runningSince } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
+    changesRequestedBy,
     everRequestedFrom: (g.timelineItems?.nodes ?? []).flatMap((n) =>
       n?.requestedReviewer?.login ? [n.requestedReviewer.login] : [],
     ),
