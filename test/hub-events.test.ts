@@ -741,3 +741,26 @@ test('snapshot: contextPercent follows the runner mirror, null until reported', 
   await h.settle();
   assert.equal(h.hub.snapshot().sessions[0]!.contextPercent, 42);
 });
+
+test('PR cards in the snapshot carry the thread that opened the PR', async (t) => {
+  const card = (n: number) => ({
+    key: `o/r#${n}`,
+    url: `https://github.com/o/r/pull/${n}`,
+    repo: 'o/r',
+    number: n,
+    title: 't',
+    state: 'pending',
+    tag: 'queued',
+    tone: 'b',
+    detail: '',
+    updatedAt: 1,
+  });
+  const feed = { cards: () => [card(5), card(6)], lastError: null, announced: () => [], poll: async () => {} };
+  const h = await started(t, { hub: { prFeed: feed as never } });
+  const id = await h.thread('author');
+  await final(h, id, 'Opened https://github.com/o/r/pull/5 for you');
+  const [a, b] = h.hub.snapshot().prs;
+  assert.equal(a!.threadId, id);
+  assert.equal(a!.threadName, 'author');
+  assert.equal(b!.threadId, undefined);
+});

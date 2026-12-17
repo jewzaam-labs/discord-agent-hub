@@ -134,6 +134,8 @@ export interface PrCard {
   tone: 'g' | 'y' | 'b' | 'pu' | 'r' | ''; // tag colour as in the mock
   detail: string; // second line ('updated 6m', 'sha 5e3c217', 'sent back 22m ago')
   updatedAt: number;
+  threadId?: string; // the open thread whose session opened the PR (from the PR url in its final reply)
+  threadName?: string;
 }
 
 export interface Quota {

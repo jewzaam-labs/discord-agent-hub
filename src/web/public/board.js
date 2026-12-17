@@ -299,6 +299,18 @@ function prPop(cards) {
     t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), h('span', 'tag ' + (c.tone || ''), c.tag));
     const body = h('div', 'pb');
     body.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
+    if (c.threadId && session(c.threadId)) {
+      // the thread whose session opened the PR; the card itself links to GitHub, so this stops the click and opens the thread
+      const th = h('div', 'pthr', '↳ ' + stripIcons(c.threadName || ''));
+      th.title = 'Open the thread that opened this PR';
+      on(th, 'click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        pop = '';
+        select(c.threadId);
+      });
+      body.append(th);
+    }
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
     const run =
       c.tag === 'manual-review' ? 'queue' : c.state === 'reviewing' ? 'cancel' : c.state === 'pending' ? 'start' : '';
