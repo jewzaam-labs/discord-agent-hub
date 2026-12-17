@@ -299,10 +299,10 @@ function prPop(cards) {
     const t = h('div', 't');
     t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), h('span', 'tag ' + (c.tone || ''), c.tag));
     const body = h('div', 'pb');
-    body.append(t, h('div', 'm', c.title), h('div', 'm', (c.detail || '') + ' ↗'));
+    const det = h('div', 'm', (c.detail || '') + ' ↗');
     if (c.threadId && session(c.threadId)) {
-      // the thread whose session opened the PR; the card itself links to GitHub, so this stops the click and opens the thread
-      const th = h('div', 'pthr', '↳ ' + stripIcons(c.threadName || ''));
+      // the thread whose session opened the PR, on the detail line (no extra row); the card links to GitHub, so this stops the click
+      const th = h('span', 'pthr', '↳ ' + stripIcons(c.threadName || ''));
       th.title = 'Open the thread that opened this PR';
       on(th, 'click', (e) => {
         e.preventDefault();
@@ -310,8 +310,9 @@ function prPop(cards) {
         pop = '';
         select(c.threadId);
       });
-      body.append(th);
+      det.prepend(th, document.createTextNode(' · '));
     }
+    body.append(t, h('div', 'm', c.title), det);
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
     const run =
       c.state === 'dismissed'
