@@ -18,6 +18,7 @@ const on = (e, ev, fn) => (e.addEventListener(ev, fn), e);
 const MAX_HUB_UPLOAD = 19 * 1024 * 1024; // the hub takes 20 MiB; 1 MiB margin. Above this: gzip if it then fits, else the drop
 const MIMES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const PR_GROUPS = [
+  ['dismissed', 'Dismissed', 'dism'],
   ['editing', 'Editing', 'edit'],
   ['pending', 'Pending', 'pend'],
   ['reviewing', 'Reviewing', 'blue'],
@@ -313,7 +314,15 @@ function prPop(cards) {
     }
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
     const run =
-      c.tag === 'manual-review' ? 'queue' : c.state === 'reviewing' ? 'cancel' : c.state === 'pending' ? 'start' : '';
+      c.state === 'dismissed'
+        ? 'restore'
+        : c.tag === 'manual-review'
+          ? 'queue'
+          : c.state === 'reviewing'
+            ? 'cancel'
+            : c.state === 'pending'
+              ? 'start'
+              : '';
     const acts = h('div', 'pact');
     if (run) acts.append(prAction(c, run));
     // only a PR the automatic review will never take (manual-review) can be dismissed; reviewable PRs stay until merged or closed
@@ -337,7 +346,9 @@ function prAction(c, run) {
         ? '✕ Dismiss'
         : run === 'queue'
           ? '▶ Queue review'
-          : '▶ Start now',
+          : run === 'restore'
+            ? '↺ Restore'
+            : '▶ Start now',
   );
   const guard = (e) => (e.preventDefault(), e.stopPropagation()); // the card is a link to the PR
   const done = async () => {
@@ -660,6 +671,14 @@ function openMenu(id, x, y) {
 on(document, 'mousedown', (e) => menu.contains(e.target) || closeMenu());
 on(document, 'touchstart', (e) => menu.contains(e.target) || closeMenu());
 on(document, 'keydown', (e) => e.key === 'Escape' && closeMenu());
+// typing anywhere on the board starts a message: a printable key outside a field moves focus to the composer first
+on(document, 'keydown', (e) => {
+  if (!ui || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.key.length !== 1) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && (t.closest('input, textarea, select, button, [contenteditable]') || menu.contains(t)))
+    return;
+  ui.ta.focus();
+});
 on($('side'), 'scroll', closeMenu);
 
 // ---------- chat pane ----------

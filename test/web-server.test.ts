@@ -57,6 +57,7 @@ const hub: HubApi = {
   startReview: async (u) => (calls.push('start:' + u), { ok: true, text: 'Review starting.' }),
   dismissReview: async (u) => (calls.push('dismiss:' + u), { ok: true, text: 'Dismissed.' }),
   queueReview: async (u) => (calls.push('queue:' + u), { ok: true, text: 'Queued for review.' }),
+  restoreReview: async (u) => (calls.push('restore:' + u), { ok: true, text: 'Restored.' }),
   cancelReview: async (u) => (calls.push('cancel:' + u), { ok: true, text: 'Review cancelled.' }),
   reopen: async (t) => (calls.push('reopen:' + t), { ok: t === 't1', text: t === 't1' ? 'reopened' : 'no' }),
   newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
@@ -637,6 +638,8 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.deepEqual(calls.at(-1), 'dismiss:' + url);
   assert.equal((await post('/api/review/queue', { url }, session)).json.text, 'Queued for review.');
   assert.deepEqual(calls.at(-1), 'queue:' + url);
+  assert.equal((await post('/api/review/restore', { url }, session)).json.text, 'Restored.');
+  assert.deepEqual(calls.at(-1), 'restore:' + url);
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {

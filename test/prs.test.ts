@@ -558,9 +558,12 @@ test('PrFeed logs when the error changes and when it recovers', async () => {
   assert.match(logs[2]!, /recovered/);
 });
 
-test('classifyPr: a PR labelled review-dismissed is in no list, approved or not', () => {
-  assert.equal(classifyPr(pr({ labels: ['review-dismissed'] }), NOW, O), null);
-  assert.equal(classifyPr(pr({ labels: ['review-dismissed'], reviewDecision: 'APPROVED' }), NOW, O), null);
+test('classifyPr: a PR labelled review-dismissed is only in Dismissed, approved or not', () => {
+  assert.equal(classifyPr(pr({ labels: ['review-dismissed'] }), NOW, O)?.state, 'dismissed');
+  assert.equal(
+    classifyPr(pr({ labels: ['review-dismissed'], reviewDecision: 'APPROVED' }), NOW, O)?.state,
+    'dismissed',
+  );
   assert.ok(classifyPr(pr({ labels: ['other'] }), NOW, O));
 });
 

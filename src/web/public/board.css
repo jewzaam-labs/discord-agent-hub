@@ -98,6 +98,9 @@ button:disabled {
 .chip.blue b {
   color: var(--acc);
 }
+.chip.dism b {
+  color: var(--mut);
+}
 .chip.edit b {
   color: var(--pur);
 }

@@ -121,7 +121,7 @@ export interface TodoItem {
   done?: number; // ms epoch when completed (kept one hour for the popover, 30 days for `!todo done`)
 }
 
-export type PrState = 'ready' | 'pending' | 'reviewing' | 'editing' | 'approved';
+export type PrState = 'ready' | 'pending' | 'reviewing' | 'editing' | 'approved' | 'dismissed';
 
 export interface PrCard {
   key: string; // owner/repo#n
@@ -245,6 +245,7 @@ export interface HubApi {
   startReview(url: string): Promise<{ ok: boolean; text: string }>;
   dismissReview(url: string): Promise<{ ok: boolean; text: string }>;
   queueReview(url: string): Promise<{ ok: boolean; text: string }>;
+  restoreReview(url: string): Promise<{ ok: boolean; text: string }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
