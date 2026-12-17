@@ -304,7 +304,8 @@ function prPop(cards) {
       c.tag === 'manual-review' ? 'queue' : c.state === 'reviewing' ? 'cancel' : c.state === 'pending' ? 'start' : '';
     const acts = h('div', 'pact');
     if (run) acts.append(prAction(c, run));
-    acts.append(prAction(c, 'dismiss')); // placeholders that will never be reviewed leave the lists
+    // only a PR the automatic review will never take (manual-review) can be dismissed; reviewable PRs stay until merged or closed
+    if (c.tag === 'manual-review') acts.append(prAction(c, 'dismiss'));
     a.append(acts);
     a.append(body);
     p.append(a);
