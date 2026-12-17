@@ -296,8 +296,6 @@ button:disabled {
 }
 .pc .pthr {
   color: var(--acc);
-  font-size: 12px;
-  margin-top: 2px;
   cursor: pointer;
 }
 .pc .pthr:hover {
