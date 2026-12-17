@@ -32,8 +32,9 @@ function pr(over: Partial<RawPr> = {}): RawPr {
 const ok = (name = 'test') => ({ name, status: 'completed' as const, conclusion: 'success' });
 
 const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
-  ['draft is never shown', { isDraft: true }, null],
-  ['draft approved is never shown', { isDraft: true, reviewDecision: 'APPROVED' }, null],
+  ["the agent's draft is Editing", { isDraft: true }, { state: 'editing', tag: 'draft' }],
+  ["the agent's approved draft is still Editing", { isDraft: true, reviewDecision: 'APPROVED' }, { state: 'editing' }],
+  ["someone else's draft is never shown", { isDraft: true, author: 'x' }, null],
   ['ready: clean agent review, stable', {}, { state: 'ready', tag: 'automated-review', tone: 'g' }],
   ['not requested from the user and not by the agent: hidden', { reviewRequestedFrom: [], author: 'someone' }, null],
   ['requested, other author: still ready', { author: 'dependabot[bot]' }, { state: 'ready' }],
@@ -207,7 +208,7 @@ test('PrFeed: orders states, then updatedAt desc; hides null', async () => {
     pr({ number: 2, updatedAt: iso(30 * MIN) }),
     pr({ number: 3, updatedAt: iso(40 * MIN), agentReview: null }),
     pr({ number: 4, updatedAt: iso(15 * MIN) }),
-    pr({ number: 5, isDraft: true }),
+    pr({ number: 5, isDraft: true, author: 'x' }),
     pr({ number: 6, agentReview: { sha: SHA, findings: 1 } }),
     pr({
       number: 8,

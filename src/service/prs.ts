@@ -91,8 +91,14 @@ function blockingReason(p: RawPr, o: PrOptions): string | undefined {
 }
 
 export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
-  if (p.isDraft || p.labels?.includes(DISMISS_LABEL)) return null;
+  if (p.labels?.includes(DISMISS_LABEL)) return null;
   const updated = ms(p.updatedAt);
+  // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): the agent's own draft
+  // is Editing until it is marked ready; anyone else's draft is not the owner's concern.
+  if (p.isDraft)
+    return same(p.author, o.agentUser)
+      ? { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` }
+      : null;
   const sha7 = p.headSha.slice(0, 7);
 
   // Only the owner's approval of the current head counts; another user's (or a stale) approval must not trigger a merge.
