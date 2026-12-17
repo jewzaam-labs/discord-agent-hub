@@ -19,6 +19,8 @@ export interface RawPr {
   mergeStateStatus?: string;
   reviewDecision?: string | null;
   reviewRequestedFrom: string[];
+  // Everyone ever asked to review (from the timeline). Converting a PR to draft drops the request, but the owner still follows it.
+  everRequestedFrom?: string[];
   labels?: string[]; // GitHub label names on the PR
   // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
   // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
@@ -92,15 +94,18 @@ function blockingReason(p: RawPr, o: PrOptions): string | undefined {
 
 export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
   const updated = ms(p.updatedAt);
+  // The owner only follows PRs that ask for his review (owner rule 2026-12-17: agents always request it). A draft has dropped the
+  // request, so a PR he was ever asked about still counts; one that never asked for him is in no list.
+  const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
+  const known = requested || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
+  const approvedByOwner =
+    p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha);
+  if (!known && !approvedByOwner) return null;
   // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
   if (p.labels?.includes(DISMISS_LABEL))
     return { state: 'dismissed', tag: 'dismissed', tone: '', detail: `updated ${ago(now - updated)}` };
-  // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): the agent's own draft
-  // is Editing until it is marked ready; anyone else's draft is not the owner's concern.
-  if (p.isDraft)
-    return same(p.author, o.agentUser)
-      ? { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` }
-      : null;
+  // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): Editing until it is ready.
+  if (p.isDraft) return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
   const sha7 = p.headSha.slice(0, 7);
 
   // Only the owner's approval of the current head counts; another user's (or a stale) approval must not trigger a merge.
@@ -114,9 +119,6 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       checks.every((c) => c.status === 'completed' && PASSING.has((c.conclusion ?? '').toLowerCase()));
     return { state: 'approved', tag: blocking ?? 'ready to merge', tone: 'pu', detail: `sha ${sha7}`, blocking, green };
   }
-
-  const requested = p.reviewRequestedFrom.some((u) => same(u, o.githubUser));
-  if (!requested && !same(p.author, o.agentUser)) return null;
 
   // The automatic review skips a PR with neither the workflow nor the label: it is for the owner to look at, and he can queue it.
   if (!(p.labels?.includes(AUTO_LABEL) || p.autoReview !== false))
@@ -256,6 +258,7 @@ const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the qu
 const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
   author { login } repository { nameWithOwner autoReviewWorkflow: object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+  timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } } } } } } }
   reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
@@ -276,6 +279,7 @@ interface GqlPr {
   author: { login: string } | null;
   repository: { nameWithOwner: string; autoReviewWorkflow?: { __typename: string } | null };
   reviewRequests: { nodes: ({ requestedReviewer: { login?: string; slug?: string } | null } | null)[] };
+  timelineItems?: { nodes: ({ requestedReviewer?: { login?: string } | null } | null)[] };
   commits: {
     nodes: ({
       commit: { committedDate: string; statusCheckRollup: { contexts: { nodes: (GqlContext | null)[] } } | null };
@@ -366,6 +370,9 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(runningSince ? { reviewRunningSince: runningSince } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
+    everRequestedFrom: (g.timelineItems?.nodes ?? []).flatMap((n) =>
+      n?.requestedReviewer?.login ? [n.requestedReviewer.login] : [],
+    ),
     reviewRequestedFrom: g.reviewRequests.nodes.flatMap((n) => {
       const r = n?.requestedReviewer;
       return r?.login ? [r.login] : r?.slug ? [r.slug] : [];
