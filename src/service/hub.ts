@@ -1330,8 +1330,8 @@ export class Hub implements HubApi {
   async queueReview(url: string): Promise<{ ok: boolean; text: string }> {
     const r = review.parseReviewArg(url);
     if (!r?.n) return { ok: false, text: 'Queue failed: not a pull request url.' };
-    const t = await this.labelPr(r);
-    if (t.startsWith('!review failed')) return { ok: false, text: t.replace('!review failed', 'Queue failed') };
+    const x = await this.addReviewLabel(`${r.owner}/${r.repo}`, r.n);
+    if (!x.ok) return { ok: false, text: `Queue failed: could not label ${r.owner}/${r.repo}#${r.n}: ${x.error}` };
     await this.pollPrs(); // the card moves to Pending now, not at the next poll
     return { ok: true, text: 'Queued for review.' };
   }
@@ -1955,8 +1955,16 @@ export class Hub implements HubApi {
 
   // !review <PR url>: opt the PR in to the machine's automatic review with the `automated-review` label (created in the repo when missing).
   private async labelPr(r: review.ReviewTarget): Promise<string> {
-    const gh = this.deps.gh ?? review.run;
     const repo = `${r.owner}/${r.repo}`;
+    const x = await this.addReviewLabel(repo, r.n!);
+    return x.ok
+      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.${r.text ? ` The text after the URL was ignored: the automatic review takes no instructions.` : ''}`
+      : `!review failed: could not label ${repo}#${r.n}: ${x.error}`;
+  }
+
+  /** Creates the `automated-review` label in the repo when missing and puts it on the PR (the opt-in to the automatic review). */
+  private async addReviewLabel(repo: string, n: number | string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const gh = this.deps.gh ?? review.run;
     // fails when the label already exists: fine, the next call decides
     await gh(
       'gh',
@@ -1975,12 +1983,12 @@ export class Hub implements HubApi {
     );
     const x = await gh(
       'gh',
-      ['api', '-X', 'POST', `repos/${repo}/issues/${r.n}/labels`, '-f', 'labels[]=automated-review'],
-      { timeoutMs: 30_000 },
+      ['api', '-X', 'POST', `repos/${repo}/issues/${n}/labels`, '-f', 'labels[]=automated-review'],
+      {
+        timeoutMs: 30_000,
+      },
     );
-    return x.code === 0
-      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.${r.text ? ` The text after the URL was ignored: the automatic review takes no instructions.` : ''}`
-      : `!review failed: could not label ${repo}#${r.n}: ${(x.stderr.trim() || `gh exited ${x.code}`).slice(0, 200)}`;
+    return x.code === 0 ? { ok: true } : { ok: false, error: (x.stderr.trim() || `gh exited ${x.code}`).slice(0, 200) };
   }
 
   private async reviewCmd(arg: string): Promise<string> {
