@@ -1196,7 +1196,10 @@ export class Hub implements HubApi {
       sessions,
       schedules: this.schedules.all(),
       todos: this.todos.recent(),
-      prs: this.prFeed?.cards() ?? [],
+      prs: (this.prFeed?.cards() ?? []).map((c) => {
+        const m = this.live(this.store.state.prOrigin[c.key] ?? '');
+        return m ? { ...c, threadId: m.id, threadName: m.name } : c;
+      }),
       quota,
       unread: this.unread(),
       closed: Object.values(this.store.state.threads)
