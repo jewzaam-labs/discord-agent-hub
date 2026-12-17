@@ -206,6 +206,7 @@ function renderTop() {
   on(ct, 'click', (e) => (e.stopPropagation(), togglePop('todo')));
   on(cs, 'mouseenter', () => hoverIn('sched'));
   on(ct, 'mouseenter', () => hoverIn('todo'));
+  on(sg, 'mouseenter', () => clearTimeout(hoverTimer)); // the popup is inside sg: crossing the gap to it must cancel the pending close, as it does for PR chips
   on(sg, 'mouseleave', hoverOut);
   sg.append(cs, ct);
   if (pop === 'sched') sg.append(schedPop());
