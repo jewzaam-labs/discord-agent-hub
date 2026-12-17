@@ -794,6 +794,7 @@ export class Hub implements HubApi {
         return;
       }
       case 'question.cleared': {
+        this.markQuestion(id, e.requestId, { closed: true });
         const s = this.mirror.get(id);
         if (s?.question?.requestId === e.requestId) this.mirror.set(id, { ...s, question: null });
         this.syncStatus(id);
@@ -1475,6 +1476,12 @@ export class Hub implements HubApi {
     this.emit({ type: 'chat', message: { ...msg } });
     this.publish(); // the unread counts changed
     return msg;
+  }
+
+  /** The chat card of a question keeps its outcome: answers given on the board, or closed when it was answered or dropped elsewhere. */
+  private markQuestion(threadId: string, requestId: string, patch: Partial<ChatMessage>): void {
+    const m = this.store.chat(threadId).find((x) => x.role === 'question' && x.question?.requestId === requestId);
+    if (m) this.updateChat(threadId, m.id, patch);
   }
 
   private updateChat(threadId: string, id: string, patch: Partial<ChatMessage>): void {
@@ -2367,6 +2374,7 @@ export class Hub implements HubApi {
   async answer(threadId: string, requestId: string, answers: Record<string, string>): Promise<boolean> {
     try {
       await this.runner.answer(threadId, requestId, answers);
+      this.markQuestion(threadId, requestId, { answers, closed: true }); // the card must read as answered when the thread is opened again
       return true;
     } catch (e) {
       if (e instanceof RunnerError && (e.status === 409 || e.status === 404)) return false;

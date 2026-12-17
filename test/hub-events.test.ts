@@ -339,6 +339,25 @@ test('questions: shown through the chat port and the board, cleared on answer or
   assert.equal(h.chat.cancelled.length, 2);
 });
 
+test('questions: the card keeps the answers given on the board, and reads closed when it ended elsewhere', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  await say(h, id, 'go');
+  h.runner.emit({ type: 'question.asked', key: id, question: Q });
+  await h.settle();
+  h.runner.sessions.get(id)!.question = Q;
+  assert.equal(await h.hub.answer(id, 'r1', { 'Which?': 'A, other text' }), true);
+  const qm = h.hub.history(id).find((m) => m.role === 'question')!;
+  assert.deepEqual([qm.answers, qm.closed], [{ 'Which?': 'A, other text' }, true]);
+  // a question withdrawn or answered in Discord: closed, no answers to show
+  h.runner.emit({ type: 'question.asked', key: id, question: { ...Q, requestId: 'r2' } });
+  await h.settle();
+  h.runner.emit({ type: 'question.cleared', key: id, requestId: 'r2', answered: true });
+  await h.settle();
+  const q2 = h.hub.history(id).filter((m) => m.role === 'question')[1]!;
+  assert.deepEqual([q2.answers, q2.closed], [undefined, true]);
+});
+
 test('turn.finished: typing off; error warns with mention; interrupted is silent', async (t) => {
   const h = await started(t);
   const id = await h.thread();
