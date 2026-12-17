@@ -159,6 +159,15 @@ function threadName(id) {
 }
 
 // ---------- top bar ----------
+// CPU and memory of the hub host, top left above the thread list: two numbers, percent only, no tooltip.
+const hostEl = h('div', 'host');
+async function pollHost() {
+  const r = await api('/api/host');
+  if (r.ok && r.data) hostEl.textContent = 'CPU ' + r.data.cpu + '%  ·  MEM ' + r.data.mem + '%';
+}
+setInterval(pollHost, 5000);
+pollHost();
+
 // Approved is not a group of its own: the hub merges a clean approved PR by itself, so it is hidden; one that is blocked
 // (checks failing, behind, conflict) needs attention and shows under Editing with an "approved" label.
 function prCards() {
@@ -236,6 +245,7 @@ function renderTop() {
     use.append(d);
     top.append(use);
   }
+  top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
 }

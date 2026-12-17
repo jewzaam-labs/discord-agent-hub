@@ -52,10 +52,11 @@ button:disabled {
   min-width: 0;
 }
 #top {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px;
+  padding: 0 14px 0 344px; /* the PR chips start at the chat column; the area above the thread list stays clear of popups */
   border-bottom: 1px solid var(--line);
   background: var(--side);
 }
@@ -1277,4 +1278,14 @@ button:disabled {
   max-height: 180px;
   border-radius: 8px;
   border: 1px solid #333b4d;
+}
+
+.host {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--mut);
+  font-size: 12px;
+  white-space: pre;
 }

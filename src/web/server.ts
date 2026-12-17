@@ -3,6 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { validateSettings } from './public/settings.js';
+import { hostStats } from '../util/host-stats.ts';
 import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
@@ -306,6 +307,7 @@ data: ${JSON.stringify(e.prefs)}
       if (p === '/api/me') return send(res, 200, { ok: true });
       if (p === '/api/state') return send(res, 200, hub.snapshot());
       if (p === '/api/prefs') return send(res, 200, hub.prefs());
+      if (p === '/api/host') return send(res, 200, hostStats()); // CPU and memory of this machine, polled by the board
       if (p === '/api/events') return events(req, res, token);
       const fm = /^\/api\/file\/([^/]+)\/([^/]+)\/(\d{1,3})$/.exec(p);
       if (fm)
