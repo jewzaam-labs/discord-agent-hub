@@ -1,5 +1,5 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, modelLine, stripIcons } from './format.js';
+import { fmtCountdown, fmtAgo, modelLine, splitAnswer, stripIcons } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
@@ -1106,14 +1106,14 @@ function qCard(m) {
   const locked = !!(given || m.closed);
   const picks = q.questions.map((qq) => {
     const pk = { sel: new Set(), other: '' };
-    const vals = given && given[qq.question] ? String(given[qq.question]).split(', ') : [];
-    const labels = new Set(qq.options.map((o) => o.label));
-    const rest = [];
-    for (const v of vals) {
-      if (labels.has(v)) pk.sel.add(v);
-      else rest.push(v);
+    if (given && given[qq.question]) {
+      const s = splitAnswer(
+        given[qq.question],
+        qq.options.map((o) => o.label),
+      );
+      s.chosen.forEach((l) => pk.sel.add(l));
+      pk.other = s.other;
     }
-    pk.other = rest.join(', ');
     return pk;
   });
   const sync = [];

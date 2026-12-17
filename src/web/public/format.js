@@ -31,3 +31,17 @@ export function modelLine(model, percent) {
     ? model + ' · ' + Math.round(percent) + '%'
     : String(model);
 }
+
+// An answer is sent to the agent as the chosen labels and the "Other" text joined with ", ". Split it back: known labels are taken out first (longest first,
+// so a label that itself contains ", " survives), and whatever is left is the "Other" text.
+export function splitAnswer(text, labels) {
+  let rest = ', ' + String(text || '') + ', ';
+  const chosen = [];
+  for (const l of [...labels].sort((a, b) => b.length - a.length)) {
+    const at = rest.indexOf(', ' + l + ', ');
+    if (at < 0) continue;
+    chosen.push(l);
+    rest = rest.slice(0, at) + rest.slice(at + l.length + 2);
+  }
+  return { chosen, other: rest.slice(2, rest.length - 2) };
+}

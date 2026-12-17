@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtCountdown, fmtAgo, stripIcons } from '../src/web/public/format.js';
+import { fmtCountdown, fmtAgo, splitAnswer, stripIcons } from '../src/web/public/format.js';
 test('fmtCountdown matches the mock', () => {
   assert.deepEqual(fmtCountdown(97445), ['1d', '3h']);
   assert.deepEqual(fmtCountdown(25272), ['7h', '1m']);
@@ -24,4 +24,13 @@ test('stripIcons removes leading pictographs only', () => {
   assert.equal(stripIcons('\u{1F528} ⏳  name'), 'name');
   assert.equal(stripIcons('plain ⏳ mid'), 'plain ⏳ mid');
   assert.equal(stripIcons('2026 plan'), '2026 plan');
+});
+
+test('splitAnswer takes known labels out first, so commas in a label or in the Other text survive', () => {
+  const L = ['A', 'Yes, always', 'Yes'];
+  assert.deepEqual(splitAnswer('A, Yes, always', L), { chosen: ['Yes, always', 'A'], other: '' });
+  assert.deepEqual(splitAnswer('Yes, my own, words', L), { chosen: ['Yes'], other: 'my own, words' });
+  assert.deepEqual(splitAnswer('free text, with commas', L), { chosen: [], other: 'free text, with commas' });
+  assert.deepEqual(splitAnswer('', L), { chosen: [], other: '' });
+  assert.deepEqual(splitAnswer('Yes', ['Yes, always', 'Yes']), { chosen: ['Yes'], other: '' });
 });
