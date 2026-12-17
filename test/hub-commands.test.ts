@@ -876,3 +876,15 @@ test('queueReview: labels the PR automated-review and reports it queued; a faile
     /^Queue failed: could not label o\/r#8: nope/,
   );
 });
+
+test('restoreReview: removes the review-dismissed label, rejects non-PR urls, reports a failed removal', async (t) => {
+  const ok = labelHub(t, []);
+  assert.deepEqual(await ok.h.hub.restoreReview('https://github.com/o/r/pull/7'), { ok: true, text: 'Restored.' });
+  assert.deepEqual(ok.calls[0]!.args, ['api', '-X', 'DELETE', 'repos/o/r/issues/7/labels/review-dismissed']);
+  assert.equal((await ok.h.hub.restoreReview('https://github.com/o/r')).ok, false);
+  const bad = labelHub(t, [{ code: 1, stderr: 'nope\nmore' }]);
+  assert.deepEqual(await bad.h.hub.restoreReview('https://github.com/o/r/pull/8'), {
+    ok: false,
+    text: 'Restore failed: nope',
+  });
+});

@@ -1339,6 +1339,24 @@ export class Hub implements HubApi {
     return { ok: true, text: 'Queued for review.' };
   }
 
+  /** Brings a dismissed PR back: removes the `review-dismissed` label (the label is the state). */
+  async restoreReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return { ok: false, text: 'Restore failed: not a pull request url.' };
+    const x = await (this.deps.gh ?? review.run)(
+      'gh',
+      ['api', '-X', 'DELETE', `repos/${m[1]}/issues/${m[2]}/labels/${DISMISS_LABEL}`],
+      { timeoutMs: 30_000 },
+    );
+    if (x.code !== 0)
+      return {
+        ok: false,
+        text: `Restore failed: ${(x.stderr.trim() || `gh exited ${x.code}`).split('\n')[0]!.slice(0, 100)}`,
+      };
+    await this.pollPrs(); // the card leaves the bucket now, not at the next poll
+    return { ok: true, text: 'Restored.' };
+  }
+
   /** Dismisses a PR from the review lists with the `review-dismissed` label (created in the repo when missing); the label is the state. */
   async dismissReview(url: string): Promise<{ ok: boolean; text: string }> {
     const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -2253,6 +2271,7 @@ export class Hub implements HubApi {
       reviewing: 'Reviewing',
       editing: 'Editing (sent back)',
       approved: 'Approved',
+      dismissed: 'Dismissed',
     };
     const out: string[] = [];
     for (const st of Object.keys(titles) as PrCard['state'][]) {

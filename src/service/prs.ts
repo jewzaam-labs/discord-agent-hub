@@ -91,8 +91,10 @@ function blockingReason(p: RawPr, o: PrOptions): string | undefined {
 }
 
 export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
-  if (p.labels?.includes(DISMISS_LABEL)) return null;
   const updated = ms(p.updatedAt);
+  // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
+  if (p.labels?.includes(DISMISS_LABEL))
+    return { state: 'dismissed', tag: 'dismissed', tone: '', detail: `updated ${ago(now - updated)}` };
   // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): the agent's own draft
   // is Editing until it is marked ready; anyone else's draft is not the owner's concern.
   if (p.isDraft)
@@ -152,7 +154,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   return { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` };
 }
 
-const ORDER: PrState[] = ['ready', 'pending', 'reviewing', 'editing', 'approved'];
+const ORDER: PrState[] = ['ready', 'pending', 'reviewing', 'editing', 'approved', 'dismissed'];
 
 export class PrFeed {
   lastError: string | null = null;
