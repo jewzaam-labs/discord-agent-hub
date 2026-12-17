@@ -85,9 +85,18 @@ test('prs: a throwing merged consumer is logged, and the merge is still not anno
   const logs: [string, string][] = [];
   let calls = 0;
   let cur = [
-    { repo: 'o/r', number: 1, url: 'https://github.com/o/r/pull/1', title: 't', labels: ['review-dismissed'] },
+    {
+      repo: 'o/r',
+      number: 1,
+      url: 'https://github.com/o/r/pull/1',
+      title: 't',
+      labels: ['review-dismissed'],
+      reviewRequestedFrom: ['x'],
+    },
   ] as unknown as RawPr[];
   const f = new PrFeed({
+    githubUser: 'x',
+    agentUser: 'a',
     fetch: async () => cur,
     isMerged: async () => true,
     onMerged: () => {
