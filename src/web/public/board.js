@@ -1101,7 +1101,21 @@ function qCard(m) {
   const root = h('div', 'q');
   const q = m.question;
   if (!q || !Array.isArray(q.questions)) return h('div', 'act', m.text || '');
-  const picks = q.questions.map(() => ({ sel: new Set(), other: '' }));
+  // an answered or closed question stays on the card: its choices show (read-only) whenever the thread is opened again
+  const given = m.answers || null;
+  const locked = !!(given || m.closed);
+  const picks = q.questions.map((qq) => {
+    const pk = { sel: new Set(), other: '' };
+    const vals = given && given[qq.question] ? String(given[qq.question]).split(', ') : [];
+    const labels = new Set(qq.options.map((o) => o.label));
+    const rest = [];
+    for (const v of vals) {
+      if (labels.has(v)) pk.sel.add(v);
+      else rest.push(v);
+    }
+    pk.other = rest.join(', ');
+    return pk;
+  });
   const sync = [];
   const submit = h('button', 'btn pri', 'Submit answer');
   const note = h('span', 'note');
@@ -1138,6 +1152,7 @@ function qCard(m) {
     const inp = h('input');
     inp.type = 'text';
     inp.placeholder = 'Other…';
+    inp.value = pk.other;
     on(inp, 'input', () => {
       pk.other = inp.value;
       if (!qq.multiSelect && inp.value.trim()) pk.sel.clear();
@@ -1175,6 +1190,12 @@ function qCard(m) {
   row.append(submit, note);
   root.append(row);
   refresh();
+  if (locked) {
+    root.classList.add('done');
+    root.querySelectorAll('input').forEach((i) => (i.disabled = true));
+    submit.hidden = true;
+    note.textContent = given ? 'Answered' : 'No longer open';
+  }
   return root;
 }
 

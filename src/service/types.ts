@@ -176,6 +176,8 @@ export interface ChatMessage {
   pending?: boolean; // voice bubble waiting for its transcript
   files?: { name: string; path: string; size?: number; sha256?: string }[];
   question?: Question; // role 'question'
+  answers?: Record<string, string>; // role 'question': what was answered from the board (question text -> chosen labels, joined)
+  closed?: boolean; // role 'question': no longer open (answered elsewhere, cancelled or the turn ended); the card stays but is read-only
 }
 
 export type HubEvent =
