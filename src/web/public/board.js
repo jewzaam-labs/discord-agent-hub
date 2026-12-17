@@ -718,7 +718,7 @@ function buildChat() {
   const typ = h('span', 'typ');
   const stop = on(h('button', 'btn dng', 'Stop'), 'click', () => post('/api/stop', { threadId: sel }));
   const model = h('span', 'typ');
-  const pause = on(h('button', 'btn'), 'click', () => {
+  const pause = on(h('button', 'ib'), 'click', () => {
     const s = session(sel);
     sendCmd(s && s.paused ? '!resume' : '!pause');
   });
@@ -726,7 +726,7 @@ function buildChat() {
   compact.title = 'Compact the session context (!compact: dump, handoff note, compact, continue)';
   const close = twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => sendCmd('!close'));
   close.title = 'End the session and archive the thread (!close)';
-  ch.append(title, model, typ, h('div', 'sp'), pause, compact, close, stop);
+  ch.append(title, model, typ, h('div', 'sp'), compact, close, stop);
   const msgs = h('div');
   msgs.id = 'msgs';
   const comp = h('div');
@@ -763,7 +763,7 @@ function buildChat() {
   mic.title = 'Click to record';
   on(mic, 'click', onMic);
   const send = on(h('button', 'btn pri', 'Send'), 'click', doSend);
-  box.append(attach, chips, ta, mic, send, fin);
+  box.append(pause, attach, chips, ta, mic, send, fin);
   const act = h('div', 'act');
   comp.append(act, recSlot, box);
   const jump = on(h('button', 'jump hidden', '↓ Jump to latest'), 'click', () => {
@@ -791,7 +791,9 @@ function renderTitle() {
   ui.model.style.color = (s && modelColor(cfg, s.model)) || '';
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
   for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);
-  ui.pause.textContent = s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause';
+  ui.pause.textContent = s && s.paused ? '▶️' : '⏸️';
+  ui.pause.title =
+    s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause: messages are queued until you resume';
   ui.send.textContent = s && s.paused ? '⏸ Queue' : 'Send';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
   // like Discord's "is typing…": visible above the composer while a turn or background tasks run
