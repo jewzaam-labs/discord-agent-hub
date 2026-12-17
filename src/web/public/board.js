@@ -239,7 +239,7 @@ function renderTop() {
     }
     const bar = h('div', 'bar');
     const fill = h('i');
-    fill.style.width = Math.max(0, Math.min(100, q.percentLeft)) + '%';
+    fill.style.width = Math.max(0, Math.min(100, 100 - q.percentLeft)) + '%'; // the bar shows what is used up; the text says what is left
     bar.append(fill);
     d.append(h('b', '', q.label || '7-day'), document.createTextNode(line), bar);
     use.append(d);
