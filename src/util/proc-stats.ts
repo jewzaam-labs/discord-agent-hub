@@ -105,7 +105,21 @@ const SCRIPT = [
   'Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = [int]$_.ProcessId; pp = [int]$_.ParentProcessId; n = [string]$_.Name; c = [string]$_.CommandLine; m = [int64]$_.WorkingSetSize; t = [int64]($_.KernelModeTime + $_.UserModeTime) } } | ConvertTo-Json -Compress',
 ].join('; ');
 
-/** The host's process list (Windows). Rejects when PowerShell fails or times out. */
+/** Parses the sweep's output. A failure is reported with a fixed message: parse errors quote the input, and the input holds other programs' command lines. */
+export function parseProcs(stdout: string): ProcRow[] {
+  let raw: { p: number; pp: number; n: string; c: string; m: number; t: number }[] | { p: number };
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    throw new Error('process list is not JSON');
+  }
+  const rows = Array.isArray(raw) ? raw : [raw as never];
+  return rows
+    .filter((r) => !(r.c ?? '').includes('Get-CimInstance Win32_Process')) // this very sweep
+    .map((r) => ({ pid: r.p, ppid: r.pp, name: r.n, cmd: (r.c ?? '').slice(0, 2000), mem: r.m, cpuTime: r.t }));
+}
+
+/** The host's process list (Windows). Rejects, with a message free of process data, when PowerShell fails or times out. */
 export function listProcs(): Promise<ProcRow[]> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -113,25 +127,16 @@ export function listProcs(): Promise<ProcRow[]> {
       ['-NoProfile', '-NonInteractive', '-Command', SCRIPT],
       { timeout: 30_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
       (err, stdout) => {
-        if (err) return reject(new Error(`process list failed: ${err.message}`));
-        try {
-          const raw = JSON.parse(stdout) as
-            { p: number; pp: number; n: string; c: string; m: number; t: number }[] | { p: number };
-          const rows = Array.isArray(raw) ? raw : [raw as never];
-          resolve(
-            rows
-              .filter((r) => !(r.c ?? '').includes('Get-CimInstance Win32_Process')) // this very sweep
-              .map((r) => ({
-                pid: r.p,
-                ppid: r.pp,
-                name: r.n,
-                cmd: (r.c ?? '').slice(0, 2000),
-                mem: r.m,
-                cpuTime: r.t,
-              })),
+        if (err)
+          return reject(
+            new Error(
+              `process list failed (${(err as NodeJS.ErrnoException).code ?? (err.killed ? 'timeout' : 'error')})`,
+            ),
           );
+        try {
+          resolve(parseProcs(stdout));
         } catch (e) {
-          reject(new Error(`process list is not JSON: ${(e as Error).message}`));
+          reject(e);
         }
       },
     );
