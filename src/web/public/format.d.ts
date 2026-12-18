@@ -13,3 +13,4 @@ export function fmtUsd(usd: number): string;
 export function prsByThread<T extends { state: string; threadId?: string }>(
   cards: T[],
 ): Record<string, { editing: T[]; reviewing: T[]; ready: T[] }>;
+export function foldApproved<T extends { state: string; tag: string; tone: string }>(cards: T[]): T[];
