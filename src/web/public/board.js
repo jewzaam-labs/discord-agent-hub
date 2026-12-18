@@ -174,8 +174,9 @@ function threadName(id) {
 const hostEl = h('div', 'host');
 let hostStat = null; // { cpu, mem } in percent
 let hostProcs = null; // the last /api/host/procs answer
-let hostProcsAt = 0;
+let hostProcsAt = 0; // when the last read was STARTED (success or not): a failing host must not be asked again on every render
 let hostProcsBusy = false;
+let hostProcsFailed = false;
 async function pollHost() {
   const r = await api('/api/host');
   if (r.ok && r.data) {
@@ -186,12 +187,11 @@ async function pollHost() {
 async function loadProcs() {
   if (hostProcsBusy) return;
   hostProcsBusy = true;
+  hostProcsAt = Date.now();
   const r = await api('/api/host/procs');
   hostProcsBusy = false;
-  if (r.ok && r.data) {
-    hostProcs = r.data;
-    hostProcsAt = Date.now();
-  }
+  hostProcsFailed = !(r.ok && r.data);
+  if (!hostProcsFailed) hostProcs = r.data;
   renderHost();
 }
 function hostRow(c, value) {
@@ -212,7 +212,7 @@ function hostPop(key) {
   const p = h('div', 'pop hostpop');
   on(p, 'click', (e) => e.stopPropagation());
   const rows = hostProcs ? (key === 'cpu' ? hostProcs.cpu : hostProcs.mem) : null;
-  if (!rows) p.append(h('div', 'empty', 'Reading the host…'));
+  if (!rows) p.append(h('div', 'empty', hostProcsFailed ? 'Could not read the host processes' : 'Reading the host…'));
   else if (!rows.length) p.append(h('div', 'empty', 'Nothing is using the CPU right now'));
   else
     for (const c of rows)
