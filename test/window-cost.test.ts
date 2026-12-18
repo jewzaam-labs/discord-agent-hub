@@ -22,6 +22,13 @@ test('messageCost: tokens at list price per model; cache writes split 5m/1h; unk
   assert.equal(messageCost('claude-opus-5-5', { output_tokens: 1_000_000 }), 20);
   assert.equal(messageCost('claude-opus-4-8', { output_tokens: 1_000_000 }), 25);
   assert.equal(messageCost('claude-opus-4-1', { output_tokens: 1_000_000 }), 75);
+  // dated ids are the same model
+  assert.equal(messageCost('claude-opus-4-20250514', { output_tokens: 1_000_000 }), 75);
+  assert.equal(messageCost('claude-opus-4-1-20250805', { output_tokens: 1_000_000 }), 75);
+  assert.equal(messageCost('claude-opus-4-5-20251101', { output_tokens: 1_000_000 }), 25);
+  assert.equal(messageCost('claude-sonnet-5-20260101', { output_tokens: 1_000_000 }), 10);
+  assert.equal(messageCost('claude-fable-5-20260101', { output_tokens: 1_000_000 }), 50);
+  assert.equal(messageCost('claude-sonnet-4-5-20250929', { input_tokens: 1_000_000 }), 3);
   assert.equal(messageCost('claude-sonnet-4-6', { input_tokens: 1_000_000 }), 3);
   // cache creation without the split counts as 5-minute writes
   assert.equal(messageCost('claude-sonnet-5-5', { cache_creation_input_tokens: 1_000_000 }), 2.5);
