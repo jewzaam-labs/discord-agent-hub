@@ -21,7 +21,6 @@ import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
-import { CostLedger } from './costs.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
@@ -251,7 +250,6 @@ export class Hub implements HubApi {
   private guildId: string | null;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
-  private costs: CostLedger;
   private auth: AuthPort | null;
   private clock: Clock;
   private log: Logger;
@@ -335,7 +333,6 @@ export class Hub implements HubApi {
     this.voiceLimit = new media.RateLimit(6, 10 * 60_000, () => this.clock.now());
     this.store = new HubStore({ dir: this.settings.stateDir, clock: this.tracked, log: this.log });
     this.store.load();
-    this.costs = new CostLedger(path.join(this.settings.stateDir, 'costs.jsonl'), this.tracked, this.log);
     for (const [id, q] of Object.entries(this.store.state.pendingFinals)) this.pendingFinals.set(id, q);
     const st = this.store.state;
     this.folders = new FolderMap(st.folders);
@@ -806,7 +803,6 @@ export class Hub implements HubApi {
         return;
       }
       case 'turn.finished':
-        if (typeof e.costUsd === 'number') this.costs.add(e.costUsd);
         this.setTyping(id, false);
         this.turnFiles.delete(id);
         this.ackPending.delete(id);
@@ -1192,8 +1188,6 @@ export class Hub implements HubApi {
     let quota: Quota | null = null;
     try {
       quota = this.quotaFn();
-      if (quota?.resetsAt && quota.windowMs)
-        quota = { ...quota, costUsd: this.costs.sum(quota.resetsAt - quota.windowMs, quota.resetsAt) };
     } catch (e) {
       this.logOnce('quota', full(e));
     }

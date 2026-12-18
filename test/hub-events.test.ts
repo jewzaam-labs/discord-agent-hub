@@ -783,25 +783,3 @@ test('PR cards in the snapshot carry the thread that opened the PR', async (t) =
   assert.equal(a!.threadName, 'author');
   assert.equal(b!.threadId, undefined);
 });
-
-test('quota cost: the cost the turns report is summed over the quota window, as one aggregate', async (t) => {
-  const h = await started(t);
-  const id = await h.thread();
-  await say(h, id, 'go');
-  const now = h.clock.now();
-  h.runner.emit({ type: 'turn.finished', key: id, result: 'success', costUsd: 1.25 });
-  h.runner.emit({ type: 'turn.finished', key: id, result: 'success', costUsd: 0.5 });
-  await h.settle();
-  assert.equal(h.hub.snapshot().quota, null, 'no quota provider in this hub');
-  // a hub with a provider sees the sum inside [resetsAt - window, resetsAt]
-  const day = 86_400_000;
-  const h2 = await started(t, {
-    hub: { quota: () => ({ percentLeft: 30, resetsAt: now + day, label: '7-day', windowMs: 7 * day }) },
-  });
-  const id2 = await h2.thread();
-  await say(h2, id2, 'go');
-  h2.runner.emit({ type: 'turn.finished', key: id2, result: 'success', costUsd: 2 });
-  h2.runner.emit({ type: 'turn.finished', key: id2, result: 'interrupted' });
-  await h2.settle();
-  assert.equal(h2.hub.snapshot().quota?.costUsd, 2);
-});

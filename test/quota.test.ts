@@ -68,3 +68,9 @@ test('quota: windowHours becomes windowMs; a missing or invalid one is left out'
   assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: -1 })), NOW)?.windowMs, undefined);
   assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: 'x' })), NOW)?.windowMs, undefined);
 });
+
+test('quota: costUsd passes through when it is a number of at least zero', () => {
+  assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, costUsd: 123.45 })), NOW)?.costUsd, 123.45);
+  assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, costUsd: -1 })), NOW)?.costUsd, undefined);
+  assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, costUsd: '5' })), NOW)?.costUsd, undefined);
+});

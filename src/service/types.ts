@@ -143,7 +143,7 @@ export interface Quota {
   resetsAt: number | null;
   label: string; // '7-day'
   windowMs?: number | null; // length of the quota window; with resetsAt it places "now" inside the window
-  costUsd?: number; // what the turns run through this hub cost inside the window (sum of the cost the turns reported); an aggregate only
+  costUsd?: number; // API-equivalent cost of all Claude Code usage on the host inside the window (from the transcripts, by the quota writer); an aggregate only
 }
 
 export interface BoardState {

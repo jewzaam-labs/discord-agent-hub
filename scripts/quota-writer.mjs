@@ -1,10 +1,11 @@
-// Writes the hub's quotaFile ({percentLeft, resetsAt, label}) from Anthropic's OAuth usage endpoint.
+// Writes the hub's quotaFile ({percentLeft, resetsAt, label, windowHours, costUsd}) from Anthropic's OAuth usage endpoint plus the host's transcripts.
 // Usage: node scripts/quota-writer.mjs <quotaFile> [bucket]   (bucket default: seven_day)
 // The bearer token is read from ~/.claude/.credentials.json (claudeAiOauth.accessToken) by this process only;
 // it is never printed, logged or written anywhere. Endpoint and header follow jewzaam/claude-quota-exporter.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { windowCost } from '../src/service/window-cost.ts';
 
 const [out, bucket = 'seven_day'] = process.argv.slice(2);
 if (!out) {
@@ -46,7 +47,30 @@ const q = {
   // length of the window in hours, so the board can place "now" inside it (the usage endpoint only gives the reset time)
   ...(WINDOW_HOURS[bucket] ? { windowHours: WINDOW_HOURS[bucket] } : {}),
 };
+// Cost of all Claude Code usage on this host inside the window, from the transcripts (aggregate only). A failure leaves costUsd out and is logged: the
+// quota itself is still written.
+if (q.windowHours && q.resetsAt) {
+  try {
+    const from = Date.parse(q.resetsAt) - q.windowHours * 3_600_000;
+    const r = windowCost(
+      path.join(os.homedir(), '.claude', 'projects'),
+      path.join(path.dirname(out), 'window-cost-cache.json'),
+      from,
+    );
+    q.costUsd = Math.round(r.costUsd * 100) / 100;
+    if (r.unpriced)
+      console.error(`${r.unpriced} message(s) of a model that is not in the price table were not counted`);
+  } catch (e) {
+    const msg = `window cost not computed: ${e.message}`;
+    console.error(msg);
+    try {
+      fs.appendFileSync(path.join(path.dirname(out), 'quota-writer.log'), `${new Date().toISOString()} ${msg}\n`);
+    } catch {
+      // the log is best effort; the error is already on stderr
+    }
+  }
+}
 const tmp = `${out}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(q));
 fs.renameSync(tmp, out);
-console.log(`${q.label}: ${q.percentLeft}% left`);
+console.log(`${q.label}: ${q.percentLeft}% left${q.costUsd !== undefined ? `, $${q.costUsd}` : ''}`);

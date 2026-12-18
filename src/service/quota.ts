@@ -7,6 +7,7 @@ export interface QuotaFile {
   resetsAt?: string | number | null;
   label?: string;
   windowHours?: number;
+  costUsd?: number;
 }
 
 const STALE_MS = 15 * 60_000;
@@ -33,6 +34,7 @@ export function readQuota(file: string | undefined, now: number, log?: Pick<Logg
       ...(typeof q.windowHours === 'number' && Number.isFinite(q.windowHours) && q.windowHours > 0
         ? { windowMs: q.windowHours * 3_600_000 }
         : {}),
+      ...(typeof q.costUsd === 'number' && Number.isFinite(q.costUsd) && q.costUsd >= 0 ? { costUsd: q.costUsd } : {}),
     };
   } catch (e) {
     // a SyntaxError message can quote file content (see util/store.ts): log only that it is not JSON
