@@ -1,5 +1,5 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, fmtUsd, modelLine, quotaBar, splitAnswer, stripIcons } from './format.js';
+import { fmtCountdown, fmtAgo, fmtUsd, modelLine, prsByThread, quotaBar, splitAnswer, stripIcons } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
@@ -511,6 +511,7 @@ function renderSide() {
   }
   const side = $('side');
   const frag = document.createDocumentFragment();
+  const byThread = prsByThread(prCards());
   $('unrb').classList.toggle('on', cfg.unreadOnly);
   if (showMain(unreadOf, sel, cfg.unreadOnly)) {
     const mainSch = state.schedules.filter((x) => x.threadId === 'main' && x.status === 'open').length;
@@ -518,14 +519,14 @@ function renderSide() {
     const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
-    mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), unreadBadge('main'));
+    mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), ...prTags(byThread, 'main'), unreadBadge('main'));
     mb.append(h('div', 'n', 'Main'), mm);
     mr.append(h('span', 'hd', '#'), mb);
     on(mr, 'click', () => select('main'));
     frag.append(mr);
   }
   const all = orderSessions(state.sessions, state.order);
-  for (const s of visibleSessions(all, unreadOf, sel, cfg.unreadOnly)) frag.append(sessionRow(s));
+  for (const s of visibleSessions(all, unreadOf, sel, cfg.unreadOnly)) frag.append(sessionRow(s, byThread));
   side.replaceChildren(frag);
 }
 // the open thread in a visible tab is being read: its count is about to clear
@@ -551,7 +552,22 @@ function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
-function sessionRow(s) {
+// Short labels for a thread's PRs, in the colours of the PR chips: ED (editing, yellow), RV (reviewing, blue), RDY (ready, green).
+const PR_TAGS = [
+  ['editing', 'ED', 'y', 'Editing'],
+  ['reviewing', 'RV', 'b', 'Being reviewed'],
+  ['ready', 'RDY', 'g', 'Ready for your review'],
+];
+function prTags(byThread, id) {
+  const t = byThread[id];
+  if (!t) return [];
+  return PR_TAGS.filter(([k]) => t[k].length).map(([k, label, tone, help]) => {
+    const el = tag(label + ' ' + t[k].length, tone);
+    el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n');
+    return el;
+  });
+}
+function sessionRow(s, byThread) {
   const r = h('div', 's ' + s.state + (sel === s.id ? ' sel' : ''));
   const body = h('div', 'minw0 sp');
   const m = h('div', 'm');
@@ -562,6 +578,7 @@ function sessionRow(s) {
   if (s.todoCount) m.append(tag('☑ ' + s.todoCount));
   if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
+  m.append(...prTags(byThread, s.id));
   m.append(unreadBadge(s.id));
   const n = h('div', 'n', threadName(s.id));
   n.title = threadName(s.id);

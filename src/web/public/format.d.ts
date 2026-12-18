@@ -10,3 +10,6 @@ export function quotaBar(
   now: number,
 ): { elapsed: number | null; used: number; over: boolean };
 export function fmtUsd(usd: number): string;
+export function prsByThread<T extends { state: string; threadId?: string }>(
+  cards: T[],
+): Record<string, { editing: T[]; reviewing: T[]; ready: T[] }>;

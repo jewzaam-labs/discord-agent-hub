@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtCountdown, fmtAgo, fmtUsd, quotaBar, splitAnswer, stripIcons } from '../src/web/public/format.js';
+import {
+  fmtCountdown,
+  fmtAgo,
+  fmtUsd,
+  prsByThread,
+  quotaBar,
+  splitAnswer,
+  stripIcons,
+} from '../src/web/public/format.js';
 test('fmtCountdown matches the mock', () => {
   assert.deepEqual(fmtCountdown(97445), ['1d', '3h']);
   assert.deepEqual(fmtCountdown(25272), ['7h', '1m']);
@@ -48,4 +56,26 @@ test('quotaBar: elapsed time inside the window, used quota, and over when usage 
   assert.equal(quotaBar(100, reset, 7 * day, reset + day).elapsed, 100, 'past the reset clamps');
   assert.equal(fmtUsd(12.3456), '$12.35');
   assert.equal(fmtUsd(1234.5), '$1,235');
+});
+
+test('prsByThread: editing, reviewing and ready PRs per thread; no thread means Main; pending and dismissed are left out', () => {
+  const c = (key: string, state: string, threadId?: string) => ({ key, state, ...(threadId ? { threadId } : {}) });
+  const r = prsByThread([
+    c('a#1', 'editing', 't1'),
+    c('a#2', 'ready', 't1'),
+    c('a#3', 'reviewing'),
+    c('a#4', 'pending', 't1'),
+    c('a#5', 'dismissed', 't2'),
+    c('a#6', 'editing', 't1'),
+  ]);
+  assert.deepEqual(Object.keys(r).sort(), ['main', 't1']);
+  assert.deepEqual(
+    r.t1!.editing.map((x) => x.key),
+    ['a#1', 'a#6'],
+  );
+  assert.deepEqual([r.t1!.ready.length, r.t1!.reviewing.length], [1, 0]);
+  assert.deepEqual(
+    r.main!.reviewing.map((x) => x.key),
+    ['a#3'],
+  );
 });
