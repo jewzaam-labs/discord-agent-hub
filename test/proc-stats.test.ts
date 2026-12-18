@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProcSampler, rollUp } from '../src/util/proc-stats.ts';
+import { ProcSampler, parseProcs, rollUp } from '../src/util/proc-stats.ts';
 import type { Owners, ProcRow } from '../src/util/proc-stats.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -121,4 +121,32 @@ test('ProcSampler: reads twice when nothing recent to compare with, shares the r
     [2],
   ); // 2 s of CPU over 25 s on 4 cores
   assert.equal(b.cpu[0]!.threadId, 'thread-1');
+});
+
+test('parseProcs: a broken sweep is reported without any of its output', () => {
+  const junk = '{"p":1,"c":"app --token=SECRET123 \u0000 not json';
+  assert.throws(
+    () => parseProcs(junk),
+    (e: Error) =>
+      e.message === 'process list is not JSON' && !e.message.includes('SECRET123') && !e.message.includes('token'),
+  );
+  // the sweep itself is not counted, and one process (a single object) parses too
+  const rows = parseProcs(
+    JSON.stringify([
+      { p: 1, pp: 0, n: 'a.exe', c: 'a', m: 1, t: 2 },
+      {
+        p: 2,
+        pp: 1,
+        n: 'powershell.exe',
+        c: 'powershell -Command Get-CimInstance Win32_Process | ForEach-Object',
+        m: 1,
+        t: 2,
+      },
+    ]),
+  );
+  assert.deepEqual(
+    rows.map((r) => r.pid),
+    [1],
+  );
+  assert.equal(parseProcs(JSON.stringify({ p: 7, pp: 0, n: 'x.exe', c: null, m: 1, t: 2 }))[0]!.cmd, '');
 });
