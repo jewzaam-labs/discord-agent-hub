@@ -163,20 +163,97 @@ async function act(path, json) {
 }
 const session = (id) => (state ? state.sessions.find((x) => x.id === id) : undefined);
 function threadName(id) {
-  if (id === 'main') return 'Main';
+  if (id === 'main') return 'Hub (main)';
   const s = session(id);
   return s ? (s.asking ? '⏳ ' : '') + stripIcons(s.name) : id;
 }
 
 // ---------- top bar ----------
-// CPU and memory of the hub host, top left above the thread list: two numbers, percent only, no tooltip; refreshed every 30 s.
+// CPU and memory of the hub host, top left above the thread list: two numbers (refreshed every 30 s). Each opens a popover like the PR chips do, with the five
+// biggest consumers, rolled up per thread (a snapshot read from the host when it opens, refreshed while it stays open; not a history).
 const hostEl = h('div', 'host');
+let hostStat = null; // { cpu, mem } in percent
+let hostProcs = null; // the last /api/host/procs answer
+let hostProcsAt = 0;
+let hostProcsBusy = false;
 async function pollHost() {
   const r = await api('/api/host');
-  if (r.ok && r.data) hostEl.textContent = 'CPU ' + r.data.cpu + '%  ·  MEM ' + r.data.mem + '%';
+  if (r.ok && r.data) {
+    hostStat = r.data;
+    renderHost();
+  }
 }
+async function loadProcs() {
+  if (hostProcsBusy) return;
+  hostProcsBusy = true;
+  const r = await api('/api/host/procs');
+  hostProcsBusy = false;
+  if (r.ok && r.data) {
+    hostProcs = r.data;
+    hostProcsAt = Date.now();
+  }
+  renderHost();
+}
+function hostRow(c, value) {
+  const row = h('div', 'hr');
+  const name = c.kind === 'thread' ? threadName(c.threadId) : c.label;
+  const n = h('span', 'hn', name);
+  if (c.kind === 'thread' && session(c.threadId)) {
+    n.classList.add('pthr');
+    on(n, 'click', () => {
+      pop = '';
+      select(c.threadId);
+    });
+  }
+  row.append(n, h('span', 'hv', value));
+  return row;
+}
+function hostPop(key) {
+  const p = h('div', 'pop hostpop');
+  on(p, 'click', (e) => e.stopPropagation());
+  const rows = hostProcs ? (key === 'cpu' ? hostProcs.cpu : hostProcs.mem) : null;
+  if (!rows) p.append(h('div', 'empty', 'Reading the host…'));
+  else if (!rows.length) p.append(h('div', 'empty', 'Nothing is using the CPU right now'));
+  else
+    for (const c of rows)
+      p.append(
+        hostRow(
+          c,
+          key === 'cpu' ? c.cpu + '%' : c.memMb >= 1024 ? (c.memMb / 1024).toFixed(1) + ' GB' : c.memMb + ' MB',
+        ),
+      );
+  if (hostProcs)
+    p.append(h('div', 'm', 'as of ' + new Date(hostProcs.t).toLocaleTimeString('en-US', { hour12: false })));
+  return p;
+}
+function renderHost() {
+  hostEl.replaceChildren();
+  if (!hostStat) return;
+  for (const [key, label, val] of [
+    ['cpu', 'CPU', hostStat.cpu],
+    ['mem', 'MEM', hostStat.mem],
+  ]) {
+    const c = h('div', 'hc' + (pop === key ? ' open' : ''));
+    c.append(h('small', '', label), h('b', '', val + '%'));
+    on(c, 'click', (e) => {
+      e.stopPropagation();
+      togglePop(key);
+    });
+    on(c, 'mouseenter', () => hoverIn(key));
+    hostEl.append(c);
+  }
+  if (pop === 'cpu' || pop === 'mem') {
+    hostEl.append(hostPop(pop));
+    if (Date.now() - hostProcsAt > 15000) loadProcs(); // a snapshot older than that is read again while the popover is open
+  }
+}
+on(hostEl, 'mouseenter', () => clearTimeout(hoverTimer)); // the popover is inside: crossing the gap to it must cancel the pending close
+on(hostEl, 'mouseleave', hoverOut);
 setInterval(pollHost, 30000);
 pollHost();
+setInterval(() => {
+  if (pop === 'cpu' || pop === 'mem') loadProcs();
+}, 30000);
 
 // Approved is not a group of its own: an approved PR stays in Ready with an "approved" label (see foldApproved).
 function prCards() {
@@ -274,6 +351,7 @@ function renderTop() {
     use.append(d);
     top.append(use);
   }
+  renderHost(); // it follows the open popover
   top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
@@ -538,7 +616,7 @@ function renderSide() {
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
     mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), ...prTags(byThread, 'main'), unreadBadge('main'));
-    mb.append(h('div', 'n', 'Main'), mm);
+    mb.append(h('div', 'n', 'Hub (main)'), mm);
     mr.append(h('span', 'hd', '#'), mb);
     on(mr, 'click', () => select('main'));
     frag.append(mr);

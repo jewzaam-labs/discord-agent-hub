@@ -1,3 +1,4 @@
+import type { HostProcs } from '../util/proc-stats.ts';
 // Shared contracts between the hub's parts. The service owns state; the Discord adapter, the web server and the runner client
 // are plug-ins around it. Every plug-in is replaceable by a fake in tests (see testkit/).
 
@@ -226,6 +227,8 @@ export interface Incoming {
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */
 export interface HubApi {
+  /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
+  hostProcs(): Promise<HostProcs>;
   setDiscordUp(up: boolean): void;
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];

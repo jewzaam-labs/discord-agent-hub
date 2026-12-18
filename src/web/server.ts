@@ -308,6 +308,7 @@ data: ${JSON.stringify(e.prefs)}
       if (p === '/api/state') return send(res, 200, hub.snapshot());
       if (p === '/api/prefs') return send(res, 200, hub.prefs());
       if (p === '/api/host') return send(res, 200, hostStats()); // CPU and memory of this machine, polled by the board
+      if (p === '/api/host/procs') return send(res, 200, await hub.hostProcs()); // top consumers per thread, read when a CPU or MEM popup opens
       if (p === '/api/events') return events(req, res, token);
       const fm = /^\/api\/file\/([^/]+)\/([^/]+)\/(\d{1,3})$/.exec(p);
       if (fm)
