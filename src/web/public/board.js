@@ -552,9 +552,9 @@ function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
-// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips: +1 edit (yellow), +1 review (blue), +1 ready (green).
+// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips: +1 edit (purple), +1 review (blue), +1 ready (green).
 const PR_TAGS = [
-  ['editing', 'edit', 'y', 'Editing'],
+  ['editing', 'edit', 'pu', 'Editing'],
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
 ];
