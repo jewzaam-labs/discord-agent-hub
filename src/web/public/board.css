@@ -1305,4 +1305,49 @@ button:disabled {
   color: var(--mut);
   font-size: 12px;
   white-space: pre;
+  display: flex;
+  gap: 12px;
+}
+.host .hc {
+  display: flex;
+  gap: 5px;
+  align-items: baseline;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.host .hc:hover,
+.host .hc.open {
+  background: #1e2430;
+}
+.host .hc b {
+  color: var(--tx);
+  font-weight: 600;
+}
+.host .hostpop {
+  top: calc(100% + 6px);
+  width: 300px;
+  white-space: normal;
+}
+.hostpop .hr {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 2px;
+  font-size: 13px;
+  color: var(--tx);
+}
+.hostpop .hn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hostpop .hv {
+  color: var(--mut);
+  white-space: nowrap;
+}
+.hostpop .m {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--mut);
 }

@@ -21,6 +21,8 @@ import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
+import { ProcSampler } from '../util/proc-stats.ts';
+import type { HostProcs, Owners } from '../util/proc-stats.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
@@ -262,6 +264,7 @@ export class Hub implements HubApi {
   private schedules!: Schedules;
   private todos!: Todos;
   private mirror = new Map<string, RunnerSession>();
+  private procs = new ProcSampler();
   private subs = new Set<(e: HubEvent) => void>();
   private shown = new Map<string, string>();
   private chains = new Map<string, Promise<void>>();
@@ -2371,6 +2374,20 @@ export class Hub implements HubApi {
   }
 
   // ---------- HubApi: board actions ----------
+  hostProcs(): Promise<HostProcs> {
+    return this.procs.sample(() => this.procOwners());
+  }
+
+  /** Which Claude sessions and which PR reviews belong to which thread, for the process roll-up. */
+  private procOwners(): Owners {
+    const sessions = new Map<string, string>();
+    for (const s of this.mirror.values()) if (s.sessionId) sessions.set(s.sessionId.toLowerCase(), s.key);
+    const reviews = new Map<string, string | null>();
+    for (const c of this.prFeed?.cards() ?? [])
+      reviews.set(`${c.repo.split('/').pop()!.toLowerCase()}#${c.number}`, c.threadId ?? null);
+    return { sessions, reviews };
+  }
+
   async answer(threadId: string, requestId: string, answers: Record<string, string>): Promise<boolean> {
     try {
       await this.runner.answer(threadId, requestId, answers);

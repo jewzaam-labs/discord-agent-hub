@@ -21,6 +21,7 @@ let imgPath = '';
 const calls: string[] = [];
 const listeners = new Set<(e: HubEvent) => void>();
 const hub: HubApi = {
+  hostProcs: async () => ({ t: 1, cpu: [{ kind: 'hub', label: 'Hub (main)', cpu: 3, memMb: 100 }], mem: [] }),
   snapshot: () => state,
   setDiscordUp: () => {},
   history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
