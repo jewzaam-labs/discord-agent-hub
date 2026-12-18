@@ -142,6 +142,8 @@ export interface Quota {
   percentLeft: number;
   resetsAt: number | null;
   label: string; // '7-day'
+  windowMs?: number | null; // length of the quota window; with resetsAt it places "now" inside the window
+  costUsd?: number; // what the turns run through this hub cost inside the window (sum of the cost the turns reported); an aggregate only
 }
 
 export interface BoardState {

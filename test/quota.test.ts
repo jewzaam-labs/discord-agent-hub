@@ -58,3 +58,13 @@ test('quota: read and parse failures are logged, stale files are not', () => {
   assert.match(logs[1]!, /bad\.json: /);
   assert.match(logs[2]!, /str\.json: percentLeft must be a finite number/);
 });
+
+test('quota: windowHours becomes windowMs; a missing or invalid one is left out', () => {
+  const ok = readQuota(
+    file(JSON.stringify({ percentLeft: 42, resetsAt: '2026-12-15T00:00:00Z', windowHours: 168 })),
+    NOW,
+  );
+  assert.equal(ok?.windowMs, 168 * 3_600_000);
+  assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: -1 })), NOW)?.windowMs, undefined);
+  assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: 'x' })), NOW)?.windowMs, undefined);
+});
