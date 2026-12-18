@@ -783,3 +783,41 @@ test('PR cards in the snapshot carry the thread that opened the PR', async (t) =
   assert.equal(a!.threadName, 'author');
   assert.equal(b!.threadId, undefined);
 });
+
+test('!pr-owner moves a PR to a thread, back to the hub, and refuses what it cannot resolve', async (t) => {
+  const card = (n: number) => ({
+    key: `o/r#${n}`,
+    url: `https://github.com/o/r/pull/${n}`,
+    repo: 'o/r',
+    number: n,
+    title: 't',
+    state: 'pending',
+    tag: 'queued',
+    tone: 'b',
+    detail: '',
+    updatedAt: 1,
+  });
+  const feed = { cards: () => [card(5), card(6)], lastError: null, announced: () => [], poll: async () => {} };
+  const h = await started(t, { hub: { prFeed: feed as never } });
+  const a = await h.thread('first');
+  const b = await h.thread('second');
+  await final(h, a, 'Opened https://github.com/o/r/pull/5 for you');
+  const owner = () => h.hub.snapshot().prs.find((c) => c.number === 5)!.threadId;
+  assert.equal(owner(), a);
+  const run = async (tid: string, text: string) => {
+    const r = await h.hub.incoming({ threadId: tid, text, origin: 'discord' });
+    return r.kind === 'text' ? r.text : '';
+  };
+  assert.match(await run(b, '!pr-owner o/r#5'), /^o\/r#5 now belongs to <#\d+> \(was <#\d+>\)\.$/);
+  assert.equal(owner(), b, 'moved here');
+  assert.match(await run('main', '!pr-owner r#5 main'), /^o\/r#5 now belongs to the hub \(main\)/);
+  assert.equal(owner(), undefined, 'no thread: the PR counts on Main');
+  await final(h, a, 'Still https://github.com/o/r/pull/5');
+  assert.equal(owner(), undefined, 'a later mention does not take it back');
+  assert.match(await run('main', '!pr-owner o/r#5'), /needs a target/);
+  assert.match(await run('main', `!pr-owner o/r#5 ${a}`), /now belongs to <#/);
+  assert.equal(owner(), a);
+  assert.match(await run(b, '!pr-owner o/r#99'), /no PR o\/r#99 on the board/);
+  assert.match(await run(b, '!pr-owner o/r#6 99999'), /is not here, main or an open thread id/);
+  assert.match(await run(b, '!pr-owner nonsense'), /is not a PR url or repo#n/);
+});

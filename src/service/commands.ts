@@ -7,6 +7,7 @@ export type Parsed =
   | { name: 'new' | 'review' | 'rule' | 'in' | 'at' | 'remind' | 'cancel'; text: string }
   | { name: 'todo'; text?: string; done?: boolean }
   | { name: 'model'; model: string }
+  | { name: 'pr-owner'; pr: string; target?: string }
   | { name: 'peek' | 'discard'; text?: string }
   | {
       name:
@@ -38,6 +39,11 @@ export const COMMANDS: [string, string, string][] = [
   ],
   ['rule', ' <text>', 'new thread curates a global rule (add/change/remove); asks if unclear'],
   ['sessions', '', 'threads with live or resumable sessions: state, model, last activity'],
+  [
+    'pr-owner',
+    ' <PR url or repo#n> [here|main|thread id]',
+    'move a PR to a thread (default: this one) or back to the hub (main); the board then lists it under that thread. Anywhere',
+  ],
   ['prs', '', 'PRs awaiting your review, plus all open agent PRs by state'],
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
@@ -76,7 +82,7 @@ export const COMMANDS: [string, string, string][] = [
 ];
 
 const GROUPS: [string, string[]][] = [
-  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs']],
+  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner']],
   ['Session control', ['stop', 'model', 'close', 'dump', 'compact']],
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
@@ -161,6 +167,16 @@ export function parse(text: string): Parsed | null {
             message:
               '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]',
           };
+    case 'pr-owner': {
+      const [pr = '', target, ...rest] = arg.split(/\s+/).filter(Boolean);
+      if (!pr || rest.length)
+        return {
+          name: 'error',
+          message:
+            '!pr-owner needs a PR and optionally where it goes: !pr-owner <PR url or repo#n> [here|main|thread id]',
+        };
+      return { name: 'pr-owner', pr, ...(target ? { target } : {}) };
+    }
     case 'model': {
       const model = arg.toLowerCase();
       if (!MODELS.includes(model)) return { name: 'error', message: `!model takes one of: ${MODELS.join(', ')}` };

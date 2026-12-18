@@ -59,6 +59,7 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the 
 export const DEFAULT_MODEL = 'sonnet';
 export const MAIN_HINT = 'Start a thread with !new <title> (or !new <title> in <folder>). !help lists the commands.';
 const MAIN_COMMANDS = new Set([
+  'pr-owner',
   'new',
   'review',
   'rule',
@@ -1824,6 +1825,8 @@ export class Hub implements HubApi {
         return text(this.sessionsReport());
       case 'prs':
         return text(this.prsReport());
+      case 'pr-owner':
+        return text(this.prOwnerCmd(tid, p.pr, p.target));
       case 'todo':
         return this.todoCmd(tid, p.text, p.done);
       case 'in':
@@ -2267,6 +2270,43 @@ export class Hub implements HubApi {
       out.push(...(out.length ? [''] : []), `**${g}** (${rows.length})`, ...rows.map((r) => r.line));
     }
     return out.length ? out.join('\n') : `No sessions. ${MAIN_HINT}`;
+  }
+
+  /** !pr-owner <PR> [here|main|thread id]: sets which thread a PR belongs to (the board's thread labels, merge and review notices). 'main' = no thread: the hub. */
+  private prOwnerCmd(tid: string, pr: string, target: string | undefined): string {
+    const known = new Set([
+      ...Object.keys(this.store.state.prOrigin),
+      ...(this.prFeed?.cards() ?? []).map((c) => c.key),
+    ]);
+    let key: string | null = null;
+    const url = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/.exec(pr);
+    if (url) key = `${url[1]}#${url[2]}`;
+    else {
+      const short = /^(?:([A-Za-z0-9_.-]+)\/)?([A-Za-z0-9_.-]+)#(\d+)$/.exec(pr);
+      if (!short) return `!pr-owner: "${pr}" is not a PR url or repo#n.`;
+      const hits = [...known].filter(
+        (k) =>
+          k.toLowerCase().endsWith(`/${short[2]}#${short[3]}`.toLowerCase()) &&
+          (!short[1] || k.toLowerCase().startsWith(`${short[1]}/`.toLowerCase())),
+      );
+      if (hits.length === 0) return `!pr-owner: no PR ${pr} on the board. Use the full url.`;
+      if (hits.length > 1) return `!pr-owner: ${pr} is ambiguous (${hits.join(', ')}). Use owner/repo#n.`;
+      key = hits[0]!;
+    }
+    let to: string;
+    if (target === undefined || /^here$/i.test(target)) {
+      if (tid === 'main') return '!pr-owner in Main needs a target: !pr-owner <PR> <thread id|main>.';
+      to = tid;
+    } else if (/^(main|hub)$/i.test(target)) to = 'main';
+    else if (/^\d{1,25}$/.test(target) && this.live(target)) to = target;
+    else return `!pr-owner: "${target}" is not here, main or an open thread id.`;
+    const was = this.store.state.prOrigin[key];
+    this.store.state.prOrigin[key] = to;
+    this.store.save();
+    this.publish();
+    const name = (id: string | undefined) =>
+      !id || id === 'main' ? 'the hub (main)' : this.live(id) ? `<#${id}>` : `a closed thread (${id})`;
+    return `${key} now belongs to ${name(to)}${was && was !== to ? ` (was ${name(was)})` : ''}.`;
   }
 
   private prsReport(): string {

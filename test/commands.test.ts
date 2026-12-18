@@ -107,3 +107,14 @@ test('model', () => {
   assert.equal(e.name, 'error');
   assert.match(e.message, /sonnet, haiku, opus, fable/);
 });
+
+test('!pr-owner parses a PR and an optional target', () => {
+  assert.deepEqual(parse('!pr-owner o/r#5'), { name: 'pr-owner', pr: 'o/r#5' });
+  assert.deepEqual(parse('!pr-owner https://github.com/o/r/pull/5 main'), {
+    name: 'pr-owner',
+    pr: 'https://github.com/o/r/pull/5',
+    target: 'main',
+  });
+  assert.equal(parse('!pr-owner')?.name, 'error');
+  assert.equal(parse('!pr-owner a b c')?.name, 'error');
+});
