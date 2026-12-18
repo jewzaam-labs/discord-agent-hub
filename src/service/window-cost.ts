@@ -16,18 +16,21 @@ const OPUS_4: Price = [15, 75, 18.75, 30, 1.5];
 const SONNET_4: Price = [3, 15, 3.75, 6, 0.3];
 const HAIKU_55: Price = [0.1, 0.5, 0.125, 0.2, 0.01];
 const HAIKU_55_LONG: Price = [0.5, 2.5, 0.625, 1, 0.05]; // a request whose prompt is over 100,000 tokens
+// A model id is claude-<family>-<major>[-<minor>][-<date>] (date = 8 digits, e.g. claude-opus-4-20250514). "No minor version follows" must not reject a date.
+const NO_MINOR = '(?!-\\d{1,2}(?!\\d))';
+const id = (re: string) => new RegExp(re.replace('NO_MINOR', NO_MINOR));
 const PRICES: [RegExp, Price][] = [
-  [/^claude-(fable|mythos)-5-2/, FABLE_52],
-  [/^claude-(fable|mythos)-5-1/, FABLE_51],
-  [/^claude-(fable|mythos)-5(?!-\d)/, FABLE_5],
-  [/^claude-opus-5-5/, [4, 20, 5, 8, 0.2]],
+  [/^claude-(fable|mythos)-5-2(?!\d)/, FABLE_52],
+  [/^claude-(fable|mythos)-5-1(?!\d)/, FABLE_51],
+  [id('^claude-(fable|mythos)-5NO_MINOR'), FABLE_5],
+  [/^claude-opus-5-5(?!\d)/, [4, 20, 5, 8, 0.2]],
   [/^claude-opus-(5|4-[5-9])(?!\d)/, OPUS_4_5_UP],
-  [/^claude-opus-4(-1)?(?!-\d)/, OPUS_4],
-  [/^claude-sonnet-5-5/, [2, 10, 2.5, 4, 0.1]],
-  [/^claude-sonnet-5(?!-\d)/, [2, 10, 2.5, 4, 0.2]],
+  [id('^claude-opus-4(-1)?NO_MINOR'), OPUS_4],
+  [/^claude-sonnet-5-5(?!\d)/, [2, 10, 2.5, 4, 0.1]],
+  [id('^claude-sonnet-5NO_MINOR'), [2, 10, 2.5, 4, 0.2]],
   [/^claude-sonnet-4/, SONNET_4],
-  [/^claude-haiku-5-5/, HAIKU_55],
-  [/^claude-haiku-4-5/, [1, 5, 1.25, 2, 0.1]],
+  [/^claude-haiku-5-5(?!\d)/, HAIKU_55],
+  [/^claude-haiku-4-5(?!\d)/, [1, 5, 1.25, 2, 0.1]],
 ];
 
 export interface Usage {
@@ -49,7 +52,7 @@ export function messageCost(model: string, u: Usage): number | null {
   const cc = u.cache_creation_input_tokens ?? 0;
   const c1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
   const c5 = u.cache_creation?.ephemeral_5m_input_tokens ?? cc - c1h;
-  const p = /^claude-haiku-5-5/.test(m) && inp + cc + cr > 100_000 ? HAIKU_55_LONG : hit[1];
+  const p = /^claude-haiku-5-5(?!\d)/.test(m) && inp + cc + cr > 100_000 ? HAIKU_55_LONG : hit[1];
   return (inp * p[0] + out * p[1] + c5 * p[2] + c1h * p[3] + cr * p[4]) / 1e6;
 }
 
