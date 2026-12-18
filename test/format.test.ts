@@ -5,6 +5,7 @@ import {
   fmtAgo,
   fmtUsd,
   prsByThread,
+  foldApproved,
   quotaBar,
   splitAnswer,
   stripIcons,
@@ -77,5 +78,22 @@ test('prsByThread: editing, reviewing and ready PRs per thread; no thread means 
   assert.deepEqual(
     r.main!.reviewing.map((x) => x.key),
     ['a#3'],
+  );
+});
+
+test('foldApproved: an approved PR is a Ready card labelled approved, with the blocker after it; other cards are untouched', () => {
+  const c = (key: string, state: string, tag: string, tone = 'g') => ({ key, state, tag, tone });
+  const out = foldApproved([
+    c('a#1', 'approved', 'ready to merge', 'pu'),
+    c('a#2', 'approved', 'checks failing', 'pu'),
+    c('a#3', 'ready', 'automated-review'),
+  ]);
+  assert.deepEqual(
+    out.map((x) => [x.key, x.state, x.tag, x.tone]),
+    [
+      ['a#1', 'ready', 'approved', 'pu'],
+      ['a#2', 'ready', 'approved · checks failing', 'pu'],
+      ['a#3', 'ready', 'automated-review', 'g'],
+    ],
   );
 });

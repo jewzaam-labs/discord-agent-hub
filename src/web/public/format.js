@@ -69,3 +69,13 @@ export function prsByThread(cards) {
   }
   return out;
 }
+
+// Approved is not a chip of its own (owner 2026-12-18): a PR the owner approved stays in Ready, with "approved" as the label at the card's top right
+// (and the reason after it when something still blocks the merge: checks failing, behind, conflict).
+export function foldApproved(cards) {
+  return cards.map((c) =>
+    c.state === 'approved'
+      ? { ...c, state: 'ready', tag: c.tag === 'ready to merge' ? 'approved' : 'approved · ' + c.tag, tone: 'pu' }
+      : c,
+  );
+}

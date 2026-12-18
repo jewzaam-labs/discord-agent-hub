@@ -1,5 +1,15 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, fmtUsd, modelLine, prsByThread, quotaBar, splitAnswer, stripIcons } from './format.js';
+import {
+  fmtCountdown,
+  fmtAgo,
+  fmtUsd,
+  foldApproved,
+  modelLine,
+  prsByThread,
+  quotaBar,
+  splitAnswer,
+  stripIcons,
+} from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
@@ -168,16 +178,9 @@ async function pollHost() {
 setInterval(pollHost, 30000);
 pollHost();
 
-// Approved is not a group of its own: the hub merges a clean approved PR by itself, so it is hidden; one that is blocked
-// (checks failing, behind, conflict) needs attention and shows under Editing with an "approved" label.
+// Approved is not a group of its own: an approved PR stays in Ready with an "approved" label (see foldApproved).
 function prCards() {
-  return state.prs.flatMap((c) =>
-    c.state !== 'approved'
-      ? [c]
-      : c.tag === 'ready to merge'
-        ? []
-        : [{ ...c, state: 'editing', tag: 'approved · ' + c.tag, tone: 'y' }],
-  );
+  return foldApproved(state.prs);
 }
 function renderTop() {
   if (!state) return;
