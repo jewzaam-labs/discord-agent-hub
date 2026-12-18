@@ -151,6 +151,7 @@ button:disabled {
 }
 .use .bar i.over {
   background: var(--bad);
+  border-radius: 0 3px 3px 0;
 }
 .use b {
   font-size: 12px;

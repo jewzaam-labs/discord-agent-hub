@@ -237,21 +237,36 @@ function renderTop() {
       });
       line += ' · resets ' + when;
     }
+    const help = [
+      'Orange: quota used, from the left. Green: time left in the window, from the right.',
+      'A gap between them: you are using quota slower than time passes.',
+      'Red overlap: you are using it faster than time passes, so it would run out before the reset.',
+    ];
     if (typeof q.costUsd === 'number') {
       line += ' · ' + fmtUsd(q.costUsd);
-      use.title = 'Cost of the turns run through this hub in this quota window, as reported by the turns';
+      help.push('Cost: all Claude Code usage on this host in this window, at API list price (not an invoice).');
     }
+    use.title = help.join('\n');
     // grey = the window, green = how far into it we are, orange = quota used (red when that is ahead of the time that has passed)
     const qb = quotaBar(q.percentLeft, q.resetsAt, q.windowMs, state.now || Date.now());
     const bar = h('div', 'bar');
+    // The window's remaining time (green) is drawn from the right, the quota used (orange) from the left: a gap = under budget, and where they
+    // overlap (red) the quota is going faster than the clock.
     if (qb.elapsed !== null) {
       const time = h('s');
-      time.style.width = qb.elapsed + '%';
+      time.style.left = qb.elapsed + '%';
+      time.style.width = 100 - qb.elapsed + '%';
       bar.append(time);
     }
-    const fill = h('i', qb.over ? 'over' : '');
+    const fill = h('i');
     fill.style.width = qb.used + '%';
     bar.append(fill);
+    if (qb.over) {
+      const over = h('i', 'over');
+      over.style.left = qb.elapsed + '%';
+      over.style.width = qb.used - qb.elapsed + '%';
+      bar.append(over);
+    }
     d.append(h('b', '', q.label || '7-day'), document.createTextNode(line), bar);
     use.append(d);
     top.append(use);
