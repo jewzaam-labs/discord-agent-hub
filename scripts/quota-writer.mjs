@@ -11,6 +11,7 @@ if (!out) {
   console.error('usage: quota-writer.mjs <quotaFile> [bucket]');
   process.exit(2);
 }
+const WINDOW_HOURS = { seven_day: 168, five_hour: 5 };
 const credFile = path.join(os.homedir(), '.claude', '.credentials.json');
 
 let token;
@@ -42,6 +43,8 @@ const q = {
   percentLeft: Math.round((100 - b.utilization) * 10) / 10,
   resetsAt: b.resets_at ?? null,
   label: bucket === 'seven_day' ? '7-day' : bucket.replace(/_/g, ' '),
+  // length of the window in hours, so the board can place "now" inside it (the usage endpoint only gives the reset time)
+  ...(WINDOW_HOURS[bucket] ? { windowHours: WINDOW_HOURS[bucket] } : {}),
 };
 const tmp = `${out}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(q));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtCountdown, fmtAgo, splitAnswer, stripIcons } from '../src/web/public/format.js';
+import { fmtCountdown, fmtAgo, fmtUsd, quotaBar, splitAnswer, stripIcons } from '../src/web/public/format.js';
 test('fmtCountdown matches the mock', () => {
   assert.deepEqual(fmtCountdown(97445), ['1d', '3h']);
   assert.deepEqual(fmtCountdown(25272), ['7h', '1m']);
@@ -33,4 +33,19 @@ test('splitAnswer takes known labels out first, so commas in a label or in the O
   assert.deepEqual(splitAnswer('free text, with commas', L), { chosen: [], other: 'free text, with commas' });
   assert.deepEqual(splitAnswer('', L), { chosen: [], other: '' });
   assert.deepEqual(splitAnswer('Yes', ['Yes, always', 'Yes']), { chosen: ['Yes'], other: '' });
+});
+
+test('quotaBar: elapsed time inside the window, used quota, and over when usage is ahead of the clock', () => {
+  const day = 86_400_000;
+  const reset = 10 * day;
+  const now = reset - 1.5 * day; // 1.5 of 7 days left: 78.57% elapsed
+  const a = quotaBar(27, reset, 7 * day, now);
+  assert.equal(Math.round(a.elapsed!), 79);
+  assert.deepEqual([a.used, a.over], [73, false]);
+  assert.equal(quotaBar(10, reset, 7 * day, now).over, true, '90% used at 79% of the time');
+  assert.deepEqual(quotaBar(40, null, 7 * day, now), { elapsed: null, used: 60, over: false });
+  assert.deepEqual(quotaBar(40, reset, null, now), { elapsed: null, used: 60, over: false });
+  assert.equal(quotaBar(100, reset, 7 * day, reset + day).elapsed, 100, 'past the reset clamps');
+  assert.equal(fmtUsd(12.3456), '$12.35');
+  assert.equal(fmtUsd(1234.5), '$1,235');
 });

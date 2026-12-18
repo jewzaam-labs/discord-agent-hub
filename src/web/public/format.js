@@ -45,3 +45,15 @@ export function splitAnswer(text, labels) {
   }
   return { chosen, other: rest.slice(2, rest.length - 2) };
 }
+
+// Quota bar: where "now" sits in the quota window (elapsed, 0-100) and how much of the quota is used (used, 0-100). over = more used than the
+// time that has passed, i.e. on course to run out before the reset. elapsed is null when the window is not known.
+export function quotaBar(percentLeft, resetsAt, windowMs, now) {
+  const used = Math.max(0, Math.min(100, 100 - percentLeft));
+  if (!resetsAt || !windowMs) return { elapsed: null, used, over: false };
+  const elapsed = Math.max(0, Math.min(100, (1 - (resetsAt - now) / windowMs) * 100));
+  return { elapsed, used, over: used > elapsed };
+}
+export function fmtUsd(usd) {
+  return '$' + (usd >= 100 ? Math.round(usd).toLocaleString('en-US') : usd.toFixed(2));
+}

@@ -3,3 +3,10 @@ export function fmtAgo(ms: number): string;
 export function stripIcons(name: string): string;
 export function modelLine(model: string, percent: number | null): string;
 export function splitAnswer(text: string, labels: string[]): { chosen: string[]; other: string };
+export function quotaBar(
+  percentLeft: number,
+  resetsAt: number | null,
+  windowMs: number | null | undefined,
+  now: number,
+): { elapsed: number | null; used: number; over: boolean };
+export function fmtUsd(usd: number): string;

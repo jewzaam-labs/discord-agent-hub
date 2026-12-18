@@ -1,5 +1,5 @@
 // Browser board. No build step, no libraries; every piece of server data goes in through textContent.
-import { fmtCountdown, fmtAgo, modelLine, splitAnswer, stripIcons } from './format.js';
+import { fmtCountdown, fmtAgo, fmtUsd, modelLine, quotaBar, splitAnswer, stripIcons } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
@@ -225,7 +225,7 @@ function renderTop() {
   const q = state.quota;
   if (q) {
     top.append(h('div', 'sep'));
-    const use = h('div', 'chip use' + (q.percentLeft < 15 ? ' low' : ''));
+    const use = h('div', 'chip use');
     const d = h('div');
     let line = ' · ' + Math.round(q.percentLeft) + '% left';
     if (q.resetsAt) {
@@ -237,9 +237,20 @@ function renderTop() {
       });
       line += ' · resets ' + when;
     }
+    if (typeof q.costUsd === 'number') {
+      line += ' · ' + fmtUsd(q.costUsd);
+      use.title = 'Cost of the turns run through this hub in this quota window, as reported by the turns';
+    }
+    // grey = the window, green = how far into it we are, orange = quota used (red when that is ahead of the time that has passed)
+    const qb = quotaBar(q.percentLeft, q.resetsAt, q.windowMs, state.now || Date.now());
     const bar = h('div', 'bar');
-    const fill = h('i');
-    fill.style.width = Math.max(0, Math.min(100, 100 - q.percentLeft)) + '%'; // the bar shows what is used up; the text says what is left
+    if (qb.elapsed !== null) {
+      const time = h('s');
+      time.style.width = qb.elapsed + '%';
+      bar.append(time);
+    }
+    const fill = h('i', qb.over ? 'over' : '');
+    fill.style.width = qb.used + '%';
     bar.append(fill);
     d.append(h('b', '', q.label || '7-day'), document.createTextNode(line), bar);
     use.append(d);
