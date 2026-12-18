@@ -552,17 +552,17 @@ function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
-// Short labels for a thread's PRs, in the colours of the PR chips: ED (editing, yellow), RV (reviewing, blue), RDY (ready, green).
+// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips: +1 edit (yellow), +1 review (blue), +1 ready (green).
 const PR_TAGS = [
-  ['editing', 'ED', 'y', 'Editing'],
-  ['reviewing', 'RV', 'b', 'Being reviewed'],
-  ['ready', 'RDY', 'g', 'Ready for your review'],
+  ['editing', 'edit', 'y', 'Editing'],
+  ['reviewing', 'review', 'b', 'Being reviewed'],
+  ['ready', 'ready', 'g', 'Ready for your review'],
 ];
 function prTags(byThread, id) {
   const t = byThread[id];
   if (!t) return [];
   return PR_TAGS.filter(([k]) => t[k].length).map(([k, label, tone, help]) => {
-    const el = tag(label + ' ' + t[k].length, tone);
+    const el = tag('+' + t[k].length + ' ' + label, tone);
     el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n');
     return el;
   });
