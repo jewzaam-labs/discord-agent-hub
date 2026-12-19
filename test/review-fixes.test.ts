@@ -60,8 +60,8 @@ test('C3: plain http runner url only on loopback (config and client)', () => {
 
 test('I3: DEFAULT_TRANSCRIBE has no control characters', () => {
   assert.ok(DEFAULT_TRANSCRIBE.every((a) => !/[\u0000-\u001f]/.test(a)));
-  // no machine path baked in: the script sits under the configured source root
-  assert.ok(transcribeDefault('C:\\src').includes('C:/src/_claude/tools/transcribe.ps1'));
+  // the script is this repo's own wrapper, found from the repo (no machine path baked in)
+  assert.ok(transcribeDefault().some((a) => a.split(path.sep).join('/').endsWith('/scripts/transcribe.ps1')));
 });
 
 test('C5: owner-only step no longer needs USERNAME (os.userInfo)', { skip: process.platform !== 'win32' }, () => {

@@ -11,93 +11,63 @@ const part = (tag: number): Uint8Array => {
   return b;
 };
 const RID = 'rec-0001';
-// transcript = 'text<tag>' read back from byte 8 of the file
-const byTag = (calls: number[]) => async (f: string) => {
-  const tag = fs.readFileSync(f)[8]!;
-  calls.push(tag);
-  return `text${tag}`;
+// The fake transcriber receives the recording folder; the transcript lists the part tags in name order.
+const dirTags = (d: string): number[] =>
+  fs
+    .readdirSync(d)
+    .filter((f) => /^\d{4}\.webm$/.test(f))
+    .sort()
+    .map((f) => fs.readFileSync(path.join(d, f))[8]!);
+const forDir = (calls: string[]) => async (d: string) => {
+  calls.push(d);
+  return `heard ${dirTags(d).join('+')}`;
 };
 const bubble = (h: ReturnType<typeof makeHub>, id: string) => h.hub.history(id).filter((m) => m.role === 'voice');
 const recDir = (h: ReturnType<typeof makeHub>, id: string) =>
   path.join(h.settings.quarantineRoot, `hub-voice-${id}`, RID);
 
-test('voice parts: transcribed as they arrive, one bubble, finish joins in order and delivers once', async (t) => {
-  const calls: number[] = [];
-  const h = makeHub({ hub: { deps: { transcribe: byTag(calls) } } });
+test('voice parts: one transcription over the folder at finish, one bubble, delivered once', async (t) => {
+  const calls: string[] = [];
+  const h = makeHub({ hub: { deps: { transcribe: forDir(calls) } } });
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.voicePart(id, RID, 0, part(1));
-  await h.hub.voicePart(id, RID, 1, part(2));
-  await h.settle();
-  assert.deepEqual(calls, [1, 2]);
-  assert.equal(bubble(h, id).length, 1);
-  assert.deepEqual([bubble(h, id)[0]!.pending, bubble(h, id)[0]!.text], [true, '🎙 recording…']);
-  assert.equal(h.runner.sent.length, 0, 'nothing delivered before finish');
   await h.hub.voicePart(id, RID, 2, part(3));
+  await h.settle();
+  assert.deepEqual(calls, [], 'no per-part transcription');
+  assert.equal(bubble(h, id).length, 1);
+  assert.deepEqual([bubble(h, id)[0]!.pending, bubble(h, id)[0]!.text], [true, '🎙 recording… 2 parts received']);
+  assert.equal(h.runner.sent.length, 0, 'nothing delivered before finish');
   await h.hub.voiceFinish(id, RID, 3);
   await h.settle();
+  assert.equal(bubble(h, id)[0]!.text, '🎙 recording… 2 parts received', 'part 1 still missing: waits');
+  assert.deepEqual(calls, []);
+  await h.hub.voicePart(id, RID, 1, part(2));
+  await h.settle();
+  assert.deepEqual(calls, [recDir(h, id)], 'one call, with the recording folder');
   const b = bubble(h, id);
   assert.equal(b.length, 1);
-  assert.deepEqual([b[0]!.pending, b[0]!.text], [false, '🎙 text1 text2 text3']);
-  assert.deepEqual(h.runner.sent.at(-1), { key: id, text: '[voice message transcript] text1 text2 text3' });
+  assert.deepEqual([b[0]!.pending, b[0]!.text], [false, '🎙 heard 1+2+3']);
+  assert.deepEqual(h.runner.sent.at(-1), { key: id, text: '[voice message transcript] heard 1+2+3' });
   await h.hub.voiceFinish(id, RID, 3); // twice
   await h.hub.voicePart(id, RID, 1, part(2)); // late retry of an accepted part
   await h.settle();
+  assert.equal(calls.length, 1);
   assert.equal(h.runner.sent.filter((s) => s.text.startsWith('[voice')).length, 1);
   assert.equal(fs.existsSync(recDir(h, id)), false, 'audio deleted after delivery');
 });
 
-test('voice parts: parts are transcribed in order, one at a time, whatever the upload order', async (t) => {
-  let running = 0;
-  let peak = 0;
-  const order: number[] = [];
+test('voice parts: finishing twice while it runs transcribes and delivers once', async (t) => {
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
   const h = makeHub({
     hub: {
       deps: {
-        transcribe: async (f) => {
-          running++;
-          peak = Math.max(peak, running);
-          await new Promise((r) => setImmediate(r));
-          running--;
-          const tag = fs.readFileSync(f)[8]!;
-          order.push(tag);
-          return `t${tag}`;
-        },
-      },
-    },
-  });
-  t.after(h.cleanup);
-  const id = await h.thread();
-  await Promise.all([h.hub.voicePart(id, RID, 1, part(2)), h.hub.voicePart(id, RID, 0, part(1))]);
-  await h.hub.voiceFinish(id, RID, 2);
-  await h.settle();
-  assert.equal(peak, 1);
-  assert.equal(h.runner.sent.at(-1)?.text, '[voice message transcript] t1 t2', 'joined by part number, not arrival');
-});
-
-test('voice parts: finish before the parts are in waits, shows the count, then delivers', async (t) => {
-  const h = makeHub({ hub: { deps: { transcribe: byTag([]) } } });
-  t.after(h.cleanup);
-  const id = await h.thread();
-  await h.hub.voicePart(id, RID, 0, part(1));
-  await h.hub.voiceFinish(id, RID, 2);
-  await h.settle();
-  assert.equal(bubble(h, id)[0]!.text, '🎙 transcribing… 1 of 2');
-  assert.equal(h.runner.sent.length, 0);
-  await h.hub.voicePart(id, RID, 1, part(2));
-  await h.settle();
-  assert.equal(h.runner.sent.at(-1)?.text, '[voice message transcript] text1 text2');
-});
-
-test('voice parts: a part that fails twice blocks delivery, says which, keeps its audio', async (t) => {
-  let tries = 0;
-  const h = makeHub({
-    hub: {
-      deps: {
-        transcribe: async (f) => {
-          if (fs.readFileSync(f)[8] !== 2) return 'ok';
-          tries++;
-          throw new Error('transcription failed: no model');
+        transcribe: async () => {
+          calls++;
+          await gate;
+          return 'once';
         },
       },
     },
@@ -105,24 +75,50 @@ test('voice parts: a part that fails twice blocks delivery, says which, keeps it
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.voicePart(id, RID, 0, part(1));
-  await h.hub.voicePart(id, RID, 1, part(2));
-  await h.hub.voiceFinish(id, RID, 2);
+  await h.hub.voiceFinish(id, RID, 1);
+  await h.hub.voiceFinish(id, RID, 1);
+  assert.equal(bubble(h, id)[0]!.text, '🎙 transcribing…');
+  release();
   await h.settle();
-  assert.equal(tries, 2, 'retried once');
+  assert.equal(calls, 1);
+  assert.equal(h.runner.sent.filter((s) => s.text.startsWith('[voice')).length, 1);
+});
+
+test('voice parts: a failure keeps the audio, says why, and finish again retries', async (t) => {
+  let n = 0;
+  const h = makeHub({
+    hub: {
+      deps: {
+        transcribe: async () => {
+          if (++n === 1) throw new Error('transcription failed: no model');
+          return 'second try';
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voiceFinish(id, RID, 1);
+  await h.settle();
   const b = bubble(h, id)[0]!;
-  assert.equal(b.pending, false);
-  assert.match(b.text, /^🎙 ⚠ part 2 could not be transcribed: transcription failed: no model/);
+  assert.deepEqual([b.pending, b.text], [false, '🎙 ⚠ transcription failed: no model']);
   assert.equal(h.runner.sent.length, 0);
-  assert.ok(fs.existsSync(path.join(recDir(h, id), '0001.webm')), 'audio kept');
+  assert.ok(fs.existsSync(path.join(recDir(h, id), '0000.webm')), 'audio kept');
+  await h.hub.voiceFinish(id, RID, 1);
+  await h.settle();
+  assert.equal(n, 2);
+  assert.equal(bubble(h, id)[0]!.text, '🎙 second try');
+  assert.equal(h.runner.sent.at(-1)?.text, '[voice message transcript] second try');
+  assert.equal(fs.existsSync(recDir(h, id)), false);
 });
 
-test('voice parts: an empty transcript (silence) is not a failure', async (t) => {
+test('voice parts: silence is reported, not retried', async (t) => {
   const h = makeHub({
     hub: {
       deps: {
-        transcribe: async (f) => {
-          if (fs.readFileSync(f)[8] === 2) throw new Error('transcript is empty');
-          return ' hello ';
+        transcribe: async () => {
+          throw new Error('transcript is empty');
         },
       },
     },
@@ -130,35 +126,38 @@ test('voice parts: an empty transcript (silence) is not a failure', async (t) =>
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.voicePart(id, RID, 0, part(1));
-  await h.hub.voicePart(id, RID, 1, part(2));
-  await h.hub.voiceFinish(id, RID, 2);
+  await h.hub.voiceFinish(id, RID, 1);
   await h.settle();
-  assert.equal(h.runner.sent.at(-1)?.text, '[voice message transcript] hello');
+  assert.equal(bubble(h, id)[0]!.text, '🎙 ⚠ no speech recognised');
+  assert.equal(h.runner.sent.length, 0);
 });
 
-test('voice parts: a new Hub over the same folder reuses finished transcripts', async (t) => {
-  const first: number[] = [];
-  const h1 = makeHub({ hub: { deps: { transcribe: byTag(first) } } });
+test('voice parts: after a restart nothing runs by itself; the next finish resumes from the folder', async (t) => {
+  const h1 = makeHub({ hub: { deps: { transcribe: forDir([]) } } });
   const id = await h1.thread();
-  await h1.hub.voicePart(id, RID, 0, part(1));
-  await h1.settle();
   await h1.hub.stop();
-  assert.deepEqual(first, [1]);
-  const second: number[] = [];
-  const h2 = makeHub({ dir: h1.dir, hub: { deps: { transcribe: byTag(second) } } });
+  // an interrupted recording: parts and a recorded finish, no delivery
+  const dir = path.join(h1.settings.quarantineRoot, `hub-voice-${id}`, 'rec-0002');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '0000.webm'), part(7));
+  fs.writeFileSync(path.join(dir, '0001.webm'), part(8));
+  fs.writeFileSync(path.join(dir, 'finish.json'), '{"parts":2}');
+  const second: string[] = [];
+  const h2 = makeHub({ dir: h1.dir, hub: { deps: { transcribe: forDir(second) } } });
   t.after(async () => {
     await h2.cleanup();
     fs.rmSync(h1.dir, { recursive: true, force: true });
   });
-  await h2.hub.voicePart(id, RID, 1, part(2));
-  await h2.hub.voiceFinish(id, RID, 2);
   await h2.settle();
-  assert.deepEqual(second, [2], 'part 0 was not transcribed again');
-  assert.equal(h2.runner.sent.at(-1)?.text, '[voice message transcript] text1 text2');
+  assert.deepEqual(second, [], 'no transcription at startup');
+  await h2.hub.voiceFinish(id, 'rec-0002', 2);
+  await h2.settle();
+  assert.deepEqual(second, [dir]);
+  assert.equal(h2.runner.sent.at(-1)?.text, '[voice message transcript] heard 7+8');
 });
 
 test('voice parts: drop deletes the recording; stale recordings are swept; limits and validation', async (t) => {
-  const h = makeHub({ hub: { deps: { transcribe: byTag([]) } } });
+  const h = makeHub({ hub: { deps: { transcribe: forDir([]) } } });
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.voicePart(id, RID, 0, part(1));
