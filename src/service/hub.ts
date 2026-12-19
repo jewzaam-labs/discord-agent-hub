@@ -2614,6 +2614,9 @@ export class Hub implements HubApi {
     if (rec.delivered || rec.running) return; // twice: one transcription, one delivery
     rec.total = parts;
     rec.asked = true;
+    this.log.info('voice', {
+      detail: `recording finished: ${parts} parts, ${rec.parts.size} received, ${rec.bytes} bytes`,
+    }); // the parts are deleted after delivery: this is the only trace of the chunking
     fs.writeFileSync(path.join(rec.dir, 'finish.json'), JSON.stringify({ parts }), { mode: 0o600 });
     this.voiceKick(rec);
   }
