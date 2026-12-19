@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 import { run as realRun } from './review.ts';
 import type { Run } from './review.ts';
@@ -12,18 +13,18 @@ export const VOICE_RID = /^[A-Za-z0-9_-]{4,40}$/;
 export const VOICE_MAX_PARTS = 3000;
 export const VOICE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
-// Default transcriber: the conventional script under the source root ({source} is filled by transcribeDefault).
+// Default transcriber: this repo's scripts/transcribe.ps1 (wraps the owner's local-transcribe; takes a file or a folder of parts).
+const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DEFAULT_TRANSCRIBE: string[] = [
   'powershell',
   '-NoProfile',
   '-NonInteractive',
   '-File',
-  '{source}/_claude/tools/transcribe.ps1',
+  path.join(HUB_DIR, 'scripts', 'transcribe.ps1'),
   '-Path',
   '{file}',
 ];
-export const transcribeDefault = (sourceRoot: string): string[] =>
-  DEFAULT_TRANSCRIBE.map((a) => a.replace('{source}', sourceRoot.replaceAll('\\', '/')));
+export const transcribeDefault = (_sourceRoot?: string): string[] => [...DEFAULT_TRANSCRIBE];
 
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 

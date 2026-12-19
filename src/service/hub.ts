@@ -244,12 +244,10 @@ export function spawnDetached(cmd: string, args: string[]): Promise<void> {
   });
 }
 
-/** One segment of a chunked browser recording: its audio file, and its transcript once there is one. */
+/** One segment of a chunked browser recording: its audio file. */
 interface VoicePart {
   file: string;
   bytes: number;
-  text?: string;
-  err?: string;
 }
 interface VoiceRec {
   threadId: string;
@@ -257,8 +255,9 @@ interface VoiceRec {
   dir: string;
   bubble: string; // chat message id of the one bubble the recording shows
   parts: Map<number, VoicePart>;
-  queued: Set<number>;
   total: number | null; // set by finish
+  asked: boolean; // finish was called in this run and has not failed since
+  running: boolean; // the one transcription is in flight
   delivered: boolean;
   gone: boolean;
   bytes: number;
@@ -266,6 +265,7 @@ interface VoiceRec {
   shown: string;
 }
 const VOICE_STALE_MS = 6 * 3600_000;
+const VOICE_TRANSCRIBE_MS = 3_600_000;
 const partName = (n: number): string => String(n).padStart(4, '0');
 
 export class Hub implements HubApi {
@@ -311,7 +311,6 @@ export class Hub implements HubApi {
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
   private voiceRecs = new Map<string, VoiceRec>();
-  private voiceQ: Promise<void> = Promise.resolve(); // one transcription at a time per hub
   private tracked: Clock;
   private publishQueued = false;
   private msgN = 0;
@@ -2545,8 +2544,9 @@ export class Hub implements HubApi {
       dir,
       bubble: '',
       parts: new Map(),
-      queued: new Set(),
       total: null,
+      asked: false,
+      running: false,
       delivered: false,
       gone: false,
       bytes: 0,
@@ -2565,18 +2565,21 @@ export class Hub implements HubApi {
       if (!m) continue;
       const file = path.join(dir, f);
       const bytes = fs.statSync(file).size;
-      rec.parts.set(Number(m[1]), { file, bytes, text: read(`${m[1]}.txt`) });
+      rec.parts.set(Number(m[1]), { file, bytes });
       rec.bytes += bytes;
     }
-    const total = Number(read('total.txt'));
-    if (Number.isInteger(total) && total > 0) rec.total = total;
+    try {
+      const total = Number((JSON.parse(read('finish.json') ?? '{}') as { parts?: unknown }).parts);
+      if (Number.isInteger(total) && total > 0) rec.total = total; // a recorded finish; the next finish call resumes it
+    } catch {
+      // unreadable: the next finish call writes it again
+    }
     rec.bubble =
       read('bubble.txt') ||
       this.addChat({ threadId, role: 'voice', text: '🎙 recording…', pending: true, origin: 'web' }).id;
     fs.writeFileSync(path.join(dir, 'bubble.txt'), rec.bubble, { mode: 0o600 });
     this.voiceRecs.set(key, rec);
-    for (const [n, p] of rec.parts) if (p.text === undefined) this.voiceQueue(rec, n); // parts a restart interrupted
-    if (rec.total !== null) this.voiceShow(rec);
+    this.voiceShow(rec, `🎙 recording… ${rec.parts.size} parts received`, true);
     return rec;
   }
 
@@ -2588,18 +2591,15 @@ export class Hub implements HubApi {
     if (!kind) throw new VoiceError(415, 'unsupported audio');
     const rec = this.voiceRec(threadId, rid, true)!;
     rec.last = this.clock.now();
-    if (rec.delivered || rec.gone) return;
+    if (rec.delivered || rec.gone || rec.running) return; // a re-upload, or a late retry of a part already used
     const old = rec.parts.get(n);
-    if (old && old.err === undefined) return; // a re-upload of a part the hub already has
-    if (rec.bytes - (old?.bytes ?? 0) + bytes.length > media.VOICE_MAX_BYTES)
-      throw new VoiceError(413, 'recording too large');
+    if (old) return; // a re-upload of a part the hub already has
+    if (rec.bytes + bytes.length > media.VOICE_MAX_BYTES) throw new VoiceError(413, 'recording too large');
     const file = path.join(rec.dir, `${partName(n)}.${kind}`);
-    if (old && old.file !== file) fs.rmSync(old.file, { force: true });
     fs.writeFileSync(file, bytes, { mode: 0o600 });
-    rec.bytes += bytes.length - (old?.bytes ?? 0);
+    rec.bytes += bytes.length;
     rec.parts.set(n, { file, bytes: bytes.length });
-    this.voiceQueue(rec, n);
-    this.voiceShow(rec);
+    this.voiceKick(rec);
   }
 
   async voiceFinish(threadId: string, rid: string, parts: number): Promise<void> {
@@ -2609,10 +2609,11 @@ export class Hub implements HubApi {
     const rec = this.voiceRec(threadId, rid, false);
     if (!rec || rec.gone) throw new VoiceError(404, 'unknown recording');
     rec.last = this.clock.now();
-    if (rec.delivered) return;
+    if (rec.delivered || rec.running) return; // twice: one transcription, one delivery
     rec.total = parts;
-    fs.writeFileSync(path.join(rec.dir, 'total.txt'), String(parts), { mode: 0o600 });
-    this.voiceShow(rec);
+    rec.asked = true;
+    fs.writeFileSync(path.join(rec.dir, 'finish.json'), JSON.stringify({ parts }), { mode: 0o600 });
+    this.voiceKick(rec);
   }
 
   async voiceDrop(threadId: string, rid: string): Promise<void> {
@@ -2636,75 +2637,56 @@ export class Hub implements HubApi {
     }
   }
 
-  private voiceQueue(rec: VoiceRec, n: number): void {
-    if (rec.queued.has(n)) return;
-    rec.queued.add(n);
-    this.voiceQ = this.voiceQ.then(() => this.voiceTranscribe(rec, n));
-    this.track(this.voiceQ);
+  private voiceShow(rec: VoiceRec, text: string, pending: boolean): void {
+    if (rec.delivered || rec.gone || rec.shown === `${pending}${text}`) return;
+    rec.shown = `${pending}${text}`;
+    this.updateChat(rec.threadId, rec.bubble, { pending, text });
   }
 
-  /** Never rejects. A part that fails twice is recorded as failed; its audio stays on disk. */
-  private async voiceTranscribe(rec: VoiceRec, n: number): Promise<void> {
-    const p = rec.parts.get(n);
-    if (!p || rec.gone || p.text !== undefined) return;
-    const run =
-      this.deps.transcribe ?? ((f: string) => media.transcribe(f, { command: this.settings.transcribeCommand }));
-    let err = '';
-    for (let i = 0; i < 2 && !rec.gone; i++) {
-      try {
-        // a silent part is not a failure
-        const text = await run(p.file).catch((e: unknown) => {
-          if (short(e) === 'transcript is empty') return '';
-          throw e;
-        });
-        if (rec.gone) return;
-        p.text = text;
-        p.err = undefined;
-        fs.writeFileSync(p.file.replace(/\.\w+$/, '.txt'), text, { mode: 0o600 });
-        break;
-      } catch (e) {
-        err = short(e);
-        this.log.error('voice', { detail: full(e) });
-      }
-    }
-    rec.queued.delete(n);
-    if (rec.gone) return;
-    if (p.text === undefined) p.err = err || 'cancelled';
-    this.voiceShow(rec);
-  }
-
-  /** Keeps the one bubble current and delivers the joined transcript once every part has one. */
-  private voiceShow(rec: VoiceRec): void {
-    if (rec.delivered || rec.gone) return;
-    const show = (text: string, pending: boolean): void => {
-      if (rec.shown === `${pending}${text}`) return;
-      rec.shown = `${pending}${text}`;
-      this.updateChat(rec.threadId, rec.bubble, { pending, text });
-    };
+  /** Once finish is in and parts 0..N-1 are all on disk, transcribes the whole recording in ONE call (the folder), then delivers. */
+  private voiceKick(rec: VoiceRec): void {
+    if (rec.delivered || rec.gone || rec.running) return;
     const total = rec.total;
-    if (total === null) return show('🎙 recording…', true);
-    const texts: string[] = [];
-    for (let i = 0; i < total; i++) {
-      const p = rec.parts.get(i);
-      if (p?.err !== undefined && p.text === undefined)
-        return show(`🎙 ⚠ part ${i + 1} could not be transcribed: ${p.err}`, false);
-      if (p?.text !== undefined) texts.push(p.text);
-    }
-    if (texts.length < total) return show(`🎙 transcribing… ${texts.length} of ${total}`, true);
-    rec.delivered = true;
-    this.voiceRm(rec.dir);
-    const transcript = texts
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .join(' ');
-    if (!transcript) return show('🎙 ⚠ no speech recognised', false);
-    show(`🎙 ${transcript}`, false);
+    if (!rec.asked || total === null || [...Array(total).keys()].some((i) => !rec.parts.has(i)))
+      return this.voiceShow(rec, `🎙 recording… ${rec.parts.size} parts received`, true);
+    rec.running = true;
+    this.voiceShow(rec, '🎙 transcribing…', true);
     this.track(
-      this.handle(
-        { threadId: rec.threadId, text: `[voice message transcript] ${transcript}`, origin: 'web' },
-        false,
-      ).catch((e) => this.log.error('voice', { detail: full(e) })),
+      (async () => {
+        try {
+          const run =
+            this.deps.transcribe ??
+            ((f: string) =>
+              media.transcribe(f, { command: this.settings.transcribeCommand, timeoutMs: VOICE_TRANSCRIBE_MS }));
+          let transcript = '';
+          try {
+            transcript = (await run(rec.dir)).trim();
+          } catch (e) {
+            if (short(e) !== 'transcript is empty') throw e;
+          }
+          if (rec.gone) return;
+          rec.delivered = true;
+          this.voiceRm(rec.dir);
+          if (!transcript) return this.voiceFinal(rec, '🎙 ⚠ no speech recognised');
+          this.voiceFinal(rec, `🎙 ${transcript}`);
+          await this.handle(
+            { threadId: rec.threadId, text: `[voice message transcript] ${transcript}`, origin: 'web' },
+            false,
+          );
+        } catch (e) {
+          this.log.error('voice', { detail: full(e) });
+          if (rec.gone || rec.delivered) return;
+          rec.asked = false; // the audio stays; the next finish call retries
+          this.voiceShow(rec, `🎙 ⚠ ${short(e)}`, false);
+        } finally {
+          rec.running = false;
+        }
+      })(),
     );
+  }
+
+  private voiceFinal(rec: VoiceRec, text: string): void {
+    this.updateChat(rec.threadId, rec.bubble, { pending: false, text });
   }
 
   /** Recordings nobody finished for 6 hours are deleted; so are folders an earlier hub run left behind. */
