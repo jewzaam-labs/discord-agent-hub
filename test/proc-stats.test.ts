@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProcSampler, parseProcs, rollUp } from '../src/util/proc-stats.ts';
+import { ProcSampler, ownerOf, parseProcs, rollUp } from '../src/util/proc-stats.ts';
 import type { Owners, ProcRow } from '../src/util/proc-stats.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -173,4 +173,19 @@ test('parseProcs: a broken sweep is reported without any of its output', () => {
     [1],
   );
   assert.equal(parseProcs(JSON.stringify({ p: 7, pp: 0, n: 'x.exe', c: null, m: 1, t: 2 }))[0]!.cmd, '');
+});
+
+test('ownerOf: a session started by the runner host (id only in the host config file name) belongs to its thread, not the hub', () => {
+  const host = {
+    pid: 5,
+    ppid: 1,
+    name: 'node.exe',
+    cmd: 'node C:\\src\\discord-agent-runner\\src\\host.ts C:\\state\\hosts\\' + SID + '.baf9b79cb54de4fc.cfg.json',
+    mem: 0,
+    cpuTime: 0,
+  };
+  const claude = { pid: 6, ppid: 5, name: 'claude.exe', cmd: 'claude -p --model opus', mem: 0, cpuTime: 0 };
+  const by = new Map([host, claude].map((p) => [p.pid, p]));
+  const owners = { sessions: new Map([[SID, 'thread-1']]), reviews: new Map() };
+  assert.deepEqual(ownerOf(claude, by, owners, 999), { kind: 'thread', threadId: 'thread-1' });
 });
