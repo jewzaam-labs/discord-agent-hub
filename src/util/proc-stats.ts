@@ -4,6 +4,8 @@
 // decide ownership and never leave this module: the board gets names and numbers.
 import { execFile } from 'node:child_process';
 import os from 'node:os';
+import { cpuPercent, readCpu } from './host-stats.ts';
+import type { CpuTimes } from './host-stats.ts';
 
 export interface ProcRow {
   pid: number;
@@ -72,6 +74,7 @@ export function rollUp(
   cores: number,
   selfPid: number,
   now: number,
+  hostCpu: number | null = null, // percent of the whole machine over the same window, from the OS counters
 ): HostProcs {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const acc = new Map<string, Consumer>();
@@ -94,10 +97,19 @@ export function rollUp(
       c.cpu += ((p.cpuTime - before) / 1e4 / elapsedMs / cores) * 100; // 100 ns units -> ms
     c.memMb += p.mem / 1_048_576;
   }
+  // What the processes seen at both readings cannot explain (processes that started and ended between them, the kernel's own time) is the gap
+  // between the machine's total and the sum of the listed consumers: shown as one row so the list adds up to the number above it.
+  const seen = [...acc.values()].reduce((a, c) => a + c.cpu, 0);
+  const gap = hostCpu === null ? 0 : hostCpu - seen;
   const all = [...acc.values()].map((c) => ({ ...c, cpu: Math.round(c.cpu * 10) / 10, memMb: Math.round(c.memMb) }));
   return {
     t: now,
-    cpu: all
+    cpu: [
+      ...all,
+      ...(gap >= MIN_CPU
+        ? [{ kind: 'system' as const, label: 'Short-lived processes', cpu: Math.round(gap * 10) / 10, memMb: 0 }]
+        : []),
+    ]
       .filter((c) => c.cpu >= MIN_CPU)
       .sort((a, b) => b.cpu - a.cpu)
       .slice(0, TOP),
@@ -155,6 +167,7 @@ export interface SamplerOptions {
   cores?: number;
   selfPid?: number;
   ttlMs?: number; // a result younger than this is shared by every caller
+  cpuTimes?: () => CpuTimes; // the machine's CPU counters (tests)
   gapMs?: number; // between the two readings when there is no recent one to compare with
 }
 
@@ -167,8 +180,9 @@ export class ProcSampler {
   private readonly selfPid: number;
   private readonly ttlMs: number;
   private readonly gapMs: number;
+  private readonly cpuTimes: () => CpuTimes;
   private last: { at: number; result: HostProcs } | null = null;
-  private prev: { at: number; cpu: Map<number, number> } | null = null;
+  private prev: { at: number; cpu: Map<number, number>; host: CpuTimes } | null = null;
   private inflight: Promise<HostProcs> | null = null;
 
   constructor(o: SamplerOptions = {}) {
@@ -179,6 +193,7 @@ export class ProcSampler {
     this.selfPid = o.selfPid ?? process.pid;
     this.ttlMs = o.ttlMs ?? 15_000;
     this.gapMs = o.gapMs ?? 2000;
+    this.cpuTimes = o.cpuTimes ?? readCpu;
   }
 
   sample(owners: () => Owners): Promise<HostProcs> {
@@ -192,13 +207,23 @@ export class ProcSampler {
     let basis = this.prev && this.now() - this.prev.at < 60_000 ? this.prev : null;
     if (!basis) {
       const a = await this.list();
-      basis = { at: this.now(), cpu: cpuOf(a) };
+      basis = { at: this.now(), cpu: cpuOf(a), host: this.cpuTimes() };
       await this.wait(this.gapMs);
     }
     const rows = await this.list();
     const at = this.now();
-    const result = rollUp(basis.cpu, rows, owners(), at - basis.at, this.cores, this.selfPid, at);
-    this.prev = { at, cpu: cpuOf(rows) };
+    const host = this.cpuTimes();
+    const result = rollUp(
+      basis.cpu,
+      rows,
+      owners(),
+      at - basis.at,
+      this.cores,
+      this.selfPid,
+      at,
+      cpuPercent(basis.host, host),
+    );
+    this.prev = { at, cpu: cpuOf(rows), host };
     this.last = { at, result };
     return result;
   }
