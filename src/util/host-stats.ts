@@ -25,7 +25,7 @@ export function cpuPercent(prev: CpuTimes, cur: CpuTimes): number {
 }
 
 export interface HostStats {
-  cpu: number; // percent of all cores since the previous reading
+  cpu: number | null; // percent of all cores over the last ~5 s; null until the first window has been read (the first seconds after a start)
   mem: number; // percent of physical memory in use
 }
 
@@ -49,5 +49,5 @@ export function hostStats(now = Date.now(), read = readCpu): HostStats {
   if (last && now - last.at > 2 * WINDOW_MS) sample(now, read); // the timer is not running (tests) or stalled
   return last
     ? { cpu: last.cpu, mem: last.mem }
-    : { cpu: 0, mem: Math.round((100 * (os.totalmem() - os.freemem())) / os.totalmem()) };
+    : { cpu: null, mem: Math.round((100 * (os.totalmem() - os.freemem())) / os.totalmem()) };
 }

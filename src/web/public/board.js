@@ -186,6 +186,7 @@ async function pollHost() {
   if (r.ok && r.data) {
     hostStat = r.data;
     renderHost();
+    if (r.data.cpu === null) setTimeout(pollHost, 6000); // no CPU reading yet (the hub has just started): ask again soon, not in 30 s
   }
 }
 async function loadProcs() {
@@ -238,7 +239,7 @@ function renderHost() {
     ['mem', 'MEM', hostStat.mem],
   ]) {
     const c = h('div', 'hc' + (pop === key ? ' open' : ''));
-    c.append(h('small', '', label), h('b', '', val + '%'));
+    c.append(h('small', '', label), h('b', '', val === null ? '…' : val + '%'));
     on(c, 'click', (e) => {
       e.stopPropagation();
       togglePop(key);
