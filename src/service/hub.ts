@@ -2556,7 +2556,8 @@ export class Hub implements HubApi {
     const read = (name: string): string | undefined => {
       try {
         return fs.readFileSync(path.join(dir, name), 'utf8');
-      } catch {
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.logOnce('voice recording file', full(e), name); // a missing file is normal here
         return undefined;
       }
     };
@@ -2698,18 +2699,32 @@ export class Hub implements HubApi {
       else this.voiceEnd(rec, '🎙 ⚠ recording abandoned');
     }
     const live = new Set([...this.voiceRecs.values()].map((r) => r.dir));
+    let top: string[] = [];
     try {
-      for (const d of fs.readdirSync(this.settings.quarantineRoot)) {
-        if (!d.startsWith('hub-voice-')) continue;
-        const base = path.join(this.settings.quarantineRoot, d);
-        for (const e of fs.readdirSync(base, { withFileTypes: true })) {
-          const dir = path.join(base, e.name);
+      top = fs.readdirSync(this.settings.quarantineRoot);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.logOnce('voice sweep', full(e)); // no quarantine folder yet is normal; anything else is not
+      return;
+    }
+    for (const d of top) {
+      if (!d.startsWith('hub-voice-')) continue;
+      const base = path.join(this.settings.quarantineRoot, d);
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(base, { withFileTypes: true });
+      } catch (e) {
+        this.logOnce('voice sweep', full(e), d);
+        continue; // one unreadable folder must not stop the sweep of the others
+      }
+      for (const e of entries) {
+        const dir = path.join(base, e.name);
+        try {
           if (e.isDirectory() && !live.has(dir) && Date.now() - fs.statSync(dir).mtimeMs > VOICE_STALE_MS)
             this.voiceRm(dir);
+        } catch (err) {
+          this.logOnce('voice sweep', full(err), e.name);
         }
       }
-    } catch {
-      // no quarantine folder yet
     }
   }
 
