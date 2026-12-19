@@ -80,3 +80,10 @@ export function foldApproved(cards) {
       : c,
   );
 }
+
+export const fmtMb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';
+/** File extension for a recording's mime type. */
+export function recExt(mime) {
+  const m = String(mime || '').toLowerCase();
+  return m.includes('mp4') ? '.m4a' : m.includes('ogg') ? '.ogg' : '.webm';
+}

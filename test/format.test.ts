@@ -9,6 +9,8 @@ import {
   quotaBar,
   splitAnswer,
   stripIcons,
+  recExt,
+  fmtMb,
 } from '../src/web/public/format.js';
 test('fmtCountdown matches the mock', () => {
   assert.deepEqual(fmtCountdown(97445), ['1d', '3h']);
@@ -96,4 +98,12 @@ test('foldApproved: an approved PR is a Ready card labelled approved, with the b
       ['a#3', 'ready', 'automated-review', 'g'],
     ],
   );
+});
+
+test('voice recording helpers', () => {
+  assert.equal(recExt('audio/mp4;codecs=mp4a.40.2'), '.m4a');
+  assert.equal(recExt('audio/ogg;codecs=opus'), '.ogg');
+  assert.equal(recExt('audio/webm;codecs=opus'), '.webm');
+  assert.equal(recExt(''), '.webm');
+  assert.equal(fmtMb(1572864), '1.5 MB');
 });

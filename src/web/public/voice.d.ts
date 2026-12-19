@@ -1,0 +1,13 @@
+export const CUT: { level: number; silenceMs: number; minChunkMs: number; maxChunkMs: number };
+export const RETRY_MS: number[];
+export function makeCutter(cfg?: typeof CUT): {
+  reset(): void;
+  step(level: number, audioMs: number, now: number): boolean;
+};
+export function retryable(status: number): boolean;
+export function voiceUrl(
+  kind: 'part' | 'finish' | 'drop',
+  threadId: string,
+  rid: string,
+  extra?: Record<string, string>,
+): string;

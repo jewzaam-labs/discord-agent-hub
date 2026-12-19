@@ -9,10 +9,14 @@ import {
   quotaBar,
   splitAnswer,
   stripIcons,
+  recExt,
+  fmtMb,
 } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
+import { putPart, dropPart, listRecordings, dropRecording } from './recstore.js';
+import { RETRY_MS, makeCutter, retryable, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
@@ -1490,7 +1494,9 @@ function fmtClock(ms) {
   const s = Math.floor(ms / 1000);
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
-const recMs = () => rec.acc + (rec.paused ? 0 : Date.now() - rec.since);
+const msOf = (r) => r.acc + (r.paused ? 0 : Date.now() - r.since);
+const recMs = () => msOf(rec);
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 let startingRec = false; // a start is in flight (the permission prompt can take a while): ignore further clicks
 async function onMic() {
   if (rec) return rec.uploading ? undefined : stopRec();
@@ -1508,28 +1514,20 @@ async function onMic() {
     localMsg(sel, 'Microphone unavailable: ' + (e && e.name ? e.name : e));
     return;
   }
-  let mr, ctx, an;
-  try {
-    const mime = MIMES.find((m) => MediaRecorder.isTypeSupported(m));
-    mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    ctx = new AudioContext();
-    an = ctx.createAnalyser();
-    an.fftSize = 256;
-    ctx.createMediaStreamSource(stream).connect(an);
-  } catch (e) {
-    stream.getTracks().forEach((t) => t.stop()); // do not leave the microphone open
-    if (ctx) ctx.close().catch(() => {});
-    startingRec = false;
-    localMsg(sel, 'Recording could not start: ' + (e && e.name ? e.name : e));
-    return;
-  }
+  let ctx, an;
   const r = {
     tid: sel,
-    mr,
     stream,
-    ctx,
-    an,
-    chunks: [],
+    mime: MIMES.find((m) => MediaRecorder.isTypeSupported(m)),
+    rid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    mr: null, // the recorder of the current segment
+    seg: null,
+    count: 0, // parts so far: every finished segment is one file, uploaded as it ends
+    up: Promise.resolve(), // keep + upload of the parts, in order
+    mem: new Map(), // parts the hub has not accepted yet (kept in memory too, in case the device refuses to store them)
+    unsent: new Set(),
+    warned: false,
+    cut: makeCutter(),
     acc: 0,
     since: Date.now(),
     paused: false,
@@ -1537,14 +1535,122 @@ async function onMic() {
     uploading: false,
     level: new Array(60).fill(0),
   };
+  try {
+    ctx = new AudioContext();
+    an = ctx.createAnalyser();
+    an.fftSize = 256;
+    ctx.createMediaStreamSource(stream).connect(an);
+    r.ctx = ctx;
+    r.an = an;
+    startSegment(r);
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop()); // do not leave the microphone open
+    if (ctx) ctx.close().catch(() => {});
+    startingRec = false;
+    localMsg(sel, 'Recording could not start: ' + (e && e.name ? e.name : e));
+    return;
+  }
   rec = r;
   startingRec = false;
-  mr.ondataavailable = (e) => e.data.size && r.chunks.push(e.data);
-  mr.onstop = () => onRecStop(r);
-  mr.start(1000);
   r.timer = setInterval(tickRec, 80);
   ui.mic.classList.add('hot');
   renderRec();
+}
+// One segment = one MediaRecorder run on the shared stream, so every uploaded file is complete and decodable on its own.
+function startSegment(r) {
+  const mr = new MediaRecorder(r.stream, r.mime ? { mimeType: r.mime } : undefined);
+  const seg = { mr, chunks: [], t0: msOf(r) };
+  mr.ondataavailable = (e) => e.data.size && seg.chunks.push(e.data);
+  mr.onstop = () => onSegStop(r, seg);
+  mr.start();
+  r.mr = mr;
+  r.seg = seg;
+  r.cut.reset();
+}
+// The new segment starts before the old one stops, so no sound falls in a gap.
+function cutSegment(r) {
+  const old = r.mr;
+  try {
+    startSegment(r);
+  } catch {
+    r.cut.reset(); // keep recording in the current segment; try again after the next silence
+    return;
+  }
+  old.stop();
+}
+function onSegStop(r, seg) {
+  if (!r.discard) {
+    const mime = seg.mr.mimeType || (seg.chunks[0] && seg.chunks[0].type) || r.mime || 'audio/webm';
+    const blob = new Blob(seg.chunks, { type: mime });
+    if (blob.size) {
+      const part = { n: r.count++, mime, blob }; // numbered here, so an empty segment leaves no hole
+      r.mem.set(part.n, part);
+      r.up = r.up.then(() => keepAndSend(r, part));
+    }
+  }
+  if (seg === r.seg) endRec(r); // the last segment: Done or Cancel was pressed
+}
+// Kept on this device first, then sent; the stored copy goes only when the hub answered 2xx for it.
+async function keepAndSend(r, part) {
+  if (r.discard) return;
+  try {
+    await putPart(r.rid, r.tid, part.mime, part.n, part.blob);
+  } catch {
+    if (!r.warned) {
+      r.warned = true;
+      localMsg(r.tid, 'This device cannot keep the recording while you speak; it stays in memory until it is sent.');
+    }
+  }
+  const err = await uploadPart(r.tid, r.rid, part);
+  if (err) {
+    r.unsent.add(part.n);
+    if (rec === r) renderRec();
+  } else r.mem.delete(part.n);
+}
+// POST with retries (1 s, 3 s, 10 s) while the hub or the network is at fault; '' when the hub accepted it, else the reason.
+async function postRetry(url, o = {}) {
+  let err = '';
+  for (let i = 0; i <= RETRY_MS.length; i++) {
+    if (i) await sleepMs(RETRY_MS[i - 1]);
+    const res = await api(url, { method: 'POST', ...o });
+    if (res.ok) return '';
+    err = errText(res);
+    if (!retryable(res.status)) break;
+  }
+  return err;
+}
+async function uploadPart(tid, rid, p) {
+  const err = await postRetry(voiceUrl('part', tid, rid, { n: String(p.n), mime: p.mime }), {
+    raw: p.blob,
+    type: p.mime,
+  });
+  if (!err) await dropPart(rid, p.n).catch(() => {});
+  return err;
+}
+async function finishCall(tid, rid, count) {
+  const err = await postRetry(voiceUrl('finish', tid, rid, { parts: String(count) }));
+  if (!err) await dropRecording(rid).catch(() => {});
+  return err;
+}
+async function endRec(r) {
+  clearInterval(r.timer);
+  r.stream.getTracks().forEach((t) => t.stop());
+  r.ctx.close().catch(() => {});
+  ui.mic.classList.remove('hot');
+  await r.up;
+  let err = '';
+  if (r.discard) {
+    await dropRecording(r.rid).catch(() => {});
+    if (r.count) postRetry(voiceUrl('drop', r.tid, r.rid)).catch(() => {}); // best effort
+  } else if (!r.count) err = 'empty recording';
+  else if (r.unsent.size) err = r.unsent.size + ' of ' + r.count + ' parts could not be sent';
+  else err = await finishCall(r.tid, r.rid, r.count);
+  if (rec === r) rec = null;
+  renderRec();
+  if (err && !r.discard) {
+    localMsg(r.tid, 'Voice message not sent: ' + err + '. The recording is kept on this device.');
+    showRecovery({ rid: r.rid, tid: r.tid, t: Date.now(), count: r.count, parts: [...r.mem.values()] });
+  }
 }
 function tickRec() {
   if (!rec || !rec.ui) return;
@@ -1556,6 +1662,7 @@ function tickRec() {
     rec.level.push(max / 128);
     rec.level.shift();
     rec.ui.bars.forEach((b, i) => (b.style.height = 6 + Math.min(1, rec.level[i] * 3) * 20 + 'px'));
+    if (!rec.uploading && rec.cut.step(max / 128, recMs() - rec.seg.t0, Date.now())) cutSegment(rec);
   }
   rec.ui.tm.textContent = fmtClock(recMs());
 }
@@ -1573,6 +1680,7 @@ function renderRec() {
   wave.append(...bars);
   bar.append(ind, tm, wave);
   rec.ui = { tm, bars };
+  if (rec.unsent.size) bar.append(h('span', 'st', '⚠ ' + rec.unsent.size + ' unsent'));
   if (rec.uploading) {
     bar.append(h('span', 'st', 'uploading…'));
   } else {
@@ -1590,6 +1698,7 @@ function togglePause() {
     rec.mr.resume();
     rec.since = Date.now();
     rec.paused = false;
+    rec.cut.reset();
   } else {
     rec.acc = recMs();
     rec.mr.pause();
@@ -1627,6 +1736,8 @@ function askDiscard() {
       close();
       if (!rec) return;
       rec.discard = true;
+      rec.uploading = true;
+      renderRec();
       if (rec.mr.state !== 'inactive') rec.mr.stop();
     }),
   );
@@ -1635,28 +1746,94 @@ function askDiscard() {
   wrap.append(box);
   m.replaceChildren(wrap);
 }
-async function onRecStop(r) {
-  clearInterval(r.timer);
-  r.stream.getTracks().forEach((t) => t.stop());
-  r.ctx.close().catch(() => {});
-  ui.mic.classList.remove('hot');
-  let err = '';
-  if (!r.discard) {
-    const mime = r.mr.mimeType || (r.chunks[0] && r.chunks[0].type) || 'audio/webm';
-    const blob = new Blob(r.chunks, { type: mime });
-    if (!blob.size) err = 'empty recording';
-    else {
-      const res = await api('/api/voice?threadId=' + encodeURIComponent(r.tid) + '&mime=' + encodeURIComponent(mime), {
-        method: 'POST',
-        raw: blob,
-        type: mime,
-      });
-      if (!res.ok) err = errText(res);
-    }
+// Upload the missing parts, then finish: '' when the hub has the whole recording, else the reason.
+async function sendRecording(k) {
+  for (const p of k.parts) {
+    const err = await uploadPart(k.tid, k.rid, p);
+    if (err) return err;
   }
-  if (rec === r) rec = null;
-  renderRec();
-  if (err) localMsg(r.tid, 'Voice message failed: ' + err);
+  return finishCall(k.tid, k.rid, k.count);
+}
+// Offer the oldest kept recording (a failed upload, a closed tab or a crash); repeats until none is left.
+async function recoverRecordings() {
+  if (rec || startingRec) return;
+  let list;
+  try {
+    list = await listRecordings();
+  } catch {
+    return;
+  }
+  if (list.length) showRecovery(list[0]);
+}
+// k = { rid, tid, t, count, parts: [{ n, mime, blob }] }: the parts the hub has not accepted yet
+function showRecovery(k) {
+  const m = $('modal');
+  const close = () => m.replaceChildren();
+  const next = () => {
+    close();
+    recoverRecordings();
+  };
+  const note = h('span', 'mut');
+  const bytes = k.parts.reduce((a, p) => a + p.blob.size, 0);
+  const p = h('p');
+  p.append(
+    h('b', '', 'Unsent voice message'),
+    h('br'),
+    h(
+      'span',
+      'mut',
+      k.parts.length +
+        ' of ' +
+        k.count +
+        ' parts not sent (' +
+        fmtMb(bytes) +
+        '), recorded ' +
+        new Date(k.t).toLocaleString() +
+        ', thread ' +
+        threadName(k.tid),
+    ),
+    h('br'),
+    note,
+  );
+  const r = h('div', 'r');
+  const send = on(h('button', 'btn', 'Send'), 'click', async () => {
+    send.disabled = true;
+    note.textContent = 'Sending…';
+    const err = await sendRecording(k);
+    send.disabled = false;
+    if (err) note.textContent = 'Not sent: ' + err + '. The recording is kept.';
+    else next();
+  });
+  r.append(send);
+  if (k.parts.length)
+    r.append(
+      on(h('button', 'btn', 'Save as file'), 'click', () => {
+        // one file per part: each is a complete recording of its own
+        const stamp = new Date(k.t).toISOString().replace(/[:.]/g, '-');
+        k.parts.forEach((q, i) =>
+          setTimeout(() => {
+            const a = h('a');
+            a.href = URL.createObjectURL(q.blob);
+            a.download = 'voice-' + stamp + '-part' + String(q.n + 1).padStart(3, '0') + recExt(q.mime);
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+          }, i * 400),
+        );
+      }),
+    );
+  r.append(
+    on(h('button', 'btn', 'Later'), 'click', close),
+    twoClick(h('button', 'btn dng', 'Discard'), 'Click again to discard for good', async () => {
+      await dropRecording(k.rid).catch(() => {});
+      postRetry(voiceUrl('drop', k.tid, k.rid)).catch(() => {}); // best effort: the hub frees what it holds
+      next();
+    }),
+  );
+  const box = h('div');
+  box.append(p, r);
+  const wrap = h('div', 'modal');
+  wrap.append(box);
+  m.replaceChildren(wrap);
 }
 
 // ---------- new thread and profile menu ----------
@@ -1925,6 +2102,7 @@ async function start() {
   await loadState();
   connect();
   loadChat(sel);
+  recoverRecordings();
 }
 (async () => {
   const me = await api('/api/me');

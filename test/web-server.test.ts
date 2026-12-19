@@ -46,6 +46,12 @@ const hub: HubApi = {
     if (calls.filter((c) => c.startsWith('voice:')).length >= 6) throw new VoiceError(429, 'too many voice messages');
     calls.push(`voice:${t}:${b.length}`);
   },
+  voicePart: async (t, rid, n, b) => {
+    if (Buffer.from(b).toString().startsWith('not')) throw new VoiceError(415, 'unsupported audio');
+    calls.push(`part:${t}:${rid}:${n}:${b.length}`);
+  },
+  voiceFinish: async (t, rid, parts) => void calls.push(`finish:${t}:${rid}:${parts}`),
+  voiceDrop: async (t, rid) => void calls.push(`drop:${t}:${rid}`),
   saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
@@ -398,6 +404,35 @@ test('voice: sniffed container, 415 for non-audio, 25 MiB cap, 6 per 10 minutes 
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 200);
   assert.equal((await post('/api/voice?threadId=t1', webm, own)).status, 429); // 7th
+});
+
+test('voice parts: auth, origin, validation, 404 thread, 413 per part, finish 202, drop', async () => {
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)]);
+  const own = session;
+  const q = (p: string, extra = '') => `/api/voice/${p}?threadId=t1&rid=abcd1234${extra}`;
+  assert.equal((await call('POST', q('part', '&n=0'), { body: webm })).status, 401);
+  assert.equal(
+    (await call('POST', q('part', '&n=0'), { cookie: own, origin: 'http://evil.example', body: webm })).status,
+    403,
+  );
+  assert.equal((await post('/api/voice/part?threadId=nope&rid=abcd1234&n=0', webm, own)).status, 404);
+  assert.equal((await post('/api/voice/part?threadId=t1&rid=a&n=0', webm, own)).status, 400); // rid too short
+  assert.equal((await post('/api/voice/part?threadId=t1&rid=ab/../cd&n=0', webm, own)).status, 400);
+  assert.equal((await post(q('part', '&n=3000x'), webm, own)).status, 400);
+  assert.equal((await post(q('part'), webm, own)).status, 400); // no n
+  assert.equal((await post(q('part', '&n=0'), Buffer.alloc(0), own)).status, 400);
+  assert.equal((await post(q('part', '&n=0'), Buffer.from('not audio'), own)).status, 415);
+  assert.equal((await post(q('part', '&n=0&mime=audio/webm'), webm, own)).status, 200);
+  assert.equal(calls.at(-1), 'part:t1:abcd1234:0:104');
+  const over = await post(q('part', '&n=1'), Buffer.alloc(25 * 1024 * 1024 + 1), own);
+  assert.equal(over.status, 413);
+  assert.match(over.body, /limit 25 MB/);
+  assert.equal((await post(q('finish'), '', own)).status, 400); // no parts
+  const fin = await post(q('finish', '&parts=2'), '', own);
+  assert.equal(fin.status, 202);
+  assert.equal(calls.at(-1), 'finish:t1:abcd1234:2');
+  assert.equal((await post(q('drop'), '', own)).status, 200);
+  assert.equal(calls.at(-1), 'drop:t1:abcd1234');
 });
 
 test('SSE: current state first, then hub events; cleans up on close', async () => {
