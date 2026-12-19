@@ -355,6 +355,10 @@ function renderTop() {
     d.append(h('b', '', q.label || '7-day'), document.createTextNode(line), bar);
     use.append(d);
     top.append(use);
+    // phones: the top row is hidden in the chat view, so the list footer carries a slim copy (label and bar only)
+    const mq = use.cloneNode(true);
+    mq.firstChild.removeChild(mq.firstChild.childNodes[1]);
+    $('mq').replaceChildren(mq);
   }
   renderHost(); // it follows the open popover
   top.append(hostEl); // persistent: renderTop rebuilds everything else

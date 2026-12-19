@@ -1465,3 +1465,30 @@ button:disabled {
     width: calc(100vw - 24px);
   }
 }
+
+#mq {
+  display: none;
+}
+@media (max-width: 760px) {
+  #prof {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #me {
+    width: auto;
+    flex: none;
+  }
+  #mq {
+    display: block;
+    flex: 1;
+    min-width: 0;
+  }
+  #mq .use {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+}
