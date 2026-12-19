@@ -6,7 +6,7 @@ import { validateSettings } from './public/settings.js';
 import { hostStats } from '../util/host-stats.ts';
 import { VoiceError } from '../service/types.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
-import { RateLimit, MAX_AUDIO_BYTES } from '../service/media.ts';
+import { RateLimit, MAX_AUDIO_BYTES, VOICE_RID } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { Auth, REQUEST_TTL } from './auth.ts';
 import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
@@ -53,6 +53,8 @@ const STATIC: Record<string, [string, string]> = {
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
+  '/recstore.js': ['recstore.js', 'text/javascript; charset=utf-8'],
+  '/voice.js': ['voice.js', 'text/javascript; charset=utf-8'],
 };
 
 const ID = /^[\w-]{1,64}$/;
@@ -322,12 +324,46 @@ data: ${JSON.stringify(e.prefs)}
     }
     if (method !== 'POST') throw new HttpError(404, 'not found');
 
+    if (p === '/api/voice/part' || p === '/api/voice/finish' || p === '/api/voice/drop') {
+      const threadId = await requireThread(url.searchParams.get('threadId'));
+      const rid = url.searchParams.get('rid') ?? '';
+      if (!VOICE_RID.test(rid)) throw new HttpError(400, 'invalid recording id');
+      const num = (k: string): number => {
+        const v = url.searchParams.get(k) ?? '';
+        if (!/^\d{1,4}$/.test(v)) throw new HttpError(400, 'invalid ' + k);
+        return Number(v);
+      };
+      try {
+        if (p === '/api/voice/part') {
+          const n = num('n');
+          const body = await readBody(req, MAX_AUDIO_BYTES).catch((e) => {
+            throw e instanceof HttpError && e.status === 413 ? new HttpError(413, 'audio too large (limit 25 MB)') : e;
+          });
+          if (body.length === 0) throw new HttpError(400, 'empty body');
+          await hub.voicePart(threadId, rid, n, body);
+          return send(res, 200, { ok: true });
+        }
+        if (p === '/api/voice/finish') {
+          await hub.voiceFinish(threadId, rid, num('parts'));
+          return send(res, 202, { ok: true });
+        }
+        await hub.voiceDrop(threadId, rid);
+        return send(res, 200, { ok: true });
+      } catch (e) {
+        throw e instanceof VoiceError ? new HttpError(e.status, e.message) : e;
+      }
+    }
+
     if (p === '/api/voice' || p === '/api/upload') {
       const voice = p === '/api/voice';
       const threadId = await requireThread(url.searchParams.get('threadId'));
       const name = voice ? '' : str(url.searchParams.get('name'), 255);
       if (!voice && !uploadLimit.canTake(sid)) throw new HttpError(429, 'rate limit'); // before the body is read; consumed once accepted
-      const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES);
+      const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES).catch((e) => {
+        throw voice && e instanceof HttpError && e.status === 413
+          ? new HttpError(413, 'audio too large (limit 25 MB)')
+          : e;
+      });
       if (body.length === 0) throw new HttpError(400, 'empty body');
       if (voice) {
         try {

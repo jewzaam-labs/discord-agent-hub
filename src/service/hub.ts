@@ -244,6 +244,30 @@ export function spawnDetached(cmd: string, args: string[]): Promise<void> {
   });
 }
 
+/** One segment of a chunked browser recording: its audio file, and its transcript once there is one. */
+interface VoicePart {
+  file: string;
+  bytes: number;
+  text?: string;
+  err?: string;
+}
+interface VoiceRec {
+  threadId: string;
+  rid: string;
+  dir: string;
+  bubble: string; // chat message id of the one bubble the recording shows
+  parts: Map<number, VoicePart>;
+  queued: Set<number>;
+  total: number | null; // set by finish
+  delivered: boolean;
+  gone: boolean;
+  bytes: number;
+  last: number; // clock time of the last part or finish
+  shown: string;
+}
+const VOICE_STALE_MS = 6 * 3600_000;
+const partName = (n: number): string => String(n).padStart(4, '0');
+
 export class Hub implements HubApi {
   private runner: RunnerPort;
   private chat: ChatPort;
@@ -286,6 +310,8 @@ export class Hub implements HubApi {
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
+  private voiceRecs = new Map<string, VoiceRec>();
+  private voiceQ: Promise<void> = Promise.resolve(); // one transcription at a time per hub
   private tracked: Clock;
   private publishQueued = false;
   private msgN = 0;
@@ -484,6 +510,7 @@ export class Hub implements HubApi {
       if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
       this.publish(); // quota and countdowns change without any event
     });
+    this.every(10 * 60_000, async () => this.sweepVoice());
     this.track(this.pollPrs());
     this.track(this.checkDrop());
     this.track(this.pollInject());
@@ -2491,6 +2518,217 @@ export class Hub implements HubApi {
         }
       })(),
     );
+  }
+
+  // ---------- chunked browser voice: parts arrive while the owner still speaks ----------
+  private voiceCheck(threadId: string, rid: string): void {
+    if (!this.hasThread(threadId)) throw new VoiceError(404, 'unknown thread');
+    if (!media.VOICE_RID.test(rid)) throw new VoiceError(400, 'invalid recording id');
+  }
+
+  /** The state of a recording; rebuilt from its folder after a restart. null when there is none and create is false. */
+  private voiceRec(threadId: string, rid: string, create: boolean): VoiceRec | null {
+    const key = `${threadId}:${rid}`;
+    const have = this.voiceRecs.get(key);
+    if (have) return have;
+    const dir = path.join(media.quarantineDir(this.settings.quarantineRoot, `voice-${threadId}`), rid);
+    const exists = fs.existsSync(dir);
+    if (!exists && !create) return null;
+    if (!exists) {
+      if (!this.voiceLimit.take(threadId))
+        throw new VoiceError(429, 'too many voice messages: try again in a few minutes');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    const rec: VoiceRec = {
+      threadId,
+      rid,
+      dir,
+      bubble: '',
+      parts: new Map(),
+      queued: new Set(),
+      total: null,
+      delivered: false,
+      gone: false,
+      bytes: 0,
+      last: this.clock.now(),
+      shown: '',
+    };
+    const read = (name: string): string | undefined => {
+      try {
+        return fs.readFileSync(path.join(dir, name), 'utf8');
+      } catch {
+        return undefined;
+      }
+    };
+    for (const f of fs.readdirSync(dir)) {
+      const m = /^(\d{4})\.(webm|ogg|mp4|wav|mp3)$/.exec(f);
+      if (!m) continue;
+      const file = path.join(dir, f);
+      const bytes = fs.statSync(file).size;
+      rec.parts.set(Number(m[1]), { file, bytes, text: read(`${m[1]}.txt`) });
+      rec.bytes += bytes;
+    }
+    const total = Number(read('total.txt'));
+    if (Number.isInteger(total) && total > 0) rec.total = total;
+    rec.bubble =
+      read('bubble.txt') ||
+      this.addChat({ threadId, role: 'voice', text: '🎙 recording…', pending: true, origin: 'web' }).id;
+    fs.writeFileSync(path.join(dir, 'bubble.txt'), rec.bubble, { mode: 0o600 });
+    this.voiceRecs.set(key, rec);
+    for (const [n, p] of rec.parts) if (p.text === undefined) this.voiceQueue(rec, n); // parts a restart interrupted
+    if (rec.total !== null) this.voiceShow(rec);
+    return rec;
+  }
+
+  async voicePart(threadId: string, rid: string, n: number, bytes: Uint8Array): Promise<void> {
+    this.voiceCheck(threadId, rid);
+    if (!Number.isInteger(n) || n < 0 || n >= media.VOICE_MAX_PARTS) throw new VoiceError(400, 'invalid part number');
+    if (bytes.length > media.MAX_AUDIO_BYTES) throw new VoiceError(413, 'audio too large (limit 25 MB)');
+    const kind = media.sniffAudio(bytes);
+    if (!kind) throw new VoiceError(415, 'unsupported audio');
+    const rec = this.voiceRec(threadId, rid, true)!;
+    rec.last = this.clock.now();
+    if (rec.delivered || rec.gone) return;
+    const old = rec.parts.get(n);
+    if (old && old.err === undefined) return; // a re-upload of a part the hub already has
+    if (rec.bytes - (old?.bytes ?? 0) + bytes.length > media.VOICE_MAX_BYTES)
+      throw new VoiceError(413, 'recording too large');
+    const file = path.join(rec.dir, `${partName(n)}.${kind}`);
+    if (old && old.file !== file) fs.rmSync(old.file, { force: true });
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    rec.bytes += bytes.length - (old?.bytes ?? 0);
+    rec.parts.set(n, { file, bytes: bytes.length });
+    this.voiceQueue(rec, n);
+    this.voiceShow(rec);
+  }
+
+  async voiceFinish(threadId: string, rid: string, parts: number): Promise<void> {
+    this.voiceCheck(threadId, rid);
+    if (!Number.isInteger(parts) || parts < 1 || parts > media.VOICE_MAX_PARTS)
+      throw new VoiceError(400, 'invalid parts');
+    const rec = this.voiceRec(threadId, rid, false);
+    if (!rec || rec.gone) throw new VoiceError(404, 'unknown recording');
+    rec.last = this.clock.now();
+    if (rec.delivered) return;
+    rec.total = parts;
+    fs.writeFileSync(path.join(rec.dir, 'total.txt'), String(parts), { mode: 0o600 });
+    this.voiceShow(rec);
+  }
+
+  async voiceDrop(threadId: string, rid: string): Promise<void> {
+    this.voiceCheck(threadId, rid);
+    const rec = this.voiceRec(threadId, rid, false);
+    if (rec && !rec.delivered) this.voiceEnd(rec, '🎙 recording discarded');
+  }
+
+  private voiceEnd(rec: VoiceRec, text: string): void {
+    rec.gone = true;
+    this.voiceRecs.delete(`${rec.threadId}:${rec.rid}`);
+    this.voiceRm(rec.dir);
+    this.updateChat(rec.threadId, rec.bubble, { pending: false, text });
+  }
+
+  private voiceRm(dir: string): void {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      this.log.warn('voice', { detail: full(e) });
+    }
+  }
+
+  private voiceQueue(rec: VoiceRec, n: number): void {
+    if (rec.queued.has(n)) return;
+    rec.queued.add(n);
+    this.voiceQ = this.voiceQ.then(() => this.voiceTranscribe(rec, n));
+    this.track(this.voiceQ);
+  }
+
+  /** Never rejects. A part that fails twice is recorded as failed; its audio stays on disk. */
+  private async voiceTranscribe(rec: VoiceRec, n: number): Promise<void> {
+    const p = rec.parts.get(n);
+    if (!p || rec.gone || p.text !== undefined) return;
+    const run =
+      this.deps.transcribe ?? ((f: string) => media.transcribe(f, { command: this.settings.transcribeCommand }));
+    let err = '';
+    for (let i = 0; i < 2 && !rec.gone; i++) {
+      try {
+        // a silent part is not a failure
+        const text = await run(p.file).catch((e: unknown) => {
+          if (short(e) === 'transcript is empty') return '';
+          throw e;
+        });
+        if (rec.gone) return;
+        p.text = text;
+        p.err = undefined;
+        fs.writeFileSync(p.file.replace(/\.\w+$/, '.txt'), text, { mode: 0o600 });
+        break;
+      } catch (e) {
+        err = short(e);
+        this.log.error('voice', { detail: full(e) });
+      }
+    }
+    rec.queued.delete(n);
+    if (rec.gone) return;
+    if (p.text === undefined) p.err = err || 'cancelled';
+    this.voiceShow(rec);
+  }
+
+  /** Keeps the one bubble current and delivers the joined transcript once every part has one. */
+  private voiceShow(rec: VoiceRec): void {
+    if (rec.delivered || rec.gone) return;
+    const show = (text: string, pending: boolean): void => {
+      if (rec.shown === `${pending}${text}`) return;
+      rec.shown = `${pending}${text}`;
+      this.updateChat(rec.threadId, rec.bubble, { pending, text });
+    };
+    const total = rec.total;
+    if (total === null) return show('🎙 recording…', true);
+    const texts: string[] = [];
+    for (let i = 0; i < total; i++) {
+      const p = rec.parts.get(i);
+      if (p?.err !== undefined && p.text === undefined)
+        return show(`🎙 ⚠ part ${i + 1} could not be transcribed: ${p.err}`, false);
+      if (p?.text !== undefined) texts.push(p.text);
+    }
+    if (texts.length < total) return show(`🎙 transcribing… ${texts.length} of ${total}`, true);
+    rec.delivered = true;
+    this.voiceRm(rec.dir);
+    const transcript = texts
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!transcript) return show('🎙 ⚠ no speech recognised', false);
+    show(`🎙 ${transcript}`, false);
+    this.track(
+      this.handle(
+        { threadId: rec.threadId, text: `[voice message transcript] ${transcript}`, origin: 'web' },
+        false,
+      ).catch((e) => this.log.error('voice', { detail: full(e) })),
+    );
+  }
+
+  /** Recordings nobody finished for 6 hours are deleted; so are folders an earlier hub run left behind. */
+  private sweepVoice(): void {
+    const now = this.clock.now();
+    for (const rec of [...this.voiceRecs.values()]) {
+      if (now - rec.last <= VOICE_STALE_MS) continue;
+      if (rec.delivered) this.voiceRecs.delete(`${rec.threadId}:${rec.rid}`);
+      else this.voiceEnd(rec, '🎙 ⚠ recording abandoned');
+    }
+    const live = new Set([...this.voiceRecs.values()].map((r) => r.dir));
+    try {
+      for (const d of fs.readdirSync(this.settings.quarantineRoot)) {
+        if (!d.startsWith('hub-voice-')) continue;
+        const base = path.join(this.settings.quarantineRoot, d);
+        for (const e of fs.readdirSync(base, { withFileTypes: true })) {
+          const dir = path.join(base, e.name);
+          if (e.isDirectory() && !live.has(dir) && Date.now() - fs.statSync(dir).mtimeMs > VOICE_STALE_MS)
+            this.voiceRm(dir);
+        }
+      }
+    } catch {
+      // no quarantine folder yet
+    }
   }
 
   async saveUpload(

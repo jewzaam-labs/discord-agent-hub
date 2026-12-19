@@ -7,6 +7,10 @@ import { run as realRun } from './review.ts';
 import type { Run } from './review.ts';
 
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+// Chunked browser recordings: one id per recording, parts numbered from 0.
+export const VOICE_RID = /^[A-Za-z0-9_-]{4,40}$/;
+export const VOICE_MAX_PARTS = 3000;
+export const VOICE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 // Default transcriber: the conventional script under the source root ({source} is filled by transcribeDefault).
 export const DEFAULT_TRANSCRIBE: string[] = [

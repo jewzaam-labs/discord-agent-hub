@@ -263,6 +263,12 @@ export interface HubApi {
   setTodoDone(id: number, done: boolean): boolean;
   /** Voice recorded in the browser: shows a pending bubble, transcribes, delivers. Rejects over the limits. */
   voice(threadId: string, bytes: Uint8Array): Promise<void>;
+  /** One finished segment of a long browser recording: kept, transcribed in the background, in order. Idempotent per n. */
+  voicePart(threadId: string, rid: string, n: number, bytes: Uint8Array): Promise<void>;
+  /** The recording has `parts` segments (0..parts-1): delivers the joined transcript once every part has one. */
+  voiceFinish(threadId: string, rid: string, parts: number): Promise<void>;
+  /** Throws the recording away (cancelled or discarded on the board). */
+  voiceDrop(threadId: string, rid: string): Promise<void>;
   /** A file from the composer: saved under the quarantine folder; the opaque handle goes with the next message (as `attachments`, origin web). */
   saveUpload(
     threadId: string,
