@@ -72,6 +72,7 @@ export function rollUp(
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const acc = new Map<string, Consumer>();
   for (const p of procs) {
+    if (p.pid === 0) continue; // "System Idle Process": its time is the CPU nobody used, not a consumer
     const o = ownerOf(p, byPid, owners, selfPid);
     const key = o.kind === 'thread' ? `t:${o.threadId}` : o.kind === 'hub' ? 'hub' : `s:${o.label.toLowerCase()}`;
     let c = acc.get(key);
