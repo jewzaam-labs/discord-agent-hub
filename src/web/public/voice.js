@@ -29,3 +29,12 @@ export function voiceUrl(kind, threadId, rid, extra = {}) {
   const q = new URLSearchParams({ threadId, rid, ...extra });
   return '/api/voice/' + kind + '?' + q.toString();
 }
+
+/** Live chunks ({ seg, idx, ... }) of segments that never became a part, in segment then chunk order, numbered from `base` (the first free part number). */
+export function planLive(rows, base) {
+  const by = new Map();
+  for (const r of rows) by.set(r.seg, [...(by.get(r.seg) || []), r]);
+  return [...by.keys()]
+    .sort((a, b) => a - b)
+    .map((seg, i) => ({ n: base + i, seg, rows: by.get(seg).sort((a, b) => a.idx - b.idx) }));
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CUT, RETRY_MS, makeCutter, retryable, voiceUrl } from '../src/web/public/voice.js';
+import { CUT, RETRY_MS, makeCutter, retryable, voiceUrl, planLive } from '../src/web/public/voice.js';
 
 // feeds the cutter one reading per 100 ms: [level, ms] runs; returns the time of the first cut (or -1)
 function firstCut(runs: [number, number][]): number {
@@ -77,4 +77,22 @@ test('retry rules and urls', () => {
     '/api/voice/part?threadId=t+1&rid=abcd-1&n=2&mime=audio%2Fwebm%3Bcodecs%3Dopus',
   );
   assert.equal(voiceUrl('finish', 't1', 'abcd', { parts: '3' }), '/api/voice/finish?threadId=t1&rid=abcd&parts=3');
+});
+
+test('planLive numbers orphan segments after the stored parts, chunks in index order', () => {
+  const rows = [
+    { seg: 3, idx: 1 },
+    { seg: 2, idx: 0 },
+    { seg: 3, idx: 0 },
+    { seg: 2, idx: 1 },
+  ];
+  const plan = planLive(rows, 5);
+  assert.deepEqual(
+    plan.map((p) => [p.n, p.seg, p.rows.map((r) => r.idx)]),
+    [
+      [5, 2, [0, 1]],
+      [6, 3, [0, 1]],
+    ],
+  );
+  assert.deepEqual(planLive([], 5), []);
 });
