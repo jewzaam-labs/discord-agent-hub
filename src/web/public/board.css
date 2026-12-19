@@ -1351,3 +1351,113 @@ button:disabled {
   font-size: 11px;
   color: var(--mut);
 }
+
+/* back button: only on narrow screens */
+.back {
+  display: none;
+  font-size: 26px;
+  flex: none;
+}
+
+/* Phones: the thread list and the chat are separate screens (body.inchat = chat). Ready PRs and unread threads come first. */
+@media (max-width: 760px) {
+  body {
+    font-size: 15px;
+  }
+  #top {
+    padding: 8px;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  #top .sp,
+  #top .sep,
+  #top .use,
+  #top .sg,
+  #top .host {
+    display: none;
+  }
+  #top .chip {
+    padding: 6px 10px;
+    flex: none;
+  }
+  #top .chip.green {
+    order: -2;
+  }
+  #top .chip.blue {
+    order: -1;
+  }
+  #top .chip.dism {
+    order: 1;
+  }
+  .pop,
+  .pop.r {
+    position: fixed;
+    top: 64px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: calc(100dvh - 80px);
+  }
+  #main {
+    grid-template-columns: 1fr;
+  }
+  #chat,
+  body.inchat #left,
+  body.inchat #top {
+    display: none;
+  }
+  body.inchat #chat {
+    display: grid;
+  }
+  body.inchat {
+    grid-template-rows: 1fr;
+  }
+  .back {
+    display: grid;
+  }
+  #side {
+    padding-bottom: 10px;
+  }
+  .s {
+    padding: 11px 10px;
+  }
+  .s .n {
+    font-size: 15px;
+  }
+  /* unread threads stand out */
+  .s:has(.ub:not(.hidden)) {
+    background: #1a2230;
+    box-shadow: inset 3px 0 0 var(--bad);
+  }
+  .s:has(.ub:not(.hidden)) .n {
+    color: var(--tx);
+    font-weight: 700;
+  }
+  #ch {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  #ch .typ,
+  #ch .btn:not(.dng) {
+    display: none;
+  }
+  #msgs {
+    padding: 12px 10px;
+  }
+  #comp {
+    padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
+  }
+  .q {
+    width: 100%;
+  }
+  .thumb img {
+    max-width: 100%;
+  }
+  .chips {
+    display: none;
+  }
+  .modal > div,
+  #signin > div {
+    width: calc(100vw - 24px);
+  }
+}

@@ -155,7 +155,7 @@ function setState(s) {
   state = s;
   skew = s.now - Date.now();
   if (openNew && s.sessions.some((x) => x.id === openNew)) openNewThread();
-  if (sel !== 'main' && !s.sessions.some((x) => x.id === sel)) select('main');
+  if (sel !== 'main' && !s.sessions.some((x) => x.id === sel)) select('main', true);
   renderTop();
   renderSide();
   renderTitle();
@@ -742,7 +742,7 @@ function hideTip() {
 }
 function showTip(row, text) {
   hideTip();
-  if (!text) return;
+  if (!text || matchMedia('(hover: none)').matches) return; // touch fires mouseenter on tap and never mouseleave: the tip would stay
   tipTimer = setTimeout(() => {
     tip.textContent = '';
     tip.append(h('b', '', 'You: '), document.createTextNode(text.length > 160 ? text.slice(0, 160) + '…' : text));
@@ -837,12 +837,25 @@ on(document, 'keydown', (e) => {
 on($('side'), 'scroll', closeMenu);
 
 // ---------- chat pane ----------
+// Narrow screens show the thread list or the chat, never both (see the max-width media query in board.css).
+// The browser back button returns from the chat to the list.
+function showChat(open) {
+  const was = document.body.classList.contains('inchat');
+  document.body.classList.toggle('inchat', open);
+  if (open && !was && matchMedia('(max-width: 760px)').matches) history.pushState({ chat: 1 }, '');
+}
+addEventListener('popstate', () => document.body.classList.remove('inchat'));
 let ui = null;
 function buildChat() {
   if (ui) return;
   const chat = $('chat');
   const ch = h('div');
   ch.id = 'ch';
+  const back = on(h('button', 'ib back', '‹'), 'click', () => {
+    if (history.state && history.state.chat) history.back();
+    else showChat(false);
+  });
+  back.title = 'Back to threads';
   const title = h('h3');
   const typ = h('span', 'typ');
   const stop = on(h('button', 'btn dng', 'Stop'), 'click', () => post('/api/stop', { threadId: sel }));
@@ -855,7 +868,7 @@ function buildChat() {
   compact.title = 'Compact the session context (!compact: dump, handoff note, compact, continue)';
   const close = twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => sendCmd('!close'));
   close.title = 'End the session and archive the thread (!close)';
-  ch.append(title, model, typ, h('div', 'sp'), compact, close, stop);
+  ch.append(back, title, model, typ, h('div', 'sp'), compact, close, stop);
   const msgs = h('div');
   msgs.id = 'msgs';
   const comp = h('div');
@@ -933,7 +946,7 @@ function renderTitle() {
   ui.act.textContent = parts.join(' · ');
   ui.act.classList.toggle('on', parts.length > 0);
 }
-function select(id) {
+function select(id, stayInList) {
   if (ui) drafts.set(sel, ui.ta.value);
   sel = id;
   openedFor = null;
@@ -942,6 +955,8 @@ function select(id) {
   hold = '';
   if (ui) ui.ta.value = drafts.get(id) ?? '';
   pop = '';
+  hideTip();
+  if (!stayInList) showChat(true);
   renderTop();
   renderSide();
   renderTitle();
