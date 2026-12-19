@@ -37,7 +37,9 @@ export interface HostProcs {
 
 const TOP = 5;
 const MIN_CPU = 0.5; // percent of all cores: below this a consumer is idle and is not listed
-const SESSION = /(?:--session-id|--resume)[ =]+"?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
+// The runner starts every Claude session under a host process whose config file is named <session id>.<gen>.cfg.json; Claude's own command line carries no id.
+const SESSION = new RegExp(String.raw`(?:--session-id|--resume)[ =]+"?${UUID}|[\\/]${UUID}\.[0-9a-f]+\.cfg\.json`, 'i');
 const REVIEW = /[\\/]([^\\/\s"]+)[\\/]\.worktrees[\\/]pr-autoreview-(\d+)/i;
 
 type Owner = { kind: 'thread'; threadId: string } | { kind: 'hub' } | { kind: 'system'; label: string };
@@ -46,10 +48,12 @@ type Owner = { kind: 'thread'; threadId: string } | { kind: 'hub' } | { kind: 's
 export function ownerOf(p: ProcRow, byPid: Map<number, ProcRow>, owners: Owners, selfPid: number): Owner {
   let cur: ProcRow | undefined = p;
   for (let i = 0; cur && i < 16; i++, cur = byPid.get(cur.ppid)) {
-    if (cur.pid === selfPid || /discord-agent-(hub|runner)/i.test(cur.cmd)) return { kind: 'hub' };
-    const s = SESSION.exec(cur.cmd);
-    const t = s ? owners.sessions.get(s[1]!.toLowerCase()) : undefined;
+    if (cur.pid === selfPid) return { kind: 'hub' };
+    const s = SESSION.exec(cur.cmd); // before the hub test: a session host runs from the runner's folder
+    const id = s?.[1] ?? s?.[2];
+    const t = id ? owners.sessions.get(id.toLowerCase()) : undefined;
     if (t) return { kind: 'thread', threadId: t };
+    if (/discord-agent-(hub|runner)/i.test(cur.cmd)) return { kind: 'hub' };
     const r = REVIEW.exec(cur.cmd);
     if (r) {
       const tid = owners.reviews.get(`${r[1]!.toLowerCase()}#${r[2]}`);
