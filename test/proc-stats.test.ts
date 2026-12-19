@@ -189,3 +189,21 @@ test('ownerOf: a session started by the runner host (id only in the host config 
   const owners = { sessions: new Map([[SID, 'thread-1']]), reviews: new Map() };
   assert.deepEqual(ownerOf(claude, by, owners, 999), { kind: 'thread', threadId: 'thread-1' });
 });
+
+test('rollUp: the gap between the machine total and the listed consumers shows as one row, so the list adds up', () => {
+  const procs = [P(2, 0, 'a.exe', 'a', 10, 1 * SEC)];
+  const owners = { sessions: new Map(), reviews: new Map() };
+  const r = rollUp(new Map([[2, 0]]), procs, owners, 1000, 4, 999, 1, 60);
+  assert.deepEqual(
+    r.cpu.map((c) => [c.label, c.cpu]),
+    [
+      ['Short-lived processes', 35], // 60 - 25
+      ['a', 25],
+    ],
+  );
+  assert.ok(!r.mem.some((c) => c.label === 'Short-lived processes'));
+  assert.deepEqual(
+    rollUp(new Map([[2, 0]]), procs, owners, 1000, 4, 999, 1, 20).cpu.map((c) => c.label),
+    ['a'],
+  ); // nothing to add when the total is below the sum
+});
