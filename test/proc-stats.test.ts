@@ -78,6 +78,30 @@ test('rollUp: a Claude session and its children belong to its thread; reviews to
   assert.deepEqual(r.mem[0], { kind: 'system', label: 'idle', cpu: 0, memMb: 900 });
 });
 
+test('rollUp: the idle process is not a consumer, in CPU or memory', () => {
+  const procs = [P(0, 0, 'System Idle Process', '', 1, 90 * SEC), P(4, 0, 'real.exe', 'real', 5, 0.8 * SEC)];
+  const r = rollUp(
+    new Map([
+      [0, 0],
+      [4, 0],
+    ]),
+    procs,
+    { sessions: new Map(), reviews: new Map() },
+    1000,
+    4,
+    999,
+    1,
+  );
+  assert.deepEqual(
+    r.cpu.map((c) => c.label),
+    ['real'],
+  );
+  assert.deepEqual(
+    r.mem.map((c) => c.label),
+    ['real'],
+  );
+});
+
 test('rollUp: a process with no earlier reading has no CPU yet; a counter that went backwards (pid reused) counts as zero', () => {
   const procs = [P(1, 0, 'a.exe', 'a', 10, 5 * SEC), P(2, 0, 'b.exe', 'b', 10, 1 * SEC)];
   const r = rollUp(new Map([[2, 9 * SEC]]), procs, { sessions: new Map(), reviews: new Map() }, 1000, 4, 999, 1);

@@ -31,13 +31,23 @@ export interface HostStats {
 
 let prev = readCpu();
 let last: (HostStats & { at: number }) | null = null;
+const WINDOW_MS = 5000;
 
-/** Current host CPU and memory in percent. Readings closer than 2 s share one result, so many browsers cost one sample. */
-export function hostStats(now = Date.now(), read = readCpu): HostStats {
-  if (last && now - last.at < 2000) return { cpu: last.cpu, mem: last.mem };
+function sample(now: number, read: () => CpuTimes): void {
   const cur = read();
   const total = os.totalmem();
   last = { at: now, cpu: cpuPercent(prev, cur), mem: Math.round((100 * (total - os.freemem())) / total) };
   prev = cur;
-  return { cpu: last.cpu, mem: last.mem };
+}
+
+// CPU is the average of the LAST few seconds, kept fresh by a timer: a reading that spans however long it was since the previous request (a startup
+// burst, a minute-old poll) is not "now". unref: the timer never keeps the process alive.
+setInterval(() => sample(Date.now(), readCpu), WINDOW_MS).unref();
+
+/** Current host CPU (average of the last ~5 s) and memory in percent. Many browsers share the timer's reading. */
+export function hostStats(now = Date.now(), read = readCpu): HostStats {
+  if (last && now - last.at > 2 * WINDOW_MS) sample(now, read); // the timer is not running (tests) or stalled
+  return last
+    ? { cpu: last.cpu, mem: last.mem }
+    : { cpu: 0, mem: Math.round((100 * (os.totalmem() - os.freemem())) / os.totalmem()) };
 }
