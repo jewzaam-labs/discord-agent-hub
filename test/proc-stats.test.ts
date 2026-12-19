@@ -118,6 +118,7 @@ test('ProcSampler: reads twice when nothing recent to compare with, shares the r
   let i = 0;
   const waits: number[] = [];
   const s = new ProcSampler({
+    cpuTimes: () => ({ idle: 0, total: 0 }), // a fixed machine reading: the test is about the process readings
     list: async () => reads[i++]!,
     now: () => now,
     wait: async (ms) => void ((now += ms), waits.push(ms)),
