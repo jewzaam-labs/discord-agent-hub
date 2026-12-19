@@ -47,6 +47,7 @@ const DOT_HELP = {
 };
 let dragId = ''; // thread being dragged in the list
 let state = null;
+let pendingOpen = null; // a host's request to open a thread that arrived before the first state
 let skew = 0; // server clock minus local clock, so countdowns follow the hub's clock
 let sel = 'main';
 let pop = '';
@@ -159,6 +160,11 @@ function setState(s) {
   renderTop();
   renderSide();
   renderTitle();
+  if (pendingOpen) {
+    const m = pendingOpen;
+    pendingOpen = null;
+    openFromHost(m);
+  }
 }
 async function act(path, json) {
   const r = await post(path, json);
@@ -647,12 +653,20 @@ function reportHost() {
   hostSnap = r.snap;
   if (r.msg) host.postMessage(r.msg);
 }
-if (host) {
-  host.addEventListener('message', (e) => {
-    const id = openTarget(e.data, state ? state.sessions : []);
-    if (id) select(id);
-  });
+// An app host asks to open a thread (a tapped toast or notification): the desktop app through chrome.webview, the Android
+// app with window.postMessage from its own page. One that arrives before the first state waits for it.
+function openFromHost(m) {
+  if (!state) {
+    pendingOpen = m;
+    return;
+  }
+  const id = openTarget(m, state.sessions);
+  if (id) select(id);
 }
+if (host) host.addEventListener('message', (e) => openFromHost(e.data));
+window.addEventListener('message', (e) => {
+  if (e.origin === location.origin && e.source === window) openFromHost(e.data);
+});
 function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
