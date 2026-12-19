@@ -11,3 +11,8 @@ export function voiceUrl(
   rid: string,
   extra?: Record<string, string>,
 ): string;
+
+export function planLive<T extends { seg: number; idx: number }>(
+  rows: T[],
+  base: number,
+): { n: number; seg: number; rows: T[] }[];

@@ -15,7 +15,7 @@ import {
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
-import { putPart, dropPart, listRecordings, dropRecording } from './recstore.js';
+import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
 import { RETRY_MS, makeCutter, retryable, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
@@ -1524,6 +1524,7 @@ async function onMic() {
     seg: null,
     count: 0, // parts so far: every finished segment is one file, uploaded as it ends
     up: Promise.resolve(), // keep + upload of the parts, in order
+    segNo: 0,
     mem: new Map(), // parts the hub has not accepted yet (kept in memory too, in case the device refuses to store them)
     unsent: new Set(),
     warned: false,
@@ -1559,10 +1560,27 @@ async function onMic() {
 // One segment = one MediaRecorder run on the shared stream, so every uploaded file is complete and decodable on its own.
 function startSegment(r) {
   const mr = new MediaRecorder(r.stream, r.mime ? { mimeType: r.mime } : undefined);
-  const seg = { mr, chunks: [], t0: msOf(r) };
-  mr.ondataavailable = (e) => e.data.size && seg.chunks.push(e.data);
+  const seg = { mr, chunks: [], t0: msOf(r), no: r.segNo++, idx: 0, w: Promise.resolve() };
+  mr.ondataavailable = (e) => {
+    if (!e.data.size) return;
+    seg.chunks.push(e.data);
+    // Each 5 s chunk goes to the device at once (in order), so a crash loses only the last few seconds of the segment.
+    const i = seg.idx++;
+    const mime = mr.mimeType || e.data.type || r.mime || 'audio/webm';
+    seg.w = seg.w.then(() =>
+      putLiveChunk(r.rid, seg.no, i, mime, e.data, r.tid).catch(() => {
+        if (!r.warned) {
+          r.warned = true;
+          localMsg(
+            r.tid,
+            'This device cannot keep the recording while you speak; it stays in memory until it is sent.',
+          );
+        }
+      }),
+    );
+  };
   mr.onstop = () => onSegStop(r, seg);
-  mr.start();
+  mr.start(5000);
   r.mr = mr;
   r.seg = seg;
   r.cut.reset();
@@ -1579,11 +1597,12 @@ function cutSegment(r) {
   old.stop();
 }
 function onSegStop(r, seg) {
+  r.up = r.up.then(() => seg.w); // the last live chunk is written before the segment's live chunks are dropped (or the recording is)
   if (!r.discard) {
     const mime = seg.mr.mimeType || (seg.chunks[0] && seg.chunks[0].type) || r.mime || 'audio/webm';
     const blob = new Blob(seg.chunks, { type: mime });
     if (blob.size) {
-      const part = { n: r.count++, mime, blob }; // numbered here, so an empty segment leaves no hole
+      const part = { n: r.count++, mime, blob, seg: seg.no }; // numbered here, so an empty segment leaves no hole
       r.mem.set(part.n, part);
       r.up = r.up.then(() => keepAndSend(r, part));
     }
@@ -1594,7 +1613,8 @@ function onSegStop(r, seg) {
 async function keepAndSend(r, part) {
   if (r.discard) return;
   try {
-    await putPart(r.rid, r.tid, part.mime, part.n, part.blob);
+    await putPart(r.rid, r.tid, part.mime, part.n, part.blob, part.seg);
+    await dropLive(r.rid, part.seg); // the finished part replaces the segment's live chunks
   } catch {
     if (!r.warned) {
       r.warned = true;
@@ -1605,7 +1625,10 @@ async function keepAndSend(r, part) {
   if (err) {
     r.unsent.add(part.n);
     if (rec === r) renderRec();
-  } else r.mem.delete(part.n);
+  } else {
+    r.mem.delete(part.n);
+    dropLive(r.rid, part.seg).catch(() => {}); // the hub has it: its live chunks must not be adopted and sent again (best effort; matters when the part could not be stored)
+  }
 }
 // POST with retries (1 s, 3 s, 10 s) while the hub or the network is at fault; '' when the hub accepted it, else the reason.
 async function postRetry(url, o = {}) {

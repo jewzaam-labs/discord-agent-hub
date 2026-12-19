@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { VOICE_PART_EXTS } from '../src/service/media.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -182,4 +183,11 @@ test('voice parts: drop deletes the recording; stale recordings are swept; limit
   );
   await assert.rejects(h.hub.voicePart('999', RID, 0, part(1)), /unknown thread/);
   await assert.rejects(h.hub.voiceFinish(id, RID, 0), /invalid parts/);
+});
+
+test('scripts/transcribe.ps1 accepts every part extension the hub can store', () => {
+  const ps = fs.readFileSync(new URL('../scripts/transcribe.ps1', import.meta.url), 'utf8');
+  const line = ps.split('\n').find((l) => l.includes('Get-ChildItem -LiteralPath $Path -File')) ?? '';
+  for (const ext of VOICE_PART_EXTS)
+    assert.match(line, new RegExp(`[(|]${ext}[|)]`), `the script ignores .${ext} parts`);
 });

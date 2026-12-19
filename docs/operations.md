@@ -78,6 +78,15 @@ The left list is one list in the owner's order (`order` in `hub.json`, set by dr
 
 `!close` (or Close on the board) ends the session, archives the Discord thread and drops its schedules and to-dos, but keeps the thread record, its board chat history and the Claude session id. Reopen it with the board search (🔍, by thread name; closed threads are listed too) or by posting in the archived thread in Discord: the hub unarchives it and the next message resumes the same Claude session (`--resume`). If the runner refuses the old session (its transcript is gone), a new session starts and the thread says so. Threads closed without ever running a turn, review threads (their checkout is deleted) and threads deleted in Discord cannot be reopened; their records are dropped after 30 days.
 
+## Voice recordings
+
+A board voice recording is sent to the hub in pieces while it is recorded (`POST /api/voice/part`), and `Done` (`/api/voice/finish`) transcribes the whole recording in one `scripts/transcribe.ps1` pass (local-transcribe, look-back context across pieces).
+
+- **On the hub:** the pieces live in `<quarantineRoot>/hub-voice-<thread>/<recording id>/` until the message is delivered, then the folder is deleted. A failed transcription keeps the audio: the board's recovery dialog calls finish again, which retries.
+- **On the browser:** every piece is also kept in the browser's storage until the hub confirmed it, and the piece being recorded is saved every 5 seconds, so a crash or a closed tab loses at most the last few seconds.
+- **Deleted after 6 hours idle:** a recording nobody finished (no new piece and no `Done` for 6 h) is deleted from the hub, and its bubble says `recording abandoned`; leftover folders from an earlier run are swept the same way. The copy in the browser is not touched: its recovery dialog still offers it.
+- **Limits:** 25 MiB per piece, 3000 pieces and 2 GiB per recording; 6 new recordings per thread per 10 minutes.
+
 ## Run the drop endpoint (Pi)
 
 `node src/drop/main.ts [drop.json] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]` (see [Logging flags](#logging-flags-hub-and-drop)) with the root folder (`in\`, `out\`), secret file (same secret as the hub's `drop.secretFile`, at least 32 characters), TLS cert/key and allowed board origin. It refuses plain HTTP unless `devInsecureLoopback` is set. The board uploads with a Bearer token from the hub, so it needs no cookie. The cookie-based list and download routes are not used by the board; only they need the board and the Pi on the same registrable domain (SameSite=Strict).

@@ -50,7 +50,9 @@ const startsWith = (b: Uint8Array, at: number, sig: number[]) => sig.every((v, i
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
 
 // By magic bytes, never by the declared mime.
-export function sniffAudio(b: Uint8Array): 'webm' | 'ogg' | 'mp4' | 'wav' | 'mp3' | null {
+/** The part-file extensions a voice recording folder can hold: exactly what sniffAudio returns. scripts/transcribe.ps1 must accept every one of them (a test checks). */
+export const VOICE_PART_EXTS = ['webm', 'ogg', 'mp4', 'wav', 'mp3'] as const;
+export function sniffAudio(b: Uint8Array): (typeof VOICE_PART_EXTS)[number] | null {
   if (startsWith(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) return 'webm';
   if (startsWith(b, 0, ascii('OggS'))) return 'ogg';
   if (startsWith(b, 4, ascii('ftyp'))) return 'mp4';
