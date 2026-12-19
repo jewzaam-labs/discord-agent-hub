@@ -1399,7 +1399,11 @@ button:disabled {
     max-height: calc(100dvh - 80px);
   }
   #main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr); /* 1fr alone grows to the widest thread name */
+  }
+  #left,
+  #chat {
+    min-width: 0;
   }
   #chat,
   body.inchat #left,
