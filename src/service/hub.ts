@@ -77,6 +77,7 @@ const MAIN_COMMANDS = new Set([
 ]);
 // What the board may issue. signin and signout-all are owner-only out-of-band commands: Discord only.
 const WEB_COMMANDS = new Set([
+  'pr-owner',
   'error',
   'help',
   'new',
