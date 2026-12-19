@@ -1380,14 +1380,8 @@ button:disabled {
     padding: 6px 10px;
     flex: none;
   }
-  #top .chip.green {
-    order: -2;
-  }
-  #top .chip.blue {
-    order: -1;
-  }
   #top .chip.dism {
-    order: 1;
+    display: none;
   }
   .pop,
   .pop.r {
