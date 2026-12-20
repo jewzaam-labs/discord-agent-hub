@@ -13,7 +13,17 @@ import {
   fmtMb,
 } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
-import { addGroup, counts, deleteGroup, groupOf, layout, moveGroup, moveThread, renameGroup } from './groups.js';
+import {
+  addGroup,
+  counts,
+  deleteGroup,
+  expandedIds,
+  groupOf,
+  layout,
+  moveGroup,
+  moveThread,
+  renameGroup,
+} from './groups.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
@@ -635,6 +645,7 @@ function renderSide() {
     mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), ...prTags(byThread, 'main'), unreadBadge('main'));
     mb.append(h('div', 'n', 'Hub (main)'), mm);
     mr.append(h('span', 'hd', '#'), mb);
+    if (expandedIds(groups(), collapsed).length) mr.append(collapseAllButton());
     on(mr, 'click', () => select('main'));
     frag.append(mr);
   }
@@ -667,6 +678,23 @@ function toggleGroup(id) {
     /* storage blocked */
   }
   renderSide();
+}
+function collapseAllButton() {
+  const b = h('button', 'ib cag');
+  b.title = b.ariaLabel = 'Collapse all groups';
+  b.innerHTML =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>';
+  on(b, 'click', (e) => {
+    e.stopPropagation(); // not a click on the Hub row
+    groups().forEach((g) => collapsed.add(g.id));
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    } catch {
+      /* storage blocked */
+    }
+    renderSide();
+  });
+  return b;
 }
 async function saveGroups(next) {
   state.groups = next;
