@@ -57,6 +57,7 @@ const hub: HubApi = {
   hasThread: (t) => t === 't1',
   prefs: () => ({ settings: null, read: {} }),
   setOrder: (ids) => void calls.push('order:' + ids.join(',')),
+  setGroups: (g) => void calls.push('groups:' + JSON.stringify(g)),
   rename: async (t, n) => (calls.push(`rename:${t}:${n}`), { ok: n.trim() !== '', text: 'renamed' }),
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
@@ -644,6 +645,25 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   for (const order of ['t1', [1], ['t1', 't1'], ['../x'], ['main'], Array.from({ length: 1001 }, (_, i) => 'a' + i)])
     assert.equal((await post('/api/order', { order }, session)).status, 400, JSON.stringify(order).slice(0, 30));
   assert.equal((await post('/api/order', {}, session)).status, 400);
+  // groups: the whole list; duplicates, 'main', blank or long names and bad ids are refused
+  calls.length = 0;
+  const okg = { id: 'g1', name: ' Print ', members: ['t1'] };
+  assert.equal((await post('/api/groups', { groups: [okg] }, session)).status, 200);
+  assert.deepEqual(calls, ['groups:' + JSON.stringify([{ id: 'g1', name: 'Print', members: ['t1'] }])]);
+  assert.equal((await post('/api/groups', { groups: [] }, session)).status, 200);
+  for (const groups of [
+    'x',
+    [null],
+    [{ ...okg, name: '  ' }],
+    [{ ...okg, name: 'x'.repeat(41) }],
+    [{ ...okg, id: '../x' }],
+    [{ ...okg, members: ['main'] }],
+    [{ ...okg, members: ['t1', 't1'] }],
+    [okg, { ...okg, id: 'g2' }],
+    [okg, okg],
+    Array.from({ length: 101 }, (_, i) => ({ id: 'g' + i, name: 'n', members: [] })),
+  ])
+    assert.equal((await post('/api/groups', { groups }, session)).status, 400, JSON.stringify(groups).slice(0, 40));
   // rename: known thread, a name up to 100 characters
   calls.length = 0;
   assert.equal((await post('/api/rename', { threadId: 't1', name: 'new name' }, session)).status, 200);

@@ -30,6 +30,7 @@ import { parseSettings } from '../web/public/settings.js';
 import { Todos } from './todos.ts';
 import { readCount, unreadFrom } from '../web/public/unread.js';
 import { RunnerError, VoiceError } from './types.ts';
+import type { ThreadGroup } from './types.ts';
 import { full } from '../util/errors.ts';
 import type {
   AuthPort,
@@ -1240,6 +1241,7 @@ export class Hub implements HubApi {
       health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
       botName: this.botName,
       order: this.order(),
+      groups: this.groups(),
       discordGuildId: this.guildId,
     };
   }
@@ -1269,6 +1271,24 @@ export class Hub implements HubApi {
     const want = [...new Set(ids)].filter((id) => open.has(id));
     const w = new Set(want);
     this.store.state.order = [...want, ...cur.filter((id) => !w.has(id))];
+    this.store.save();
+    this.publish();
+  }
+
+  /** Groups as stored, without members that are no longer open threads. */
+  private groups(): ThreadGroup[] {
+    const open = new Set(this.order());
+    return this.store.state.groups.map((g) => ({ ...g, members: g.members.filter((id) => open.has(id)) }));
+  }
+
+  setGroups(groups: ThreadGroup[]): void {
+    const open = new Set(this.order());
+    const used = new Set<string>();
+    this.store.state.groups = groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      members: g.members.filter((id) => open.has(id) && !used.has(id) && used.add(id)),
+    }));
     this.store.save();
     this.publish();
   }
@@ -2130,6 +2150,7 @@ export class Hub implements HubApi {
     meta.closed = true;
     meta.closedAt = this.clock.now();
     this.store.state.order = this.store.state.order.filter((x) => x !== meta.id);
+    for (const g of this.store.state.groups) g.members = g.members.filter((x) => x !== meta.id);
     this.rmReviewCheckout(meta.cwd);
     this.schedules.dropThread(meta.id);
     this.todos.dropThread(meta.id);

@@ -160,7 +160,15 @@ export interface BoardState {
   closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
   botName: string; // the name Discord shows for the bot: the board labels its messages with it
   order: string[]; // open thread ids in the owner's list order (every open thread)
+  groups: ThreadGroup[]; // owner's thread groups in display order; members are open threads, never 'main'
   discordGuildId: string | null; // for 'Open in Discord' links; null in dev mode
+}
+
+/** A named, collapsible set of threads in the board's list (flat: no nesting). Members keep the order shown inside the group. */
+export interface ThreadGroup {
+  id: string;
+  name: string;
+  members: string[];
 }
 
 /** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
@@ -238,6 +246,8 @@ export interface HubApi {
   setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void;
   /** Sets the list order. Unknown or closed ids are ignored; open threads not listed keep their place below. */
   setOrder(ids: string[]): void;
+  /** Replaces the thread groups. Closed or unknown threads and 'main' are dropped; a thread joins at most one group. */
+  setGroups(groups: ThreadGroup[]): void;
   /** Renames a thread (board, folder mapping and Discord). ok false: nothing usable in the name. */
   rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }>;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */

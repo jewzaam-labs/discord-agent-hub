@@ -6,7 +6,7 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
-import type { ChatMessage, Prefs, ScheduleItem, TodoItem } from './types.ts';
+import type { ChatMessage, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
 import { parseSettings } from '../web/public/settings.js';
 
 export const CHAT_RING = 200;
@@ -43,6 +43,7 @@ export interface PersistedState {
   pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
+  groups: ThreadGroup[]; // owner's thread groups, in display order
 }
 
 export const emptyState = (): PersistedState => ({
@@ -57,6 +58,7 @@ export const emptyState = (): PersistedState => ({
   pendingFinals: {},
   prefs: { settings: null, read: {} },
   order: [],
+  groups: [],
 });
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -121,6 +123,20 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     }
   if (Array.isArray(raw['order']))
     s.order = [...new Set(raw['order'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))];
+  if (Array.isArray(raw['groups'])) {
+    const seen = new Set<string>();
+    for (const g of raw['groups']) {
+      if (!isObj(g) || typeof g['id'] !== 'string' || typeof g['name'] !== 'string' || !Array.isArray(g['members']))
+        continue;
+      if (!SAFE_ID.test(g['id']) || seen.has(g['id'])) continue;
+      seen.add(g['id']);
+      s.groups.push({
+        id: g['id'],
+        name: g['name'].slice(0, 40),
+        members: [...new Set(g['members'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))],
+      });
+    }
+  }
   if (isObj(raw['prefs'])) {
     const p = raw['prefs'];
     if (isObj(p['settings'])) s.prefs.settings = parseSettings(JSON.stringify(p['settings']));

@@ -50,6 +50,7 @@ const STATIC: Record<string, [string, string]> = {
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/order.js': ['order.js', 'text/javascript; charset=utf-8'],
+  '/groups.js': ['groups.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
@@ -412,6 +413,27 @@ data: ${JSON.stringify(e.prefs)}
       if (!ids.every((x) => ID.test(x) && x !== 'main') || new Set(ids).size !== ids.length)
         throw new HttpError(400, 'invalid order');
       hub.setOrder(ids);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/groups') {
+      // the whole list at once; the hub drops closed or unknown threads
+      if (!Array.isArray(b.groups) || b.groups.length > 100) throw new HttpError(400, 'invalid groups');
+      const seen = new Set<string>();
+      const groups = b.groups.map((g: unknown) => {
+        const o = (typeof g === 'object' && g !== null ? g : {}) as Record<string, unknown>;
+        const id = str(o.id, 64);
+        const name = str(o.name, 40).trim();
+        if (!ID.test(id) || !name || !Array.isArray(o.members) || o.members.length > 1000)
+          throw new HttpError(400, 'invalid groups');
+        const members = o.members.map((x) => str(x, 64));
+        for (const x of [id, ...members.map((m) => '@' + m)]) {
+          if (seen.has(x)) throw new HttpError(400, 'invalid groups');
+          seen.add(x);
+        }
+        if (!members.every((x) => ID.test(x) && x !== 'main')) throw new HttpError(400, 'invalid groups');
+        return { id, name, members };
+      });
+      hub.setGroups(groups);
       return send(res, 200, { ok: true });
     }
     if (p === '/api/rename') {
