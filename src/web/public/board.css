@@ -1017,6 +1017,7 @@ button:disabled {
   gap: 6px;
 }
 #unrb,
+#newg,
 #newb,
 #findb {
   width: 28px;
@@ -1493,8 +1494,8 @@ button:disabled {
 .gh {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
+  gap: 6px;
+  padding: 2px 9px 2px 3px;
   margin-top: 4px;
   border-radius: 9px;
   cursor: pointer;
@@ -1508,14 +1509,19 @@ button:disabled {
 .gh:hover {
   background: #171c26;
 }
+/* the fold triangle: a 28px square target (the whole header folds too) with a big glyph */
 .gh .gc {
-  width: 10px;
-  text-align: center;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
   flex: none;
 }
 .gh .gn {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1525,8 +1531,15 @@ button:disabled {
   background: #2a3242;
   color: var(--tx);
 }
+/* total sits stuck to the name; the unread bubble (auto margin) is pushed to the right edge */
 .gh .ub {
   margin-left: 0;
+}
+.gh .ub.neutral + .ub {
+  margin-left: auto;
+}
+.gh .gn + .ub {
+  margin-left: -2px;
 }
 .gh.gdrag {
   background: #1c2535;
@@ -1548,6 +1561,19 @@ button:disabled {
 }
 @media (max-width: 760px) {
   .gh {
-    padding: 11px 10px;
+    padding: 5px 10px 5px 3px;
   }
+  .gh .gc {
+    width: 34px;
+    height: 34px;
+    font-size: 22px;
+  }
+}
+
+/* header icons are SVG so they centre exactly in their bubble (text glyphs sit off-centre by font metrics) */
+.ib {
+  padding: 0;
+}
+.ib svg {
+  display: block;
 }

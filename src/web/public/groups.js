@@ -11,7 +11,7 @@ export function layout(ids, groups) {
   return { loose: ids.filter((id) => !taken.has(id)), groups: out };
 }
 
-/** The two collapsed-group bubbles: threads in the group, and threads (not messages) with unread messages. */
+/** The two group bubbles: threads in the group (always shown), and threads (not messages) with unread messages. */
 export function counts(ids, unreadOf) {
   return { total: ids.length, unread: ids.filter((id) => unreadOf(id) > 0).length };
 }
