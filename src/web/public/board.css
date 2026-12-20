@@ -1019,7 +1019,8 @@ button:disabled {
 #unrb,
 #newg,
 #newb,
-#findb {
+#findb,
+.cag {
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -1582,4 +1583,11 @@ button:disabled {
 }
 .ib svg {
   display: block;
+}
+
+/* collapse-all sits in the Hub row, right-aligned under the "+" button of the list header */
+.cag {
+  flex: none;
+  margin: 0 -3px 0 auto;
+  align-self: center;
 }

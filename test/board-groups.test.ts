@@ -4,6 +4,7 @@ import {
   addGroup,
   counts,
   deleteGroup,
+  expandedIds,
   groupOf,
   layout,
   moveGroup,
@@ -72,4 +73,11 @@ test('add, rename, delete, groupOf', () => {
   assert.equal(groupOf(withA, 'a')!.id, 'g1');
   assert.equal(groupOf(withA, 'b'), undefined);
   assert.deepEqual(deleteGroup(withA, 'g1'), []);
+});
+
+test('expandedIds: groups not yet collapsed; empty when nothing is left to collapse', () => {
+  const gs = [G('x'), G('y'), G('z')];
+  assert.deepEqual(expandedIds(gs, new Set(['y', 'gone'])), ['x', 'z']);
+  assert.deepEqual(expandedIds(gs, new Set(['x', 'y', 'z'])), []);
+  assert.deepEqual(expandedIds([], new Set()), []);
 });

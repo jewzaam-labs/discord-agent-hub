@@ -55,3 +55,6 @@ export function deleteGroup(groups, id) {
 
 /** The group holding thread `id`, or undefined. */
 export const groupOf = (groups, id) => groups.find((g) => g.members.includes(id));
+
+/** Ids of the groups that are not collapsed yet; empty means "collapse all" has nothing to do. */
+export const expandedIds = (groups, collapsed) => groups.filter((g) => !collapsed.has(g.id)).map((g) => g.id);

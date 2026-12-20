@@ -14,3 +14,4 @@ export function addGroup(groups: Group[], id: string, name: string): Group[];
 export function renameGroup(groups: Group[], id: string, name: string): Group[];
 export function deleteGroup(groups: Group[], id: string): Group[];
 export function groupOf(groups: Group[], id: string): Group | undefined;
+export function expandedIds(groups: Group[], collapsed: Set<string>): string[];
