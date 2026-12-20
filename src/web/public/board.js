@@ -683,14 +683,15 @@ function groupBlock(g, row) {
   const box = h('div', 'g');
   const hd = h('div', 'gh');
   hd.draggable = true;
-  hd.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name));
+  // the total sits right of the name and stays when expanded; unread is right-justified and only while folded
+  const c = counts(g.ids, unreadOf);
+  const total = h('span', 'ub neutral', String(c.total));
+  total.title = c.total + ' thread' + (c.total === 1 ? '' : 's');
+  hd.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name), total);
   if (isCollapsed) {
-    const c = counts(g.ids, unreadOf);
-    const total = h('span', 'ub neutral', String(c.total));
-    total.title = c.total + ' thread' + (c.total === 1 ? '' : 's');
     const un = h('span', 'ub' + (c.unread ? '' : ' hidden'), String(c.unread));
     un.title = c.unread + ' thread' + (c.unread === 1 ? '' : 's') + ' with unread messages';
-    hd.append(total, un);
+    hd.append(un);
   }
   on(hd, 'click', () => {
     if (!longPressed) toggleGroup(g.id);
