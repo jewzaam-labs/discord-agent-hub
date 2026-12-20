@@ -77,6 +77,16 @@ const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
     { state: 'pending', tag: 'conflict, skipped' },
   ],
   [
+    'conflict after a clean review of the head (stacked PR whose base moved): Editing, not Ready',
+    { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRef: 'claude/targets-on-sky' },
+    { state: 'editing', tag: 'conflict', tone: 'y' },
+  ],
+  [
+    'conflict after a review with findings still shows the conflict',
+    { agentReview: { sha: SHA, findings: 2 }, mergeable: 'CONFLICTING' },
+    { state: 'editing', tag: 'conflict' },
+  ],
+  [
     'reviewing: check in progress',
     {
       agentReview: null,
