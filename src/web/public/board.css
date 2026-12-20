@@ -1491,12 +1491,18 @@ button:disabled {
 }
 
 /* thread groups: a header row per group; threads keep their normal padding (no indent) */
+/* the box is a subtle neutral frame (the selected thread's blue outline stays distinct); -2px margin cancels border+padding so content does not shift */
+.g {
+  margin: 4px -2px 2px;
+  padding: 1px;
+  border: 1px solid #2f384a;
+  border-radius: 11px;
+}
 .gh {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 2px 9px 2px 3px;
-  margin-top: 4px;
   border-radius: 9px;
   cursor: pointer;
   color: var(--mut);
