@@ -136,6 +136,9 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
 
   const rc = p.checks.find((c) => c.name === REVIEW_CHECK);
   const hasReview = p.agentReview?.sha === p.headSha;
+  // A conflict needs the author whatever the review says: a stacked PR's base can move after its head was reviewed (owner 2026-12-20, skyfolio#86).
+  if (hasReview && (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY'))
+    return { state: 'editing', tag: 'conflict', tone: 'y', detail: `updated ${ago(now - updated)}` };
   const runStart = ms(p.reviewRunningSince);
   if (runStart && !hasReview && now - runStart < RUNNING_MAX_MS)
     return { state: 'reviewing', tag: `running ${mins(now - runStart)}m`, tone: 'b', detail: `sha ${sha7}` };
