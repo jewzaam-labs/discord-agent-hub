@@ -1222,10 +1222,12 @@ button:disabled {
   background: #1c2535;
   border-color: #35507d;
 }
-.s.dropb {
+.s.dropb,
+.gh.dropb {
   box-shadow: 0 -2px 0 var(--acc);
 }
-.s.dropa {
+.s.dropa,
+.gh.dropa {
   box-shadow: 0 2px 0 var(--acc);
 }
 .ctx {
@@ -1484,5 +1486,68 @@ button:disabled {
     padding: 0;
     border: 0;
     background: none;
+  }
+}
+
+/* thread groups: a header row per group; threads keep their normal padding (no indent) */
+.gh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  margin-top: 4px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--mut);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+.gh:hover {
+  background: #171c26;
+}
+.gh .gc {
+  width: 10px;
+  text-align: center;
+  flex: none;
+}
+.gh .gn {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* the total bubble is the unread bubble's shape in a neutral colour */
+.ub.neutral {
+  background: #2a3242;
+  color: var(--tx);
+}
+.gh .ub {
+  margin-left: 0;
+}
+.gh.gdrag {
+  background: #1c2535;
+  outline: 1px solid #35507d;
+  color: var(--tx);
+}
+.gh.dropin {
+  background: #1c2535;
+  outline: 1px dashed var(--acc);
+}
+.ge {
+  padding: 6px 9px;
+  color: var(--mut);
+  font-size: 12px;
+}
+/* while a group is dragged every group folds, so headers are the only things to place it against */
+#side.dragg .gm {
+  display: none;
+}
+@media (max-width: 760px) {
+  .gh {
+    padding: 11px 10px;
   }
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { HELP } from '../src/service/commands.ts';
 import { DUMP_PROMPT, spawnDetached } from '../src/service/hub.ts';
+import { normalizeState } from '../src/service/state.ts';
 import type { AuthPort } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
@@ -735,6 +736,35 @@ test('list order: persisted, and open threads missing from it are appended newes
   st.order = [];
   st.threads[b]!.created = 0;
   assert.deepEqual(h.hub.snapshot().order, [a, b], 'newest created first');
+});
+
+test('thread groups: persisted, members must be open threads in one group only, close removes the member', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const a = await h.thread('a');
+  const b = await h.thread('b');
+  assert.deepEqual(h.hub.snapshot().groups, []);
+  h.hub.setGroups([
+    { id: 'g1', name: 'One', members: [a, 'ghost', 'main'] },
+    { id: 'g2', name: 'Two', members: [a, b] },
+  ]);
+  assert.deepEqual(h.hub.snapshot().groups, [
+    { id: 'g1', name: 'One', members: [a] },
+    { id: 'g2', name: 'Two', members: [b] },
+  ]);
+  await say(h, a, '!close');
+  assert.deepEqual(
+    h.hub.snapshot().groups.map((g) => g.members),
+    [[], [b]],
+  );
+  const st = (h.hub as unknown as { store: { state: { groups: unknown } } }).store.state;
+  assert.deepEqual(normalizeState(JSON.parse(JSON.stringify({ groups: st.groups }))).groups, st.groups);
+  assert.deepEqual(
+    normalizeState({
+      groups: [{ id: 'g', name: 'n'.repeat(60), members: ['x', 'x', 5] }, { id: '../', name: 'n', members: [] }, 7],
+    }).groups,
+    [{ id: 'g', name: 'n'.repeat(40), members: ['x'] }],
+  );
 });
 
 test('rename: name cleaned, folder mapping and Discord thread follow; empty name refused', async (t) => {

@@ -13,6 +13,7 @@ import {
   fmtMb,
 } from './format.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
+import { addGroup, counts, deleteGroup, groupOf, layout, moveGroup, moveThread, renameGroup } from './groups.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
@@ -45,7 +46,8 @@ const DOT_HELP = {
   idle: 'Blue: session is alive and waiting for your message',
   stopped: 'Grey: no process; it starts when you send a message',
 };
-let dragId = ''; // thread being dragged in the list
+let dragId = ''; // thread or group being dragged in the list
+let dragKind = ''; // 'thread' | 'group' | ''
 let state = null;
 let pendingOpen = null; // a host's request to open a thread that arrived before the first state
 let skew = 0; // server clock minus local clock, so countdowns follow the hub's clock
@@ -636,10 +638,133 @@ function renderSide() {
     on(mr, 'click', () => select('main'));
     frag.append(mr);
   }
-  const all = orderSessions(state.sessions, state.order);
-  for (const s of visibleSessions(all, unreadOf, sel, cfg.unreadOnly)) frag.append(sessionRow(s, byThread));
+  const all = visibleSessions(orderSessions(state.sessions, state.order), unreadOf, sel, cfg.unreadOnly);
+  const lay = layout(
+    all.map((x) => x.id),
+    groups(),
+  );
+  const row = (id) => sessionRow(session(id), byThread);
+  for (const id of lay.loose) frag.append(row(id));
+  // the unread filter hides groups it emptied; otherwise empty groups stay (they are drop targets)
+  for (const g of lay.groups) if (g.ids.length || !cfg.unreadOnly) frag.append(groupBlock(g, row));
   side.replaceChildren(frag);
 }
+const groups = () => state.groups || [];
+
+// ---------- thread groups (hub keeps the groups; this browser keeps which are collapsed) ----------
+const COLLAPSED_KEY = 'board.collapsedGroups';
+let collapsed = new Set();
+try {
+  collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]'));
+} catch {
+  /* missing or corrupt: all expanded */
+}
+function toggleGroup(id) {
+  if (!collapsed.delete(id)) collapsed.add(id);
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+  } catch {
+    /* storage blocked */
+  }
+  renderSide();
+}
+async function saveGroups(next) {
+  state.groups = next;
+  renderSide();
+  const r = await post('/api/groups', { groups: next });
+  if (!r.ok) {
+    localMsg(sel, 'Groups failed: ' + errText(r));
+    await loadState();
+  }
+}
+const newGroupId = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function groupBlock(g, row) {
+  const isCollapsed = collapsed.has(g.id);
+  const box = h('div', 'g');
+  const hd = h('div', 'gh');
+  hd.draggable = true;
+  hd.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name));
+  if (isCollapsed) {
+    const c = counts(g.ids, unreadOf);
+    const total = h('span', 'ub neutral', String(c.total));
+    total.title = c.total + ' thread' + (c.total === 1 ? '' : 's');
+    const un = h('span', 'ub' + (c.unread ? '' : ' hidden'), String(c.unread));
+    un.title = c.unread + ' thread' + (c.unread === 1 ? '' : 's') + ' with unread messages';
+    hd.append(total, un);
+  }
+  on(hd, 'click', () => {
+    if (!longPressed) toggleGroup(g.id);
+    longPressed = false;
+  });
+  on(hd, 'dragstart', (e) => {
+    hideTip();
+    dragId = g.id;
+    dragKind = 'group';
+    e.dataTransfer.setData('text/plain', g.id);
+    e.dataTransfer.effectAllowed = 'move';
+    // after the browser took the drag image: fold every group so only group headers are left to place against
+    setTimeout(() => ($('side').classList.add('dragg'), hd.classList.add('gdrag')), 0);
+  });
+  on(hd, 'dragend', () => clearDrop());
+  on(hd, 'dragover', (e) => {
+    if (!dragId || dragId === g.id) return;
+    e.preventDefault();
+    clearMarks();
+    if (dragKind === 'thread') hd.classList.add('dropin');
+    else hd.classList.add(e.clientY > hd.getBoundingClientRect().top + hd.offsetHeight / 2 ? 'dropa' : 'dropb');
+  });
+  on(hd, 'drop', (e) => {
+    e.preventDefault();
+    const after = hd.classList.contains('dropa');
+    const [id, kind] = [dragId, dragKind];
+    clearDrop();
+    if (kind === 'group') saveGroups(moveGroup(groups(), id, g.id, after));
+    else if (kind === 'thread') saveGroups(moveThread(groups(), id, g.id)); // a collapsed group stays collapsed
+  });
+  on(hd, 'contextmenu', (e) => {
+    e.preventDefault();
+    openGroupMenu(g.id, e.clientX, e.clientY);
+  });
+  let lp = 0;
+  on(hd, 'touchstart', (e) => {
+    const t = e.touches[0];
+    lp = setTimeout(() => {
+      longPressed = true;
+      openGroupMenu(g.id, t.clientX, t.clientY);
+    }, 500);
+  });
+  for (const ev of ['touchend', 'touchmove', 'touchcancel'])
+    on(hd, ev, () => (clearTimeout(lp), longPressed && setTimeout(() => (longPressed = false), 400)));
+  box.append(hd);
+  if (!isCollapsed) {
+    const body = h('div', 'gm');
+    body.append(...g.ids.map(row));
+    if (!g.ids.length) body.append(h('div', 'ge', 'Empty: drop threads here'));
+    box.append(body);
+  }
+  return box;
+}
+// a thread dropped on another row: inside a group it joins that group there; outside it leaves its group and takes that place
+function dropThread(id, targetId, after) {
+  const tg = groupOf(groups(), targetId);
+  if (tg) return saveGroups(moveThread(groups(), id, tg.id, targetId, after));
+  if (groupOf(groups(), id)) saveGroups(moveThread(groups(), id, null));
+  setOrder(dropAt(fullOrder(), id, targetId, after));
+}
+on($('side'), 'dragover', (e) => {
+  if (!dragId || e.target !== $('side')) return;
+  e.preventDefault();
+  clearMarks();
+});
+on($('side'), 'drop', (e) => {
+  if (!dragId || e.target !== $('side')) return;
+  e.preventDefault();
+  const [id, kind] = [dragId, dragKind];
+  clearDrop();
+  if (kind === 'thread')
+    saveGroups(moveThread(groups(), id, null)); // empty space below the list: ungroup
+  else if (groups().length) saveGroups(moveGroup(groups(), id, groups()[groups().length - 1].id, true));
+});
 // the open thread in a visible tab is being read: its count is about to clear
 const reading = () => document.visibilityState === 'visible' && hold !== sel;
 const unreadOf = (id) => (id === sel && reading() ? 0 : (state.unread && state.unread[id]) || 0);
@@ -715,12 +840,13 @@ function sessionRow(s, byThread) {
   on(r, 'dragstart', (e) => {
     hideTip();
     dragId = s.id;
+    dragKind = 'thread';
     e.dataTransfer.setData('text/plain', s.id);
     e.dataTransfer.effectAllowed = 'move';
   });
   on(r, 'dragend', () => clearDrop());
   on(r, 'dragover', (e) => {
-    if (!dragId || dragId === s.id) return;
+    if (dragKind !== 'thread' || dragId === s.id) return;
     e.preventDefault();
     const box = r.getBoundingClientRect();
     clearMarks();
@@ -730,8 +856,9 @@ function sessionRow(s, byThread) {
     e.preventDefault();
     const after = r.classList.contains('dropa');
     const id = dragId;
+    const dragKindWas = dragKind;
     clearDrop();
-    if (id) setOrder(dropAt(fullOrder(), id, s.id, after));
+    if (id && dragKindWas === 'thread') dropThread(id, s.id, after);
   });
   on(r, 'contextmenu', (e) => {
     e.preventDefault();
@@ -772,10 +899,13 @@ function showTip(row, text) {
 }
 let longPressed = false;
 function clearMarks() {
-  for (const e of document.querySelectorAll('.dropa, .dropb')) e.classList.remove('dropa', 'dropb');
+  for (const e of document.querySelectorAll('.dropa, .dropb, .dropin')) e.classList.remove('dropa', 'dropb', 'dropin');
 }
 function clearDrop() {
   dragId = '';
+  dragKind = '';
+  $('side').classList.remove('dragg');
+  for (const e of document.querySelectorAll('.gdrag')) e.classList.remove('gdrag');
   clearMarks();
   if (sidePending) {
     sidePending = false;
@@ -830,6 +960,7 @@ function openMenu(id, x, y) {
     items.push(on(a, 'click', closeMenu));
   }
   items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
+  items.push(item('Group…', () => groupPicker(id, x, y)));
   items.push(
     twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => {
       closeMenu();
@@ -841,6 +972,63 @@ function openMenu(id, x, y) {
   menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
   menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
 }
+// a text box in the menu: Enter confirms, a blank or unchanged name does nothing
+function nameMenu(x, y, text, ok) {
+  const inp = h('input');
+  inp.maxLength = 40;
+  inp.value = text;
+  on(inp, 'keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const v = inp.value.trim();
+    closeMenu();
+    if (v) ok(v);
+  });
+  menu.replaceChildren(inp);
+  menu.classList.remove('hidden');
+  menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+  inp.focus();
+  inp.select();
+}
+// "Group…" of a thread's menu: pick a group, a new one, or none (the way to group on touch screens)
+function groupPicker(id, x, y) {
+  const cur = groupOf(groups(), id);
+  const pick = (gid) => () => (closeMenu(), saveGroups(moveThread(groups(), id, gid)));
+  const b = (label, fn) => on(h('button', 'btn', label), 'click', fn);
+  const items = groups()
+    .filter((g) => !cur || g.id !== cur.id)
+    .map((g) => b('→ ' + g.name, pick(g.id)));
+  items.push(
+    b('New group…', () =>
+      nameMenu(x, y, '', (name) => {
+        const gid = newGroupId();
+        saveGroups(moveThread(addGroup(groups(), gid, name), id, gid));
+      }),
+    ),
+  );
+  if (cur) items.push(b('Remove from ' + cur.name, pick(null)));
+  menu.replaceChildren(...items);
+}
+// right-click / long-press menu of a group header
+function openGroupMenu(gid, x, y) {
+  const list = groups();
+  const i = list.findIndex((g) => g.id === gid);
+  if (i < 0) return;
+  const b = (label, fn, cls) => on(h('button', 'btn' + (cls ? ' ' + cls : ''), label), 'click', fn);
+  const shift = (d) => () => (closeMenu(), saveGroups(moveGroup(list, gid, list[i + d].id, d > 0)));
+  const items = [b('Rename', () => nameMenu(x, y, list[i].name, (n) => saveGroups(renameGroup(groups(), gid, n))))];
+  if (i > 0) items.push(b('Move up', shift(-1)));
+  if (i < list.length - 1) items.push(b('Move down', shift(1)));
+  items.push(b('Delete group (keeps threads)', () => (closeMenu(), saveGroups(deleteGroup(groups(), gid))), 'dng'));
+  menu.replaceChildren(...items);
+  menu.classList.remove('hidden');
+  menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+}
+on($('newg'), 'click', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  nameMenu(r.left, r.bottom + 4, '', (name) => saveGroups(addGroup(groups(), newGroupId(), name)));
+});
 on(document, 'mousedown', (e) => menu.contains(e.target) || closeMenu());
 on(document, 'touchstart', (e) => menu.contains(e.target) || closeMenu());
 on(document, 'keydown', (e) => e.key === 'Escape' && closeMenu());
