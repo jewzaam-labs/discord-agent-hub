@@ -73,6 +73,15 @@ export interface LoginStatus {
   loginExpiresAt: number | null; // ms
 }
 
+export const AUTH_CHECK_SLOW_MS = 6 * 3_600_000;
+export const AUTH_CHECK_FAST_MS = 3_600_000;
+
+/** Delay to the next login check: hourly when logged out, the check failed (st null) or the login ends in under 2 days, else 6 h. */
+export function authCheckInterval(st: LoginStatus | null, now: number): number {
+  if (!st || !st.loggedIn) return AUTH_CHECK_FAST_MS;
+  return st.loginExpiresAt !== null && st.loginExpiresAt - now < 2 * DAY ? AUTH_CHECK_FAST_MS : AUTH_CHECK_SLOW_MS;
+}
+
 /** Runs `claude auth status --json` (claude from PATH: the hub does not know the runner's executable). Keeps only loggedIn and
  * loginExpiresAt; email, org and the rest are dropped here and stdout is never logged. Throws a fixed message when the check itself fails. */
 export function checkClaudeAuth(timeoutMs = 20_000): Promise<LoginStatus> {

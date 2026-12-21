@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AUTH_CHECK_FAST_MS,
+  AUTH_CHECK_SLOW_MS,
   AUTH_REPEAT_MS,
+  authCheckInterval,
   authMessage,
   authStep,
   isAuthError,
@@ -92,4 +95,17 @@ test('hub: login check alerts once on logged out, warns once, 3 failures alert o
   await run();
   await run();
   assert.equal(mainPosts().filter((x) => /check is failing/.test(x)).length, 1);
+});
+
+test('authCheckInterval: 6 h normally, 1 h when logged out, failing or ending within 2 days', () => {
+  const now = 1_000_000_000_000;
+  const DAY = 86_400_000;
+  const ok = (d: number | null): LoginStatus => ({ loggedIn: true, loginExpiresAt: d === null ? null : now + d });
+  assert.equal(authCheckInterval(ok(30 * DAY), now), AUTH_CHECK_SLOW_MS);
+  assert.equal(authCheckInterval(ok(null), now), AUTH_CHECK_SLOW_MS);
+  assert.equal(authCheckInterval(ok(2 * DAY), now), AUTH_CHECK_SLOW_MS);
+  assert.equal(authCheckInterval(ok(2 * DAY - 1), now), AUTH_CHECK_FAST_MS);
+  assert.equal(authCheckInterval(ok(-DAY), now), AUTH_CHECK_FAST_MS);
+  assert.equal(authCheckInterval({ loggedIn: false, loginExpiresAt: null }, now), AUTH_CHECK_FAST_MS);
+  assert.equal(authCheckInterval(null, now), AUTH_CHECK_FAST_MS);
 });
