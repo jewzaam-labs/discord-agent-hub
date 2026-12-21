@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   type AuthState,
+  AUTH_CHECK_FAST_MS,
+  AUTH_CHECK_SLOW_MS,
+  authCheckInterval,
   CHECK_FAIL_LIMIT,
   CHECK_FAILING_MESSAGE,
   type LoginStatus,
@@ -335,6 +338,7 @@ export class Hub implements HubApi {
   private loginState: AuthState = newAuthState();
   private authCheck: (() => Promise<LoginStatus>) | null;
   private checkFails = 0;
+  private authDelay = AUTH_CHECK_SLOW_MS; // set by each login check (hourly when logged out, failing or ending soon)
   private lastFinal = new Map<string, string>(); // last final assistant text per session, to classify an errored turn
   private dropUp: boolean | null = null;
   private rulesSeen = '';
@@ -532,7 +536,10 @@ export class Hub implements HubApi {
     this.every(10 * 60_000, async () => this.sweepVoice());
     if (this.authCheck) {
       this.tracked.setTimeout(() => this.track(this.runAuthCheck()), 60_000);
-      this.every(30 * 60_000, () => this.runAuthCheck());
+      this.every(
+        () => this.authDelay,
+        () => this.runAuthCheck(),
+      );
     }
     this.track(this.pollPrs());
     this.track(this.checkDrop());
@@ -676,14 +683,17 @@ export class Hub implements HubApi {
     this.bg.add(q);
   }
 
-  private every(ms: number, fn: () => Promise<void>): void {
+  private every(ms: number | (() => number), fn: () => Promise<void>): void {
     const arm = (): void => {
       if (this.stopped) return;
-      this.tracked.setTimeout(() => {
-        void fn()
-          .catch((e) => this.log.error('timer', { detail: full(e) }))
-          .finally(arm);
-      }, ms);
+      this.tracked.setTimeout(
+        () => {
+          void fn()
+            .catch((e) => this.log.error('timer', { detail: full(e) }))
+            .finally(arm);
+        },
+        typeof ms === 'number' ? ms : ms(),
+      );
     };
     arm();
   }
@@ -894,12 +904,14 @@ export class Hub implements HubApi {
     try {
       st = await this.authCheck!();
     } catch (e) {
+      this.authDelay = AUTH_CHECK_FAST_MS;
       this.log.warn(`login check failed: ${(e as Error).message}`); // fixed text from checkClaudeAuth, never output of the command
       if (++this.checkFails === CHECK_FAIL_LIMIT)
         await this.safe('say', () => this.chat.say('main', { text: CHECK_FAILING_MESSAGE }));
       return;
     }
     this.checkFails = 0;
+    this.authDelay = authCheckInterval(st, this.clock.now());
     this.authSignal({ loggedOut: !st.loggedIn });
     if (!st.loggedIn) return;
     const level = loginWarning(st.loginExpiresAt, this.clock.now(), this.store.state.loginWarned);
