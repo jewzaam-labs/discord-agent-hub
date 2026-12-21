@@ -40,3 +40,12 @@ Rules for where actions go on the board and how they look. They are drawn from p
 
 - A card that links somewhere (PR cards open the PR) keeps its whole surface as the link. A row action inside it stops the click from opening the link.
 - Links to other sites open in a new tab (`rel="noopener noreferrer"`).
+
+## PR card labels
+
+Top right of a PR card, in this order (all in the Ready list unless noted):
+
+| Label    | Tone   | Meaning                                                                                                                                 |
+| -------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| approved | purple | The owner approved the current head; the reason follows when something blocks the merge (`approved · checks failing`).                  |
+| queued   | teal   | Queued to merge: in GitHub's merge queue or auto-merge enabled. Shown with or without `approved`; never moves the card out of its list. |

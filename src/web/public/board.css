@@ -217,6 +217,11 @@ button:disabled {
   justify-content: space-between;
   gap: 8px;
 }
+.pc .tags {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+}
 .pc .t b {
   font-weight: 600;
   font-size: 14px;
@@ -268,6 +273,10 @@ button:disabled {
 .tag.r {
   background: #3d1519;
   color: var(--bad);
+}
+.tag.te {
+  background: #0f3a3a;
+  color: #4fd1c5;
 }
 .tag.pu {
   background: #2b1d4a;
