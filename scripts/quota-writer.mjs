@@ -15,7 +15,7 @@ if (!out) {
 const WINDOW_HOURS = { seven_day: 168, five_hour: 5 };
 // Watchdog: on 2026-12-20 the scheduled run sat idle for minutes and the task's IgnoreNew skipped every later run, so quota.json went stale. A worker
 // thread kills this process after WATCHDOG_MS (a stall inside a synchronous call blocks this thread's timers) and logs the stage reached.
-const WATCHDOG_MS = 3000;
+const WATCHDOG_MS = 120_000; // a healthy run is a few seconds now that the cost scan is gone: 2 minutes is a stall
 const STAGES = ['start', 'credentials read', 'usage fetched', 'written'];
 const progress = new Int32Array(new SharedArrayBuffer(4));
 new Worker(
