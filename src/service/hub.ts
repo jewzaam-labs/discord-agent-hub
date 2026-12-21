@@ -5,6 +5,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  type AuthState,
+  CHECK_FAIL_LIMIT,
+  CHECK_FAILING_MESSAGE,
+  type LoginStatus,
+  authMessage,
+  authStep,
+  isAuthError,
+  loginWarning,
+  newAuthState,
+  warnMessage,
+} from './auth-alert.ts';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
@@ -175,6 +187,7 @@ export interface HubOptions {
   settings: HubSettings;
   prFeed?: PrFeed | null;
   quota?: () => Quota | null;
+  authCheck?: () => Promise<LoginStatus>; // `claude auth status`; unset = no proactive login check
   auth?: AuthPort;
   clock?: Clock;
   log?: Logger;
@@ -319,6 +332,10 @@ export class Hub implements HubApi {
   private discordUp = false;
   private reposting = false;
   private runnerUp = false;
+  private loginState: AuthState = newAuthState();
+  private authCheck: (() => Promise<LoginStatus>) | null;
+  private checkFails = 0;
+  private lastFinal = new Map<string, string>(); // last final assistant text per session, to classify an errored turn
   private dropUp: boolean | null = null;
   private rulesSeen = '';
   private lastRules: rules.RulesSnapshot | undefined; // last snapshot taken: stands in for a file that cannot be read now
@@ -336,6 +353,7 @@ export class Hub implements HubApi {
     this.guildId = o.guildId ?? null;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
+    this.authCheck = o.authCheck ?? null;
     this.auth = o.auth ?? null;
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? nullLogger;
@@ -512,6 +530,10 @@ export class Hub implements HubApi {
       this.publish(); // quota and countdowns change without any event
     });
     this.every(10 * 60_000, async () => this.sweepVoice());
+    if (this.authCheck) {
+      this.tracked.setTimeout(() => this.track(this.runAuthCheck()), 60_000);
+      this.every(30 * 60_000, () => this.runAuthCheck());
+    }
     this.track(this.pollPrs());
     this.track(this.checkDrop());
     this.track(this.pollInject());
@@ -792,6 +814,7 @@ export class Hub implements HubApi {
           this.addChat({ threadId: id, role: 'assistant', text: e.text });
           return;
         }
+        this.lastFinal.set(id, e.text.slice(0, 500));
         const c = this.compacts.get(id);
         if (c && c.stage !== 'resume') {
           // the handoff reply and the /compact output are the sequence's own business: not posted
@@ -835,6 +858,9 @@ export class Hub implements HubApi {
         return;
       }
       case 'turn.finished':
+        if (e.result === 'success') this.authSignal({ reactive: false });
+        else if (e.result === 'error' && isAuthError(this.lastFinal.get(id) ?? '')) this.authSignal({ reactive: true });
+        this.lastFinal.delete(id);
         this.setTyping(id, false);
         this.turnFiles.delete(id);
         this.ackPending.delete(id);
@@ -852,6 +878,7 @@ export class Hub implements HubApi {
         return;
       }
       case 'session.error':
+        if (isAuthError(e.code)) this.authSignal({ reactive: true });
         this.setTyping(id, false);
         this.compacts.delete(id);
         await this.notify(id, `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})`, true);
@@ -859,6 +886,39 @@ export class Hub implements HubApi {
       default:
         return;
     }
+  }
+
+  /** One `claude auth status` check: logged out = failing alert; a login ending within 7/3/1 days = heads-up (each once). */
+  private async runAuthCheck(): Promise<void> {
+    let st: LoginStatus;
+    try {
+      st = await this.authCheck!();
+    } catch (e) {
+      this.log.warn(`login check failed: ${(e as Error).message}`); // fixed text from checkClaudeAuth, never output of the command
+      if (++this.checkFails === CHECK_FAIL_LIMIT)
+        await this.safe('say', () => this.chat.say('main', { text: CHECK_FAILING_MESSAGE }));
+      return;
+    }
+    this.checkFails = 0;
+    this.authSignal({ loggedOut: !st.loggedIn });
+    if (!st.loggedIn) return;
+    const level = loginWarning(st.loginExpiresAt, this.clock.now(), this.store.state.loginWarned);
+    if (level === null || st.loginExpiresAt === null) return;
+    this.store.state.loginWarned = { expiresAt: st.loginExpiresAt, level };
+    this.store.save();
+    await this.safe('say', () => this.chat.say('main', { text: warnMessage(st.loginExpiresAt!), mention: true }));
+  }
+
+  /** Feeds the auth-expiry detector and posts its message to the main thread. */
+  private authSignal(p: Partial<Pick<AuthState, 'reactive' | 'loggedOut'>>): void {
+    Object.assign(this.loginState, p);
+    const a = authStep(this.loginState, this.clock.now());
+    if (a)
+      this.track(
+        this.safe('say', () =>
+          this.chat.say('main', { text: authMessage(a, this.loginState), mention: a !== 'recover' }),
+        ),
+      );
   }
 
   private async notify(threadId: string, t: string, mention: boolean): Promise<void> {

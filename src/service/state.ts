@@ -44,6 +44,7 @@ export interface PersistedState {
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
   groups: ThreadGroup[]; // owner's thread groups, in display order
+  loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
 }
 
 export const emptyState = (): PersistedState => ({
@@ -121,6 +122,9 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
       if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
     }
+  const lw = raw['loginWarned'];
+  if (isObj(lw) && num(lw['expiresAt']) && num(lw['level']))
+    s.loginWarned = { expiresAt: lw['expiresAt'] as number, level: lw['level'] as number };
   if (Array.isArray(raw['order']))
     s.order = [...new Set(raw['order'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))];
   if (Array.isArray(raw['groups'])) {
