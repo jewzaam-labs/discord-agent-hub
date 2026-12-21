@@ -175,8 +175,16 @@ export const compactFocus = (focus: string, p: string): string =>
   (p
     ? `After the compaction read ${p} first, then continue with the next steps in it.`
     : 'After the compaction read the newest file in the handoff folder first.');
-export const resumePrompt = (p: string): string =>
-  `The context was compacted. Read ${p || 'the newest handoff note'} now, then continue with the next steps in it. Reply with one short line.`;
+// Compaction drops the rules text from the conversation: name the rules files (absolute paths) and say why they bind.
+export const resumePrompt = (p: string, ruleFiles: string[] = []): string =>
+  [
+    'The context was compacted. Before anything else, re-read the rules: compaction removed the detailed rules from your memory, but they still apply.',
+    ruleFiles.length
+      ? `Read now, in full, with the Read tool:\n${ruleFiles.map((f) => `- ${f}`).join('\n')}`
+      : 'Read now, in full: SESSION-BOOT.md, USER-RULES.md, PROCESS.md and the CLAUDE.md files of your project and home folder.',
+    "Why: they are the owner's standing instructions and override your defaults (work runs in background agents, PRs are reported as links in the reply, short replies, never share codes or credentials, no @-mentions). Sessions that skip them keep breaking things the owner already told them.",
+    `Then read ${p || 'the newest handoff note'} and continue with the next steps in it. Reply with one short line (do not summarise the rules).`,
+  ].join('\n');
 
 const fileHint = (roots: string[]): string =>
   'File sharing: to send the user a screenshot or file, put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
@@ -1222,7 +1230,14 @@ export class Hub implements HubApi {
         await this.toSession(meta, compactFocus(c.focus, c.path), { typing: true, raw: true });
       } else if (c.stage === 'compact') {
         c.stage = 'resume';
-        await this.toSession(meta, resumePrompt(c.path), { typing: true, raw: true });
+        await this.toSession(
+          meta,
+          resumePrompt(
+            c.path,
+            this.rulesCfg.files.filter((f) => fs.existsSync(f)),
+          ),
+          { typing: true, raw: true },
+        );
       } else {
         this.compacts.delete(id);
         const note = c.path

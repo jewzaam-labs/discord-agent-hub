@@ -48,7 +48,17 @@ test('prompt texts', () => {
     `/compact keep x. After the compaction read ${HANDOFF} first, then continue with the next steps in it.`,
   );
   assert.match(compactFocus('', ''), /^\/compact After the compaction read the newest file/);
-  assert.match(resumePrompt(HANDOFF), /^The context was compacted\. Read \S+ now, then continue .* one short line\.$/);
+  const r = resumePrompt(HANDOFF, ['C:\\s\\_claude\\PROCESS.md', 'C:\\h\\.claude\\CLAUDE.md']);
+  assert.match(r, /^The context was compacted\. Before anything else, re-read the rules/);
+  assert.match(r, /removed the detailed rules/);
+  assert.match(r, /- C:\\s\\_claude\\PROCESS\.md\n- C:\\h\\\.claude\\CLAUDE\.md\n/);
+  assert.match(r, /standing instructions and override your defaults/);
+  assert.match(
+    r,
+    new RegExp(`Then read ${HANDOFF} and continue with the next steps in it\\. Reply with one short line`),
+  );
+  assert.ok(r.split('\n').length <= 12);
+  assert.match(resumePrompt('', []), /SESSION-BOOT\.md.*newest handoff note/s);
 });
 
 test('!compact runs dump -> /compact -> resume and posts only the closing note', async (t) => {
@@ -66,7 +76,10 @@ test('!compact runs dump -> /compact -> resume and posts only the closing note',
     `/compact keep the rest. After the compaction read ${HANDOFF} first, then continue with the next steps in it.`,
   );
   await finish(h, id, null);
-  assert.equal(sentTexts(h)[3], resumePrompt(HANDOFF));
+  assert.match(
+    sentTexts(h)[3]!,
+    /^The context was compacted[^]*\n- \S+SESSION-BOOT\.md\n[^]*Then read \/work\/handoff\/2026-12-15-x\.md/,
+  );
   assert.equal(h.chat.said.length, said); // nothing posted yet
   await finish(h, id, 'Read it, continuing.');
   const out = h.chat.texts(id).slice(-2);
@@ -96,7 +109,7 @@ test('a missing HANDOFF line still compacts, with the fallback text', async (t) 
   await finish(h, id, 'I forgot the line');
   assert.equal(sentTexts(h)[2], '/compact After the compaction read the newest file in the handoff folder first.');
   await finish(h, id, null);
-  assert.match(sentTexts(h)[3]!, /Read the newest handoff note now/);
+  assert.match(sentTexts(h)[3]!, /Then read the newest handoff note and continue/);
   await finish(h, id, 'ok');
   assert.match(h.chat.texts(id).at(-1)!, /No handoff note was written/);
 });
