@@ -1,4 +1,5 @@
 // Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
+import { checkClaudeAuth } from './service/auth-alert.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { denyList, hubGzDir } from './discord/files.ts';
@@ -163,6 +164,7 @@ export async function start(
       chat,
       settings,
       prFeed,
+      authCheck: () => checkClaudeAuth(),
       quota: () =>
         readQuota(settings.quotaFile, Date.now(), {
           warn: (msg) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)),

@@ -124,6 +124,16 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 - Runner offline chip: check the runner and `runner.url` / token file.
 - Run `npm run check:discord` to validate bot setup.
 
+## Claude login alerts
+
+The hub posts to the Main thread in these cases. The patterns for session errors are `AUTH_ERROR_PATTERNS` in `src/service/auth-alert.ts`.
+
+- **Login expired:** a session turn failed with a login error ("Failed to authenticate", "Please run /login", "authentication_failed", ...), or the check below says logged out. One message, repeated every 6 hours while it lasts, then "Claude login works again." (a successful turn, or the check seeing a login again after a logged-out result).
+- **Heads-up:** one minute after start and every 30 minutes the hub runs `claude auth status --json` (`claude` from PATH; the hub does not know the runner's executable) and reads only `loggedIn` and `loginExpiresAt`; email and organisation are dropped and the output is never logged. When the login ends within 7, 3 or 1 days it says "Your Claude login ends on <date>"; each threshold is sent once per expiry (kept in the hub state file, so a restart does not repeat it).
+- **Check failing:** if the check itself fails (timeout, no JSON) 3 times in a row, one message says so; a single failure only goes to the log.
+
+Fix, on the laptop: 1. start a `claude` session in a terminal; 2. run `/login` and choose the subscription; 3. copy the login URL to your own machine and sign in there; 4. paste the code it gives you back into the console. Never post the code anywhere. A one-year token (`claude setup-token`) exists but is not set up: it cannot read usage data, which the quota chip needs.
+
 ## Inject folder (notices from local automation)
 
 Machine tools outside the hub (the PR notifier) deliver a notice to a thread by writing `<stateDir>/inject/<id>.json` (write `<id>.json.tmp`, then rename; `.tmp` files are ignored): `{"threadId": "<thread id>", "text": "<1-8000 chars>", "from": "<short name>", "forUser": false}`. Write only while `<stateDir>/inject-ready` exists; the hub creates it at start and removes it at stop. Files are read at start and every 30 s, then deleted (also when invalid, unknown thread or closed thread; a warning without the text is logged). Default: the text goes to the session as raw input prefixed `[automated, <from>] ` and shows as an `inject` chat entry. `forUser: true`: the text is posted in the thread with a mention and shown as a `system` chat entry; the session does not see it.
