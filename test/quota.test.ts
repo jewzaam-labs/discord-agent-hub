@@ -36,13 +36,22 @@ test('quota: defaults, clamping, BOM, numeric resets (seconds and ms)', () => {
 test('quota: null for missing, stale, invalid, unreadable', () => {
   assert.equal(readQuota(undefined, NOW), null);
   assert.equal(readQuota(path.join(tmp, 'nope.json'), NOW), null);
-  assert.equal(readQuota(file('{"percentLeft":5}', 15 * 60_000 + 1000), NOW), null);
-  assert.notEqual(readQuota(file('{"percentLeft":5}', 14 * 60_000), NOW), null);
   assert.equal(readQuota(file('{"percentLeft":"5"}'), NOW), null);
   assert.equal(readQuota(file('{"percentLeft":null}'), NOW), null);
   assert.equal(readQuota(file('null'), NOW), null);
   assert.equal(readQuota(file('{oops'), NOW), null);
   assert.equal(readQuota(tmp, NOW), null);
+});
+test('quota: a stale file keeps the last known value, marked with asOf, until its window has reset', () => {
+  const old = 15 * 60_000 + 1000;
+  const live = readQuota(file('{"percentLeft":5}', 14 * 60_000), NOW);
+  assert.equal(live?.asOf, undefined);
+  const stale = readQuota(file('{"percentLeft":5,"resetsAt":"2026-12-15T00:00:00Z"}', old), NOW);
+  assert.equal(stale?.percentLeft, 5);
+  assert.equal(stale?.asOf, NOW - old);
+  assert.equal(readQuota(file('{"percentLeft":5}', 3 * 86_400_000), NOW)?.asOf, NOW - 3 * 86_400_000);
+  assert.equal(readQuota(file('{"percentLeft":5,"resetsAt":"2026-12-12T11:00:00Z"}', old), NOW), null);
+  assert.notEqual(readQuota(file('{"percentLeft":5,"resetsAt":"2026-12-12T11:00:00Z"}', 0), NOW), null);
 });
 test('quota: read and parse failures are logged, stale files are not', () => {
   const rec: unknown[][] = [];

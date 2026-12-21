@@ -119,6 +119,9 @@ button:disabled {
   background: var(--line);
   margin: 0 6px;
 }
+.use.stale {
+  opacity: 0.55;
+}
 .use {
   cursor: default;
   width: 280px;

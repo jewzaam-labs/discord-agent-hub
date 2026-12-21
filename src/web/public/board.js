@@ -328,7 +328,7 @@ function renderTop() {
   const q = state.quota;
   if (q) {
     top.append(h('div', 'sep'));
-    const use = h('div', 'chip use');
+    const use = h('div', 'chip use' + (q.asOf ? ' stale' : ''));
     const d = h('div');
     let line = ' · ' + Math.round(q.percentLeft) + '% left';
     if (q.resetsAt) {
@@ -348,6 +348,16 @@ function renderTop() {
     if (typeof q.costUsd === 'number') {
       line += ' · ' + fmtUsd(q.costUsd);
       help.push('Cost: all Claude Code usage on this host in this window, at API list price (not an invoice).');
+    }
+    if (q.asOf) {
+      const at = new Date(q.asOf).toLocaleString('en-US', {
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      line += ' · stale since ' + at;
+      help.push('Stale: the quota writer has not updated this since ' + at + '; the numbers are the last known.');
     }
     use.title = help.join('\n');
     // grey = the window, green = how far into it we are, orange = quota used (red when that is ahead of the time that has passed)
