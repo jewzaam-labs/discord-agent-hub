@@ -145,7 +145,6 @@ export interface Quota {
   label: string; // '7-day'
   windowMs?: number | null; // length of the quota window; with resetsAt it places "now" inside the window
   asOf?: number; // set only when the file is older than the writer interval allows (the writer is stalled): ms epoch of the last write, the board marks the chip stale
-  costUsd?: number; // API-equivalent cost of all Claude Code usage on the host inside the window (from the transcripts, by the quota writer); an aggregate only
 }
 
 export interface BoardState {
