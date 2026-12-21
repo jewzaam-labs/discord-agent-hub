@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { windowCost } from '../src/service/window-cost.ts';
 
 const [out, bucket = 'seven_day'] = process.argv.slice(2);
@@ -13,6 +14,27 @@ if (!out) {
   process.exit(2);
 }
 const WINDOW_HOURS = { seven_day: 168, five_hour: 5 };
+// Watchdog: on 2026-12-20 the scheduled run sat idle for minutes and the task's IgnoreNew skipped every later run, so quota.json went stale. A worker
+// thread kills this process after WATCHDOG_MS (a stall inside a synchronous call blocks this thread's timers) and logs the stage reached.
+const WATCHDOG_MS = 3000;
+const STAGES = ['start', 'credentials read', 'usage fetched', 'window cost scanned', 'written'];
+const progress = new Int32Array(new SharedArrayBuffer(4));
+new Worker(
+  `const { workerData: { progress, ms, stages, logFile } } = require('node:worker_threads');
+   setTimeout(() => {
+     try { require('node:fs').appendFileSync(logFile, new Date().toISOString() + ' writer stalled after stage "' + stages[Atomics.load(progress, 0)] + '", killed\\n'); } catch {}
+     process.kill(process.pid, 'SIGKILL');
+   }, ms);`,
+  {
+    eval: true,
+    workerData: {
+      progress,
+      ms: WATCHDOG_MS,
+      stages: STAGES,
+      logFile: path.join(path.dirname(out), 'quota-writer.log'),
+    },
+  },
+).unref();
 const credFile = path.join(os.homedir(), '.claude', '.credentials.json');
 
 let token;
@@ -22,6 +44,7 @@ try {
   console.error(`credentials unreadable: ${e.code ?? 'parse error'}`); // never the content
   process.exit(1);
 }
+Atomics.store(progress, 0, 1);
 if (typeof token !== 'string' || !token) {
   console.error('credentials have no claudeAiOauth.accessToken');
   process.exit(1);
@@ -35,6 +58,7 @@ if (!res.ok) {
   console.error(`usage fetch failed: ${res.status}`);
   process.exit(1);
 }
+Atomics.store(progress, 0, 2);
 const b = (await res.json())?.[bucket];
 if (typeof b?.utilization !== 'number') {
   console.error(`bucket ${bucket}: no numeric utilization`);
@@ -70,7 +94,9 @@ if (q.windowHours && q.resetsAt) {
     }
   }
 }
+Atomics.store(progress, 0, 3);
 const tmp = `${out}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(q));
 fs.renameSync(tmp, out);
+Atomics.store(progress, 0, 4);
 console.log(`${q.label}: ${q.percentLeft}% left${q.costUsd !== undefined ? `, $${q.costUsd}` : ''}`);
