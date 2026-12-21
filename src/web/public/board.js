@@ -447,7 +447,10 @@ function prPop(cards) {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     const t = h('div', 't');
-    t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), h('span', 'tag ' + (c.tone || ''), c.tag));
+    const tags = h('span', 'tags', '');
+    tags.append(h('span', 'tag ' + (c.tone || ''), c.tag));
+    if (c.queued) tags.append(h('span', 'tag te', 'queued')); // queued to merge: after "approved", also on a PR that is not approved
+    t.append(h('b', '', String(c.repo).split('/').pop() + '#' + c.number), tags);
     const body = h('div', 'pb');
     const det = h('div', 'm', (c.detail || '') + ' ↗');
     if (c.threadId && session(c.threadId)) {

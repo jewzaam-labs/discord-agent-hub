@@ -667,3 +667,31 @@ test('classifyPr: a changes-requested review no longer holds the PR in Editing o
   assert.notEqual(c?.state, 'editing');
   assert.equal(c?.state, 'ready');
 });
+
+test('queued to merge: toRawPr reads mergeQueueEntry and autoMergeRequest; the card keeps its state and carries queued', async () => {
+  assert.equal(toRawPr(gql() as never).queued, false);
+  assert.equal(toRawPr(gql({ mergeQueueEntry: { id: 'q' } }) as never).queued, true);
+  assert.equal(toRawPr(gql({ autoMergeRequest: { enabledAt: '2026-12-21T00:00:00Z' } }) as never).queued, true);
+  const list = [
+    pr({
+      number: 1,
+      updatedAt: iso(20 * MIN),
+      reviewDecision: 'APPROVED',
+      mergeStateStatus: 'CLEAN',
+      checks: [ok()],
+      queued: true,
+    }),
+    pr({ number: 2, updatedAt: iso(30 * MIN), queued: true }),
+    pr({ number: 3, updatedAt: iso(40 * MIN) }),
+  ];
+  const f = new PrFeed({ ...O, fetch: async () => list, now: () => NOW });
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => [c.number, c.state, c.queued]),
+    [
+      [2, 'ready', true],
+      [3, 'ready', undefined],
+      [1, 'approved', true],
+    ],
+  );
+});

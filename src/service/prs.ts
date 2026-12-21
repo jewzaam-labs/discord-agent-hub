@@ -18,6 +18,8 @@ export interface RawPr {
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus?: string;
   reviewDecision?: string | null;
+  // Queued to merge: in GitHub's merge queue (mergeQueueEntry) or auto-merge enabled (autoMergeRequest).
+  queued?: boolean;
   reviewRequestedFrom: string[];
   // Everyone ever asked to review (from the timeline). Converting a PR to draft drops the request, but the owner still follows it.
   everRequestedFrom?: string[];
@@ -209,6 +211,7 @@ export class PrFeed {
           tag: c.tag,
           tone: c.tone,
           detail: c.detail,
+          ...(p.queued ? { queued: true } : {}),
           updatedAt: ms(p.updatedAt),
         });
       }
@@ -266,7 +269,7 @@ export class PrFeed {
 // ---------- GitHub (GraphQL; field names checked against GitHub's public schema, octokit/graphql-schema) ----------
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
 
-const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision
+const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision mergeQueueEntry { id } autoMergeRequest { enabledAt }
   author { login } repository { nameWithOwner autoReviewWorkflow: object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
@@ -286,6 +289,8 @@ interface GqlPr {
   mergeable: RawPr['mergeable'];
   mergeStateStatus: string;
   reviewDecision: string | null;
+  mergeQueueEntry?: { id: string } | null;
+  autoMergeRequest?: { enabledAt: string | null } | null;
   labels?: { nodes: ({ name: string } | null)[] };
   author: { login: string } | null;
   repository: { nameWithOwner: string; autoReviewWorkflow?: { __typename: string } | null };
@@ -381,6 +386,7 @@ export function toRawPr(g: GqlPr): RawPr {
     mergeable: g.mergeable,
     mergeStateStatus: g.mergeStateStatus,
     reviewDecision: g.reviewDecision,
+    queued: !!(g.mergeQueueEntry || g.autoMergeRequest),
     ...(runningSince ? { reviewRunningSince: runningSince } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),

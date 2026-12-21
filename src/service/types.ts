@@ -133,6 +133,7 @@ export interface PrCard {
   state: PrState;
   tag: string; // short label in the card ('automated-review', 'manual-review', 'queued', 'checks failing', ...)
   tone: 'g' | 'y' | 'b' | 'pu' | 'r' | ''; // tag colour as in the mock
+  queued?: boolean; // queued to merge (merge queue or auto-merge): the board adds a 'queued' label
   detail: string; // second line ('updated 6m', 'sha 5e3c217', 'sent back 22m ago')
   updatedAt: number;
   threadId?: string; // the open thread whose session opened the PR (from the PR url in its final reply)
