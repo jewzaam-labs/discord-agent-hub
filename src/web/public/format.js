@@ -55,9 +55,6 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
   const elapsed = Math.max(0, Math.min(100, (1 - (resetsAt - now) / windowMs) * 100));
   return { elapsed, used, over: used > elapsed };
 }
-export function fmtUsd(usd) {
-  return '$' + (usd >= 100 ? Math.round(usd).toLocaleString('en-US') : usd.toFixed(2));
-}
 
 // PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, reviewing = being worked on,
 // ready = waiting for the owner). Pending and dismissed are left out. A PR whose opening thread is not known belongs to Main.

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   fmtCountdown,
   fmtAgo,
-  fmtUsd,
   prsByThread,
   foldApproved,
   quotaBar,
@@ -57,8 +56,6 @@ test('quotaBar: elapsed time inside the window, used quota, and over when usage 
   assert.deepEqual(quotaBar(40, null, 7 * day, now), { elapsed: null, used: 60, over: false });
   assert.deepEqual(quotaBar(40, reset, null, now), { elapsed: null, used: 60, over: false });
   assert.equal(quotaBar(100, reset, 7 * day, reset + day).elapsed, 100, 'past the reset clamps');
-  assert.equal(fmtUsd(12.3456), '$12.35');
-  assert.equal(fmtUsd(1234.5), '$1,235');
 });
 
 test('prsByThread: editing, reviewing and ready PRs per thread; no thread means Main; pending and dismissed are left out', () => {

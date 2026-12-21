@@ -2,7 +2,6 @@
 import {
   fmtCountdown,
   fmtAgo,
-  fmtUsd,
   foldApproved,
   modelLine,
   prsByThread,
@@ -345,10 +344,6 @@ function renderTop() {
       'A gap between them: you are using quota slower than time passes.',
       'Red overlap: you are using it faster than time passes, so it would run out before the reset.',
     ];
-    if (typeof q.costUsd === 'number') {
-      line += ' · ' + fmtUsd(q.costUsd);
-      help.push('Cost: all Claude Code usage on this host in this window, at API list price (not an invoice).');
-    }
     if (q.asOf) {
       const at = new Date(q.asOf).toLocaleString('en-US', {
         weekday: 'short',
