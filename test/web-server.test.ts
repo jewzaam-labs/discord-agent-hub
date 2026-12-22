@@ -285,8 +285,15 @@ test('json routes: validation, errors, hub calls', async () => {
   // an over-long answer is refused, never cut
   const tooLong = { q: 'a'.repeat(5001) };
   assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: tooLong }, session)).status, 400);
-  const longKey = { ['k'.repeat(501)]: 'a' };
-  assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: longKey }, session)).status, 400);
+  // the key is the question text: 600 and 2000 characters are answerable, 2001 is refused with the field and limit
+  for (const n of [600, 2000]) {
+    const r = await post('/api/answer', { threadId: 't1', requestId: 'r', answers: { ['k'.repeat(n)]: 'a' } }, session);
+    assert.deepEqual(r.json, { ok: true });
+  }
+  const longKey = { ['k'.repeat(2001)]: 'a' };
+  const rk = await post('/api/answer', { threadId: 't1', requestId: 'r', answers: longKey }, session);
+  assert.equal(rk.status, 400);
+  assert.deepEqual(rk.json, { error: 'answer key too long (max 2000)' });
   assert.deepEqual((await post('/api/schedule/1/cancel', {}, session)).json, { ok: true });
   assert.deepEqual((await post('/api/schedule/2/cancel', {}, session)).json, { ok: false });
   assert.deepEqual((await post('/api/schedule/2/restore', {}, session)).json, { ok: true });
