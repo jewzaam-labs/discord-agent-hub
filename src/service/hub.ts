@@ -1629,16 +1629,18 @@ export class Hub implements HubApi {
 
   // ---------- incoming text and commands ----------
   /** A file attached to a chat message (the board's thumbnails). Only a path the hub itself recorded on that message is served. */
-  chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | null {
-    const f = this.store.chat(threadId).find((m) => m.id === msgId)?.files?.[n];
-    if (!f) return null;
+  chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | { error: string } {
+    const msg = this.store.chat(threadId).find((m) => m.id === msgId);
+    if (!msg) return { error: 'no such message (the chat history may have been trimmed)' };
+    const f = msg.files?.[n];
+    if (!f) return { error: `the message has no file number ${n}` };
     // The stored path is re-checked, never trusted: a file the agent sent must still be inside the attachable roots and off the
     // deny list (the same check as the Discord send); a file the owner uploaded must still be inside the hub's upload folders.
     let real: string;
     try {
       real = fs.realpathSync(f.path);
     } catch {
-      return null;
+      return { error: `${f.name} no longer exists on the hub machine (${f.path})` };
     }
     const inside = (root: string): boolean => {
       try {
@@ -1651,7 +1653,10 @@ export class Hub implements HubApi {
     const upload =
       inside(this.settings.quarantineRoot) &&
       path.relative(fs.realpathSync(this.settings.quarantineRoot), real).startsWith('hub-upload-');
-    if (!upload && validate([real], this.fileOpts()).ok.length === 0) return null;
+    if (!upload) {
+      const v = validate([real], this.fileOpts());
+      if (v.ok.length === 0) return { error: `${f.name} is not downloadable: ${v.rejected[0]?.reason ?? 'refused'}` };
+    }
     return { path: real, name: f.name };
   }
 

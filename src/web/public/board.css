@@ -789,6 +789,18 @@ button:disabled {
   color: var(--mut);
   cursor: pointer;
 }
+.msg .files .att {
+  align-self: center;
+}
+.att a {
+  color: inherit;
+  text-decoration: none;
+  padding: 8px 2px;
+}
+.att a.dl {
+  color: var(--mut);
+  padding: 8px 8px;
+}
 .att.err {
   color: var(--bad);
 }
@@ -1329,7 +1341,7 @@ button:disabled {
   gap: 5px;
   align-items: baseline;
   cursor: pointer;
-  padding: 4px 6px;
+  padding: 8px 8px;
   border-radius: 6px;
 }
 .host .hc:hover,

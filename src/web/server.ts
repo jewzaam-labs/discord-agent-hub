@@ -50,6 +50,7 @@ const STATIC: Record<string, [string, string]> = {
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/order.js': ['order.js', 'text/javascript; charset=utf-8'],
+  '/files.js': ['files.js', 'text/javascript; charset=utf-8'],
   '/groups.js': ['groups.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
@@ -198,31 +199,69 @@ data: ${JSON.stringify(e.prefs)}
     emit({ type: 'prefs', prefs: hub.prefs() });
   }
 
-  // Chat thumbnails: images only, never more than the upload cap, shown inline but sandboxed (an SVG cannot run script).
-  const IMAGE_TYPES: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
+  // Files on chat messages: only the allowlisted types (src/discord/files.ts EXT, plus the hub's .gz), never more than the upload cap, always sandboxed
+  // (an SVG or HTML cannot run script). Images, text and pdf/mp4 open inline; csv and zip are downloads. ?dl=1 forces a download.
+  const FILE_TYPES: Record<string, [string, boolean]> = {
+    '.png': ['image/png', true],
+    '.jpg': ['image/jpeg', true],
+    '.jpeg': ['image/jpeg', true],
+    '.gif': ['image/gif', true],
+    '.webp': ['image/webp', true],
+    '.txt': ['text/plain; charset=utf-8', true],
+    '.md': ['text/plain; charset=utf-8', true],
+    '.log': ['text/plain; charset=utf-8', true],
+    '.json': ['application/json; charset=utf-8', true],
+    '.csv': ['text/csv; charset=utf-8', false],
+    '.pdf': ['application/pdf', true],
+    '.mp4': ['video/mp4', true],
+    '.zip': ['application/zip', false],
+    '.gz': ['application/gzip', false], // the hub's gzip copy of an oversize file
   };
-  function serveChatImage(res: http.ServerResponse, f: { path: string; name: string } | null): void {
-    const type = f ? IMAGE_TYPES[path.extname(f.path).toLowerCase()] : undefined;
-    if (!f || !type) throw new HttpError(404, 'not found');
+  function serveChatFile(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    f: { path: string; name: string } | { error: string },
+    download: boolean,
+  ): void {
+    if ('error' in f) throw new HttpError(404, f.error);
+    const kind = FILE_TYPES[path.extname(f.path).toLowerCase()];
+    if (!kind) throw new HttpError(404, `${f.name}: this file type cannot be served`);
     let data: Buffer;
     try {
-      if (fs.statSync(f.path).size > MAX_UPLOAD_BYTES) throw new Error('too large');
+      const size = fs.statSync(f.path).size;
+      if (size > MAX_UPLOAD_BYTES) throw new HttpError(404, `${f.name} is over 20 MiB: fetch it from the drop`);
       data = fs.readFileSync(f.path);
-    } catch {
-      throw new HttpError(404, 'not found');
+    } catch (e) {
+      throw e instanceof HttpError ? e : new HttpError(404, `${f.name} could not be read`);
     }
-    res.writeHead(200, {
-      'Content-Type': type,
-      'Content-Length': data.length,
-      'Content-Disposition': 'inline',
+    const name = encodeURIComponent(f.name).replace(/['()]/g, escape);
+    const headers: Record<string, string | number> = {
+      'Content-Type': kind[0],
+      'Accept-Ranges': 'bytes',
+      'Content-Disposition': `${kind[1] && !download ? 'inline' : 'attachment'}; filename*=UTF-8''${name}`,
       'Content-Security-Policy': 'sandbox',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, max-age=3600',
-    });
+    };
+    // one byte range (mobile browsers need it to play or seek a video)
+    const r = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+    if (r && (r[1] || r[2])) {
+      const start = r[1] ? Number(r[1]) : Math.max(0, data.length - Number(r[2]));
+      const end = r[1] && r[2] ? Math.min(Number(r[2]), data.length - 1) : data.length - 1;
+      if (start >= data.length || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${data.length}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        ...headers,
+        'Content-Range': `bytes ${start}-${end}/${data.length}`,
+        'Content-Length': end - start + 1,
+      });
+      res.end(data.subarray(start, end + 1));
+      return;
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': data.length });
     res.end(data);
   }
 
@@ -315,9 +354,11 @@ data: ${JSON.stringify(e.prefs)}
       if (p === '/api/events') return events(req, res, token);
       const fm = /^\/api\/file\/([^/]+)\/([^/]+)\/(\d{1,3})$/.exec(p);
       if (fm)
-        return serveChatImage(
+        return serveChatFile(
+          req,
           res,
           hub.chatFile(await requireThread(decodeSegment(fm[1]!)), decodeSegment(fm[2]!), Number(fm[3])),
+          url.searchParams.get('dl') === '1',
         );
       const m = /^\/api\/chat\/([^/]+)$/.exec(p);
       if (m) return send(res, 200, hub.history(await requireThread(decodeSegment(m[1]!))));

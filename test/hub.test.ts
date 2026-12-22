@@ -437,10 +437,10 @@ test('a web message with an attachment records the file on the chat message; cha
   await h.hub.incoming({ threadId: id, text: 'look', origin: 'web', attachments: [up.handle] });
   const m = h.hub.history(id).find((x) => x.role === 'user')!;
   assert.equal(m.files?.[0]?.name, 'shot.png');
-  assert.equal(h.hub.chatFile(id, m.id, 0)?.path, m.files![0]!.path);
-  assert.equal(h.hub.chatFile(id, m.id, 1), null);
-  assert.equal(h.hub.chatFile(id, 'nope', 0), null);
-  assert.equal(h.hub.chatFile('other', m.id, 0), null);
+  assert.equal((h.hub.chatFile(id, m.id, 0) as { path: string }).path, m.files![0]!.path);
+  assert.match((h.hub.chatFile(id, m.id, 1) as { error: string }).error, /no file number 1/);
+  assert.match((h.hub.chatFile(id, 'nope', 0) as { error: string }).error, /no such message/);
+  assert.ok('error' in h.hub.chatFile('other', m.id, 0));
 });
 
 test('chatFile re-checks the stored path: a file outside the attachable roots is not served', async (t) => {
@@ -458,7 +458,10 @@ test('chatFile re-checks the stored path: a file outside the attachable roots is
     t: 1,
     files: [{ name: 'secret.png', path: outside }],
   });
-  assert.equal(h.hub.chatFile(id, 'f1', 0), null);
+  assert.match(
+    (h.hub.chatFile(id, 'f1', 0) as { error: string }).error,
+    /secret\.png is not downloadable: outside the allowed folders/,
+  );
   const inRoot = path.join(h.settings.fileRoots[0]!, 'ok.png');
   fs.mkdirSync(path.dirname(inRoot), { recursive: true });
   fs.writeFileSync(inRoot, 'x');
@@ -470,5 +473,5 @@ test('chatFile re-checks the stored path: a file outside the attachable roots is
     t: 2,
     files: [{ name: 'ok.png', path: inRoot }],
   });
-  assert.equal(h.hub.chatFile(id, 'f2', 0)?.name, 'ok.png');
+  assert.equal((h.hub.chatFile(id, 'f2', 0) as { name: string }).name, 'ok.png');
 });
