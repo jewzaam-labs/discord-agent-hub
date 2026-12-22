@@ -308,6 +308,11 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal((await call('GET', '/api/file/t1/1/1', { cookie: session })).status, 404);
   assert.equal((await call('GET', '/api/file/t1/2/0', { cookie: session })).status, 404);
   assert.equal((await call('GET', '/api/file/t1/1/0')).status, 401);
+  // opened in a browser tab, a refusal is a readable page, not raw JSON
+  const tab = await call('GET', '/api/file/t1/1/0', { headers: { accept: 'text/html,*/*' } });
+  assert.equal(tab.status, 401);
+  assert.match(String(tab.headers['content-type']), /^text\/html/);
+  assert.match(tab.body, /session has expired/);
   assert.deepEqual((await call('GET', '/api/file/t1/2/0', { cookie: session })).json, {
     error: 'the message has no file number 0',
   });
