@@ -49,3 +49,9 @@ Top right of a PR card, in this order (all in the Ready list unless noted):
 | -------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | approved | purple | The owner approved the current head; the reason follows when something blocks the merge (`approved · checks failing`).                  |
 | queued   | teal   | Queued to merge: in GitHub's merge queue or auto-merge enabled. Shown with or without `approved`; never moves the card out of its list. |
+
+## Phone width
+
+The page must never scroll sideways. A wide child (file chip, code, table, long URL) shrinks, wraps or scrolls inside its own box; it never widens `#chat`. Do not hide the symptom with `overflow-x: hidden` on `html` or `body`.
+
+Check after any change to message, chip or composer CSS: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-width-check.mjs [shotDir] [tag]`. It starts a throwaway dev hub on port 18460 (`PORT` overrides), seeds a thread with a long URL, a long unbroken string, a code block, a table and long file chips, opens it in headless Chrome at 360x800, 412x915, two keyboard-height viewports and desktop, and exits 1 if `scrollWidth` exceeds the viewport or any element extends past it. It needs Chrome and playwright-core, so it is not part of `make check`.
