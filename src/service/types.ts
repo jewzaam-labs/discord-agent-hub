@@ -1,4 +1,5 @@
 import type { HostProcs } from '../util/proc-stats.ts';
+import type { VoiceJoin } from './media.ts';
 // Shared contracts between the hub's parts. The service owns state; the Discord adapter, the web server and the runner client
 // are plug-ins around it. Every plug-in is replaceable by a fake in tests (see testkit/).
 
@@ -186,6 +187,7 @@ export interface ChatMessage {
   t: number; // ms epoch
   origin?: 'web' | 'discord';
   pending?: boolean; // voice bubble waiting for its transcript
+  rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download
   files?: { name: string; path: string; size?: number; sha256?: string }[];
   question?: Question; // role 'question'
   answers?: Record<string, string>; // role 'question': what was answered from the board (question text -> chosen labels, joined)
@@ -242,6 +244,8 @@ export interface HubApi {
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];
   chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | { error: string };
+  /** The audio of a recording still on the hub as one file (lossless join), or why there is none. */
+  voiceAudio(threadId: string, rid: string): Promise<VoiceJoin>;
   prefs(): Prefs;
   /** Merges validated board settings into the owner's prefs. */
   setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void;

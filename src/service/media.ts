@@ -186,3 +186,114 @@ export class RateLimit {
     return ok;
   }
 }
+
+// ---------- the owner's copy of a recording that is still pending or failed ----------
+const AUDIO_TYPES: Record<string, string> = {
+  webm: 'audio/webm',
+  ogg: 'audio/ogg',
+  mp4: 'audio/mp4',
+  wav: 'audio/wav',
+  mp3: 'audio/mpeg',
+  zip: 'application/zip',
+};
+export type VoiceJoin = { path: string; name: string; type: string } | { error: string; status: number };
+
+let ffmpegCache: Promise<string> | null = null;
+/** ffmpeg.exe from the winget package (as scripts/transcribe.ps1 finds it), else `ffmpeg` on PATH. */
+export function findFfmpeg(): Promise<string> {
+  ffmpegCache ??= (async () => {
+    const base = path.join(process.env['LOCALAPPDATA'] ?? '', 'Microsoft', 'WinGet', 'Packages');
+    try {
+      const all = await fs.promises.readdir(base, { recursive: true });
+      const hit = all.find((f) => /(^|[\\/])ffmpeg\.exe$/i.test(f));
+      if (hit) return path.join(base, hit);
+    } catch {
+      // no winget packages: fall through
+    }
+    return 'ffmpeg';
+  })();
+  return ffmpegCache;
+}
+
+let joinChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * One file the owner can download from a recording folder: the single part as is, parts of one container joined losslessly
+ * (ffmpeg concat demuxer, -c copy), or a zip of the parts when the containers differ. The result is cached in the folder,
+ * keyed by part count and size, so a recording that is still growing is rebuilt. Builds run one at a time.
+ */
+export function joinVoiceParts(
+  dir: string,
+  rid: string,
+  o: { run?: Run; ffmpeg?: string; timeoutMs?: number } = {},
+): Promise<VoiceJoin> {
+  const job = joinChain.then(() => joinNow(dir, rid, o));
+  joinChain = job.catch(() => {});
+  return job;
+}
+
+async function joinNow(
+  dir: string,
+  rid: string,
+  o: { run?: Run; ffmpeg?: string; timeoutMs?: number },
+): Promise<VoiceJoin> {
+  const gone: VoiceJoin = {
+    error: 'this recording no longer exists (it was transcribed, discarded or deleted)',
+    status: 404,
+  };
+  let names: string[];
+  try {
+    names = (await fs.promises.readdir(dir)).sort();
+  } catch {
+    return gone;
+  }
+  const parts = names.filter((f) => /^\d{4}\.(webm|ogg|mp4|wav|mp3)$/.test(f));
+  if (!parts.length) return { error: 'no audio has reached the hub yet', status: 404 };
+  const exts = new Set(parts.map((f) => f.slice(5)));
+  const only = parts[0]!;
+  if (parts.length === 1)
+    return { path: path.join(dir, only), name: `voice-${rid}.${only.slice(5)}`, type: AUDIO_TYPES[only.slice(5)]! };
+  let size = 0;
+  try {
+    for (const f of parts) size += (await fs.promises.stat(path.join(dir, f))).size;
+  } catch {
+    return gone;
+  }
+  const ext = exts.size === 1 ? only.slice(5) : 'zip';
+  const out = path.join(dir, `joined-${parts.length}-${size}.${ext}`);
+  const result: VoiceJoin = { path: out, name: `voice-${rid}.${ext}`, type: AUDIO_TYPES[ext]! };
+  if (fs.existsSync(out)) return result;
+  const tmp = path.join(dir, `joining-${process.pid}.${ext}`);
+  const run = o.run ?? realRun;
+  const list = path.join(dir, 'concat-list.txt');
+  try {
+    let args: string[];
+    let cmd: string;
+    if (ext === 'zip') {
+      cmd = 'tar'; // bsdtar ships with Windows 10+: -a picks zip from the extension
+      args = ['-a', '-c', '-f', tmp, '-C', dir, ...parts];
+    } else {
+      cmd = o.ffmpeg ?? (await findFfmpeg());
+      await fs.promises.writeFile(
+        list,
+        parts.map((f) => `file '${path.join(dir, f).replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'),
+      );
+      args = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', tmp];
+    }
+    const r = await run(cmd, args, { timeoutMs: o.timeoutMs ?? 120_000 });
+    if (!fs.existsSync(dir)) return gone; // deleted while ffmpeg ran
+    if (r.timedOut || r.code !== 0 || !fs.existsSync(tmp))
+      return {
+        error: `could not join the audio: ${r.timedOut ? 'timed out' : r.stderr.trim().split('\n').pop()?.slice(0, 200) || `exit ${r.code}`}`,
+        status: 500,
+      };
+    for (const f of names) if (/^joined-/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); // older builds of a growing recording
+    fs.renameSync(tmp, out);
+    return result;
+  } catch {
+    return fs.existsSync(dir) ? { error: 'could not join the audio', status: 500 } : gone;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+    fs.rmSync(list, { force: true });
+  }
+}

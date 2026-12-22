@@ -220,6 +220,26 @@ data: ${JSON.stringify(e.prefs)}
     '.zip': ['application/zip', false],
     '.gz': ['application/gzip', false], // the hub's gzip copy of an oversize file
   };
+  /** A recording can be gigabytes: streamed, always a download. */
+  function serveStream(res: http.ServerResponse, a: { path: string; name: string; type: string }): void {
+    let size: number;
+    try {
+      size = fs.statSync(a.path).size;
+    } catch {
+      throw new HttpError(404, 'this recording no longer exists (it was transcribed, discarded or deleted)');
+    }
+    res.writeHead(200, {
+      'Content-Type': a.type,
+      'Content-Length': size,
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(a.name)}`,
+      'Content-Security-Policy': 'sandbox',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    const rs = fs.createReadStream(a.path);
+    rs.on('error', () => res.destroy());
+    rs.pipe(res);
+  }
   function serveChatFile(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -363,6 +383,15 @@ data: ${JSON.stringify(e.prefs)}
           hub.chatFile(await requireThread(decodeSegment(fm[1]!)), decodeSegment(fm[2]!), Number(fm[3])),
           url.searchParams.get('dl') === '1',
         );
+      if (p === '/api/voice/audio') {
+        const rid = url.searchParams.get('rid') ?? '';
+        if (!VOICE_RID.test(rid)) throw new HttpError(400, 'invalid recording id');
+        const a = await hub.voiceAudio(await requireThread(url.searchParams.get('threadId')), rid).catch((e) => {
+          throw e instanceof VoiceError ? new HttpError(e.status, e.message) : e;
+        });
+        if ('error' in a) throw new HttpError(a.status, a.error);
+        return serveStream(res, a);
+      }
       const m = /^\/api\/chat\/([^/]+)$/.exec(p);
       if (m) return send(res, 200, hub.history(await requireThread(decodeSegment(m[1]!))));
       throw new HttpError(404, 'not found');
@@ -593,7 +622,10 @@ data: ${JSON.stringify(e.prefs)}
       }
       if (e instanceof HttpError) {
         // a file opened in a browser tab (Accept: text/html) gets a readable page, not raw JSON
-        if (path?.startsWith('/api/file/') && String(req.headers.accept).includes('text/html')) {
+        if (
+          (path?.startsWith('/api/file/') || path === '/api/voice/audio') &&
+          String(req.headers.accept).includes('text/html')
+        ) {
           const msg =
             e.status === 401
               ? 'Your board session has expired. Open the board and sign in again, then reopen the file.'

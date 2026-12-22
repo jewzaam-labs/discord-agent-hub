@@ -38,3 +38,6 @@ export function planLive(rows, base) {
     .sort((a, b) => a - b)
     .map((seg, i) => ({ n: base + i, seg, rows: by.get(seg).sort((a, b) => a.idx - b.idx) }));
 }
+
+/** The download link a voice bubble shows while its audio is still on the hub (pending or failed); null once it was delivered. */
+export const voiceDownload = (m) => (m.rid ? voiceUrl('audio', m.threadId, m.rid) : null);

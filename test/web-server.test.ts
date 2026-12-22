@@ -55,6 +55,10 @@ const hub: HubApi = {
   },
   voiceFinish: async (t, rid, parts) => void calls.push(`finish:${t}:${rid}:${parts}`),
   voiceDrop: async (t, rid) => void calls.push(`drop:${t}:${rid}`),
+  voiceAudio: async (t, rid) =>
+    t === 't1' && rid === 'rec-0001'
+      ? { path: imgPath, name: 'voice-rec-0001.webm', type: 'audio/webm' }
+      : { error: 'this recording no longer exists', status: 404 },
   saveUpload: async (_t, name, bytes) => ({ handle: 'h-' + name, name, size: bytes.length, sha256: 'a'.repeat(64) }),
   dropToken: (_t, op) => (op === 'read' ? null : { url: 'https://drop', token: 'tok', folder: 'f' }),
   hasThread: (t) => t === 't1',
@@ -313,6 +317,20 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal(img.headers['content-type'], 'image/png');
   assert.equal(img.headers['content-security-policy'], 'sandbox');
   assert.equal((await call('GET', '/api/file/t1/1/1', { cookie: session })).status, 404);
+  // the owner's copy of a pending recording: a download with the recording's own type; refusals say why
+  const au = await call('GET', '/api/voice/audio?threadId=t1&rid=rec-0001', { cookie: session });
+  assert.equal(au.status, 200);
+  assert.equal(au.headers['content-type'], 'audio/webm');
+  assert.match(String(au.headers['content-disposition']), /^attachment; filename\*=UTF-8''voice-rec-0001\.webm$/);
+  assert.equal(au.headers['content-length'], '4');
+  assert.equal(
+    (await call('GET', '/api/voice/audio?threadId=t1&rid=rec-9999', { cookie: session })).json.error,
+    'this recording no longer exists',
+  );
+  assert.equal((await call('GET', '/api/voice/audio?threadId=t1&rid=rec-9999', { cookie: session })).status, 404);
+  assert.equal((await call('GET', '/api/voice/audio?threadId=zzz&rid=rec-0001', { cookie: session })).status, 404);
+  assert.equal((await call('GET', '/api/voice/audio?threadId=t1&rid=a/b', { cookie: session })).status, 400);
+  assert.equal((await call('GET', '/api/voice/audio?threadId=t1&rid=rec-0001')).status, 401);
   assert.equal((await call('GET', '/api/file/t1/2/0', { cookie: session })).status, 404);
   assert.equal((await call('GET', '/api/file/t1/1/0')).status, 401);
   // opened in a browser tab, a refusal is a readable page, not raw JSON

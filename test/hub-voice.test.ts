@@ -191,3 +191,100 @@ test('scripts/transcribe.ps1 accepts every part extension the hub can store', ()
   for (const ext of VOICE_PART_EXTS)
     assert.match(line, new RegExp(`[(|]${ext}[|)]`), `the script ignores .${ext} parts`);
 });
+
+// ---------- the owner's download of a pending or failed recording ----------
+type Call = { cmd: string; args: string[] };
+const fakeJoin = (calls: Call[]) => async (cmd: string, args: string[]) => {
+  calls.push({ cmd, args });
+  fs.writeFileSync(cmd === 'tar' ? args[args.indexOf('-f') + 1]! : args.at(-1)!, 'joined'); // the output file: after -f for tar, else the last argument
+  return { code: 0, stdout: '', stderr: '', timedOut: false };
+};
+
+test('voice download: same container is joined losslessly with ffmpeg concat copy, cached, rebuilt when parts arrive', async (t) => {
+  const calls: Call[] = [];
+  const h = makeHub({
+    hub: {
+      deps: {
+        transcribe: async () => {
+          throw new Error('boom');
+        },
+        ffmpeg: 'FF',
+        joinRun: fakeJoin(calls),
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  assert.equal(bubble(h, id)[0]!.rid, RID, 'the bubble carries the recording id while the audio exists');
+  const one = await h.hub.voiceAudio(id, RID);
+  assert.deepEqual(one, { path: path.join(recDir(h, id), '0000.webm'), name: `voice-${RID}.webm`, type: 'audio/webm' });
+  assert.equal(calls.length, 0, 'one part: served as is');
+  await h.hub.voicePart(id, RID, 1, part(2));
+  const j = (await h.hub.voiceAudio(id, RID)) as { path: string; name: string; type: string };
+  assert.equal(j.type, 'audio/webm');
+  assert.equal(j.name, `voice-${RID}.webm`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.cmd, 'FF');
+  assert.deepEqual(calls[0]!.args.slice(0, 2), ['-y', '-loglevel']);
+  assert.ok(calls[0]!.args.join(' ').includes('-f concat -safe 0'));
+  assert.ok(calls[0]!.args.join(' ').includes('-c copy'), 'no re-encode');
+  assert.equal(fs.readFileSync(j.path, 'utf8'), 'joined');
+  await h.hub.voiceAudio(id, RID);
+  assert.equal(calls.length, 1, 'cached');
+  await h.hub.voicePart(id, RID, 2, part(3));
+  const j2 = (await h.hub.voiceAudio(id, RID)) as { path: string };
+  assert.equal(calls.length, 2, 'a growing recording is joined again');
+  assert.notEqual(j2.path, j.path);
+  assert.equal(fs.existsSync(j.path), false, 'the stale build is removed');
+  assert.equal(dirTags(recDir(h, id)).length, 3, 'the joined file is not mistaken for a part');
+  // failed transcription: still downloadable, bubble keeps the link
+  await h.hub.voiceFinish(id, RID, 3);
+  await h.settle();
+  assert.equal(bubble(h, id)[0]!.pending, false);
+  assert.match(bubble(h, id)[0]!.text, /⚠/);
+  assert.equal(bubble(h, id)[0]!.rid, RID);
+});
+
+test('voice download: mixed containers become a zip of the parts', async (t) => {
+  const calls: Call[] = [];
+  const h = makeHub({ hub: { deps: { joinRun: fakeJoin(calls) } } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  const ogg = new Uint8Array(32);
+  ogg.set([0x4f, 0x67, 0x67, 0x53]);
+  await h.hub.voicePart(id, RID, 1, ogg);
+  const z = (await h.hub.voiceAudio(id, RID)) as { type: string; name: string };
+  assert.deepEqual([z.type, z.name], ['application/zip', `voice-${RID}.zip`]);
+  assert.equal(calls[0]!.cmd, 'tar');
+  assert.deepEqual(calls[0]!.args.slice(-2), ['0000.webm', '0001.ogg']);
+});
+
+test('voice download: refusals say why; delivery and discard remove the link', async (t) => {
+  const h = makeHub({
+    hub: {
+      deps: {
+        transcribe: async () => 'hi',
+        joinRun: async () => ({ code: 1, stdout: '', stderr: 'bad input\n', timedOut: false }),
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  assert.match(((await h.hub.voiceAudio(id, RID)) as { error: string }).error, /no longer exists/);
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voicePart(id, RID, 1, part(2));
+  const bad = (await h.hub.voiceAudio(id, RID)) as { error: string; status: number };
+  assert.equal(bad.status, 500);
+  assert.match(bad.error, /could not join the audio: bad input/);
+  await h.hub.voiceFinish(id, RID, 2);
+  await h.settle();
+  assert.equal(bubble(h, id)[0]!.rid, undefined, 'delivered: no link');
+  assert.match(((await h.hub.voiceAudio(id, RID)) as { error: string }).error, /no longer exists/);
+  const R2 = 'rec-0002';
+  await h.hub.voicePart(id, R2, 0, part(1));
+  await h.hub.voiceDrop(id, R2);
+  assert.equal(bubble(h, id).find((m) => m.text.includes('discarded'))!.rid, undefined);
+  await assert.rejects(() => h.hub.voiceAudio(id, 'a/b'), /invalid recording id/);
+});

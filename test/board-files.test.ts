@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { voiceDownload } from '../src/web/public/voice.js';
 import { fileChip, fileUrl, isImage, sizeLabel } from '../src/web/public/files.js';
 
 test('isImage only for thumbnail types; every other allowed type is a chip', () => {
@@ -19,4 +20,9 @@ test('fileChip: label with icon and size, download link', () => {
   assert.match(fileChip({ name: 'r.PDF', size: 5 }, 'u').label, /^📕 r\.PDF · 5 B$/);
   assert.equal(fileChip({ name: 'x.zip' }, 'u').label, '🗜 x.zip');
   assert.equal(sizeLabel(3 * 1048576), '3.0 MB');
+});
+
+test('voiceDownload links a voice bubble only while its recording id is set', () => {
+  assert.equal(voiceDownload({ threadId: 't 1', rid: 'rec-1' }), '/api/voice/audio?threadId=t+1&rid=rec-1');
+  assert.equal(voiceDownload({ threadId: 't1' }), null);
 });
