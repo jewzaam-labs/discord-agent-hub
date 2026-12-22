@@ -278,6 +278,12 @@ test('voice download: refusals say why; delivery and discard remove the link', a
   const bad = (await h.hub.voiceAudio(id, RID)) as { error: string; status: number };
   assert.equal(bad.status, 500);
   assert.match(bad.error, /could not join the audio: bad input/);
+  assert.ok(
+    h.logs.some(
+      (l) => l[0] === 'voice' && String(l[1]).includes(`audio join ${id}/${RID}`) && /bad input/.test(String(l[1])),
+    ),
+    'the failed join is logged with thread, rid and the reason',
+  );
   await h.hub.voiceFinish(id, RID, 2);
   await h.settle();
   assert.equal(bubble(h, id)[0]!.rid, undefined, 'delivered: no link');
@@ -287,4 +293,24 @@ test('voice download: refusals say why; delivery and discard remove the link', a
   await h.hub.voiceDrop(id, R2);
   assert.equal(bubble(h, id).find((m) => m.text.includes('discarded'))!.rid, undefined);
   await assert.rejects(() => h.hub.voiceAudio(id, 'a/b'), /invalid recording id/);
+});
+
+test('voice download: an exception while joining is logged and still rejects', async (t) => {
+  const h = makeHub({
+    hub: {
+      deps: {
+        joinRun: async () => {
+          throw new Error('spawn exploded');
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voicePart(id, RID, 1, part(2));
+  const bad = (await h.hub.voiceAudio(id, RID)) as { error: string; status: number };
+  assert.equal(bad.status, 500);
+  assert.equal(bad.error, 'could not join the audio', 'the response carries no exception text');
+  assert.ok(h.logs.some((l) => l[0] === 'voice' && /spawn exploded/.test(String(l[1]))));
 });

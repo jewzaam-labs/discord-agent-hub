@@ -2755,10 +2755,18 @@ export class Hub implements HubApi {
     this.voiceCheck(threadId, rid);
     const dir = path.join(this.settings.quarantineRoot, `hub-voice-${threadId.replace(/[^A-Za-z0-9._-]/g, '_')}`, rid);
     const run = this.deps.joinRun;
-    return media.joinVoiceParts(dir, rid, {
-      ...(run ? { run } : {}),
-      ...(this.deps.ffmpeg ? { ffmpeg: this.deps.ffmpeg } : {}),
-    });
+    const fail = (text: string): void => this.log.warn('voice', { detail: `audio join ${threadId}/${rid}: ${text}` });
+    try {
+      const r = await media.joinVoiceParts(dir, rid, {
+        ...(run ? { run } : {}),
+        ...(this.deps.ffmpeg ? { ffmpeg: this.deps.ffmpeg } : {}),
+      });
+      if ('error' in r && r.status >= 500) fail(r.detail ?? r.error);
+      return r;
+    } catch (e) {
+      fail(full(e));
+      throw e;
+    }
   }
 
   private voiceRm(dir: string): void {

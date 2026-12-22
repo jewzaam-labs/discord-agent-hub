@@ -590,6 +590,48 @@ test('an unexpected failure is logged with method and path only, never query or 
   }
 });
 
+test('a read error while streaming a voice download is logged', async () => {
+  const logs: unknown[][] = [];
+  const bad: HubApi = { ...hub };
+  // a directory stats fine but cannot be read: the stream fails after the headers are sent
+  bad.voiceAudio = async () => ({ path: os.tmpdir(), name: 'voice-rec-0001.webm', type: 'audio/webm' });
+  const auth2 = new Auth({
+    notifier: { postRequest: async (r) => r.id, deleteRequest: async () => {}, notify: async () => {} },
+  });
+  const s2 = createServer({
+    hub: bad,
+    auth: auth2,
+    settings: { host: '127.0.0.1', port: 0 },
+    devInsecureLoopback: true,
+    publicDir: dir,
+    log: recordingLogger(logs),
+  });
+  const port = (await s2.listen()).port;
+  try {
+    const r = await auth2.request('127.0.0.1', 'test');
+    if (!r.ok) throw new Error('sign-in refused');
+    await auth2.resolve(r.requestId, { code: r.pairingCode });
+    const sess = `hub_session=${auth2.status(r.requestId, r.nonce).token}`;
+    await new Promise<void>((resolve) => {
+      const q = http.get(
+        { host: '127.0.0.1', port, path: '/api/voice/audio?threadId=t1&rid=rec-0001', headers: { cookie: sess } },
+        (res) => {
+          res.on('error', () => resolve());
+          res.on('close', () => resolve());
+          res.resume();
+        },
+      );
+      q.on('error', () => resolve());
+    });
+    assert.ok(
+      logs.some((l) => l[0] === 'voice' && /EISDIR/.test(String(l[1]))),
+      JSON.stringify(logs),
+    );
+  } finally {
+    await s2.close();
+  }
+});
+
 test('a failure after the stream headers were sent is logged, not silently dropped', async () => {
   const logs: unknown[][] = [];
   const bad: HubApi = { ...hub };

@@ -222,7 +222,8 @@ data: ${JSON.stringify(e.prefs)}
     let size: number;
     try {
       size = fs.statSync(a.path).size;
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') o.log?.error('voice', { detail: full(e) }); // ENOENT is the normal 404
       throw new HttpError(404, 'this recording no longer exists (it was transcribed, discarded or deleted)');
     }
     res.writeHead(200, {
@@ -234,7 +235,11 @@ data: ${JSON.stringify(e.prefs)}
       'Cache-Control': 'no-store',
     });
     const rs = fs.createReadStream(a.path);
-    rs.on('error', () => res.destroy());
+    rs.on('error', (e) => {
+      // headers are out already: the client sees a cut download, the log says why
+      if (logRefusal(`500 ${a.name}`)) o.log?.error('voice', { detail: full(e) });
+      res.destroy();
+    });
     rs.pipe(res);
   }
   function serveChatFile(
