@@ -167,13 +167,13 @@ test('S47: closed thread records and unused rules snapshots expire after a month
   const file = path.join(first.settings.stateDir, 'hub.json');
   const state = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.ok(state.threads[a].closed && typeof state.threads[a].closedAt === 'number');
-  state.threads[a].closedAt = Date.now() - 40 * DAY;
+  state.threads[a].closedAt = first.clock.now() - 40 * DAY;
   fs.writeFileSync(file, JSON.stringify(state));
   const rulesDir = path.join(first.settings.stateDir, 'rules');
   fs.mkdirSync(rulesDir, { recursive: true });
   const stale = path.join(rulesDir, 'abcdef012345.json');
   fs.writeFileSync(stale, '{}');
-  const old = new Date(Date.now() - 40 * DAY);
+  const old = new Date(first.clock.now() - 40 * DAY);
   fs.utimesSync(stale, old, old);
   const h = makeHub({ dir });
   t.after(async () => {
