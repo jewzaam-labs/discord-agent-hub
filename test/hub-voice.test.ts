@@ -314,3 +314,35 @@ test('voice download: an exception while joining is logged and still rejects', a
   assert.equal(bad.error, 'could not join the audio', 'the response carries no exception text');
   assert.ok(h.logs.some((l) => l[0] === 'voice' && /spawn exploded/.test(String(l[1]))));
 });
+
+test('voice download: a failing join is logged once a minute and not rerun while the parts are unchanged', async (t) => {
+  let runs = 0;
+  const h = makeHub({
+    hub: {
+      deps: {
+        joinRun: async () => {
+          runs++;
+          return { code: 1, stdout: '', stderr: 'bad input\n', timedOut: false };
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voicePart(id, RID, 1, part(2));
+  const joinLogs = () => h.logs.filter((l) => l[0] === 'voice' && String(l[1]).includes(`audio join ${id}/${RID}`));
+  const first = (await h.hub.voiceAudio(id, RID)) as { error: string; status: number };
+  for (let i = 0; i < 3; i++) assert.deepEqual(await h.hub.voiceAudio(id, RID), first);
+  assert.equal(runs, 1, 'repeated requests do not rerun the join');
+  assert.equal(joinLogs().length, 1, 'one log record in the window');
+  await h.hub.voicePart(id, RID, 2, part(3));
+  await h.hub.voiceAudio(id, RID);
+  assert.equal(runs, 2, 'a new part reruns the join');
+  h.clock.advance(61_000);
+  await h.hub.voiceAudio(id, RID);
+  assert.equal(runs, 3, 'the negative cache expires');
+  assert.equal(joinLogs().length, 2, 'logged again after the window');
+  await h.hub.voiceDrop(id, RID);
+  assert.match(((await h.hub.voiceAudio(id, RID)) as { error: string }).error, /no longer exists/);
+});
