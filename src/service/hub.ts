@@ -339,6 +339,8 @@ export class Hub implements HubApi {
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
   private voiceRecs = new Map<string, VoiceRec>();
+  /** Failed audio joins by thread:rid: answered again for a minute while the parts are unchanged (no ffmpeg rerun). */
+  private voiceJoinFails = new Map<string, { sig: string; until: number; r?: media.VoiceJoin; e?: unknown }>();
   private tracked: Clock;
   private publishQueued = false;
   private msgN = 0;
@@ -2746,6 +2748,7 @@ export class Hub implements HubApi {
   private voiceEnd(rec: VoiceRec, text: string): void {
     rec.gone = true;
     this.voiceRecs.delete(`${rec.threadId}:${rec.rid}`);
+    this.voiceJoinFails.delete(`${rec.threadId}:${rec.rid}`);
     this.voiceRm(rec.dir);
     this.updateChat(rec.threadId, rec.bubble, { pending: false, text, rid: undefined });
   }
@@ -2755,16 +2758,35 @@ export class Hub implements HubApi {
     this.voiceCheck(threadId, rid);
     const dir = path.join(this.settings.quarantineRoot, `hub-voice-${threadId.replace(/[^A-Za-z0-9._-]/g, '_')}`, rid);
     const run = this.deps.joinRun;
-    const fail = (text: string): void => this.log.warn('voice', { detail: `audio join ${threadId}/${rid}: ${text}` });
+    const key = `${threadId}:${rid}`;
+    let sig = '';
+    try {
+      const parts = fs.readdirSync(dir).filter((f) => /^\d{4}\.(webm|ogg|mp4|wav|mp3)$/.test(f));
+      sig = `${parts.length}:${parts.reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0)}`;
+    } catch {
+      // unreadable or gone: no signature, so nothing is cached and the join reports it
+    }
+    const now = this.clock.now();
+    const hit = this.voiceJoinFails.get(key);
+    if (hit && sig && hit.sig === sig && now < hit.until) {
+      if (hit.e !== undefined) throw hit.e;
+      return hit.r!;
+    }
+    this.voiceJoinFails.delete(key);
+    const fail = (text: string, what: { r?: media.VoiceJoin; e?: unknown }): void => {
+      if (sig) this.voiceJoinFails.set(key, { sig, until: now + 60_000, ...what });
+      if (this.logGate(`voice join|${threadId}/${rid}`))
+        this.log.warn('voice', { detail: `audio join ${threadId}/${rid}: ${text}` });
+    };
     try {
       const r = await media.joinVoiceParts(dir, rid, {
         ...(run ? { run } : {}),
         ...(this.deps.ffmpeg ? { ffmpeg: this.deps.ffmpeg } : {}),
       });
-      if ('error' in r && r.status >= 500) fail(r.detail ?? r.error);
+      if ('error' in r && r.status >= 500) fail(r.detail ?? r.error, { r });
       return r;
     } catch (e) {
-      fail(full(e));
+      fail(full(e), { e });
       throw e;
     }
   }
