@@ -587,7 +587,23 @@ data: ${JSON.stringify(e.prefs)}
           o.log?.error('request failed after headers were sent', { method: req.method, path, detail: full(e) });
         return res.destroy();
       }
-      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+      if (e instanceof HttpError) {
+        // a file opened in a browser tab (Accept: text/html) gets a readable page, not raw JSON
+        if (path?.startsWith('/api/file/') && String(req.headers.accept).includes('text/html')) {
+          const msg =
+            e.status === 401
+              ? 'Your board session has expired. Open the board and sign in again, then reopen the file.'
+              : e.message;
+          const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>File unavailable</title><body style="font:16px system-ui;padding:2em;max-width:36em"><h3>File unavailable</h3><p>${msg.replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')}</p><p><a href="/">Open the board</a></p>`;
+          res.writeHead(e.status, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': Buffer.byteLength(html),
+            'Content-Security-Policy': 'sandbox',
+          });
+          return res.end(html);
+        }
+        return send(res, e.status, { error: e.message });
+      }
       if (logRefusal(`500 ${path}`)) o.log?.error('request failed', { method: req.method, path, detail: full(e) });
       send(res, 500, { error: 'internal error' });
     });
