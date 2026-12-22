@@ -25,7 +25,10 @@ const hub: HubApi = {
   snapshot: () => state,
   setDiscordUp: () => {},
   history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
-  chatFile: (t, id, n) => (t === 't1' && id === '1' && n === 0 ? { path: imgPath, name: 'x.png' } : null),
+  chatFile: (t, id, n) =>
+    t === 't1' && id === '1' && n === 0
+      ? { path: imgPath, name: path.basename(imgPath) }
+      : { error: `the message has no file number ${n}` },
   subscribe: (fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -108,10 +111,10 @@ interface R {
 function call(
   method: string,
   p: string,
-  o: { cookie?: string; origin?: string | null; body?: Buffer | string } = {},
+  o: { cookie?: string; origin?: string | null; body?: Buffer | string; headers?: Record<string, string> } = {},
 ): Promise<R> {
   return new Promise((resolve, reject) => {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...o.headers };
     if (o.cookie) headers.cookie = o.cookie;
     const org = o.origin === undefined ? origin : o.origin;
     if (org) headers.origin = org;
@@ -305,10 +308,56 @@ test('json routes: validation, errors, hub calls', async () => {
   assert.equal((await call('GET', '/api/file/t1/1/1', { cookie: session })).status, 404);
   assert.equal((await call('GET', '/api/file/t1/2/0', { cookie: session })).status, 404);
   assert.equal((await call('GET', '/api/file/t1/1/0')).status, 401);
-  fs.renameSync(imgPath, imgPath + '.txt');
-  imgPath += '.txt';
-  assert.equal((await call('GET', '/api/file/t1/1/0', { cookie: session })).status, 404, 'not an image');
+  assert.deepEqual((await call('GET', '/api/file/t1/2/0', { cookie: session })).json, {
+    error: 'the message has no file number 0',
+  });
+  // every allowlisted type is served with its own type; csv and zip download, the rest open inline; ?dl=1 forces a download
+  const types: [string, string, string][] = [
+    ['.txt', 'text/plain; charset=utf-8', 'inline'],
+    ['.md', 'text/plain; charset=utf-8', 'inline'],
+    ['.log', 'text/plain; charset=utf-8', 'inline'],
+    ['.json', 'application/json; charset=utf-8', 'inline'],
+    ['.pdf', 'application/pdf', 'inline'],
+    ['.mp4', 'video/mp4', 'inline'],
+    ['.csv', 'text/csv; charset=utf-8', 'attachment'],
+    ['.zip', 'application/zip', 'attachment'],
+  ];
+  const old = imgPath;
+  for (const [ext, type, disp] of types) {
+    imgPath = old + ext;
+    fs.writeFileSync(imgPath, 'hello world');
+    const r = await call('GET', '/api/file/t1/1/0', { cookie: session });
+    assert.equal(r.status, 200, ext);
+    assert.equal(r.headers['content-type'], type, ext);
+    assert.match(String(r.headers['content-disposition']), new RegExp(`^${disp}; filename\\*=UTF-8''`), ext);
+    assert.equal(r.headers['content-security-policy'], 'sandbox');
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    const dl = await call('GET', '/api/file/t1/1/0?dl=1', { cookie: session });
+    assert.match(String(dl.headers['content-disposition']), /^attachment;/, ext);
+    fs.rmSync(imgPath, { force: true });
+  }
+  // a byte range (video seeking on phones)
+  imgPath = old + '.mp4';
+  fs.writeFileSync(imgPath, '0123456789');
+  const rg = await call('GET', '/api/file/t1/1/0', { cookie: session, headers: { range: 'bytes=2-4' } });
+  assert.equal(rg.status, 206);
+  assert.equal(rg.headers['content-range'], 'bytes 2-4/10');
+  assert.equal(
+    (await call('GET', '/api/file/t1/1/0', { cookie: session, headers: { range: 'bytes=50-' } })).status,
+    416,
+  );
   fs.rmSync(imgPath, { force: true });
+  // refused types and vanished files say why
+  imgPath = old + '.exe';
+  fs.writeFileSync(imgPath, 'x');
+  const exe = await call('GET', '/api/file/t1/1/0', { cookie: session });
+  assert.equal(exe.status, 404);
+  assert.match(exe.json.error, /file type cannot be served/);
+  fs.rmSync(imgPath, { force: true });
+  imgPath = old + '.txt';
+  const gone = await call('GET', '/api/file/t1/1/0', { cookie: session });
+  assert.equal(gone.status, 404);
+  assert.match(gone.json.error, /could not be read/);
   const bad = await call('GET', '/api/chat/%E0%A4%A', { cookie: session });
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.json, { error: 'bad url' });

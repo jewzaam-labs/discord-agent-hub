@@ -11,6 +11,7 @@ import {
   recExt,
   fmtMb,
 } from './format.js';
+import { fileChip, fileUrl, isImage } from './files.js';
 import { dropAt, moveEdge, orderSessions, showMain, visibleSessions } from './order.js';
 import {
   addGroup,
@@ -1463,9 +1464,23 @@ function bodyEl(m) {
   if (m.files && m.files.length) {
     const f = h('div', 'files');
     m.files.forEach((x, n) => {
-      if (!/\.(png|jpe?g|gif|webp)$/i.test(x.name)) return f.append(h('span', 'att', '📄 ' + x.name));
-      // a thumbnail that opens the full image in a new tab; the hub serves it by message and index, never by path
-      const src = '/api/file/' + encodeURIComponent(m.threadId) + '/' + encodeURIComponent(m.id) + '/' + n;
+      const src = fileUrl(m.threadId, m.id, n);
+      if (!isImage(x.name)) {
+        // a chip that opens the file in a new tab, plus a download link (the hub serves it by message and index, never by path)
+        const c = fileChip(x, src);
+        const chip = h('span', 'att');
+        const open = h('a', null, c.label);
+        open.href = src;
+        open.target = '_blank';
+        open.rel = 'noopener noreferrer';
+        const dl = h('a', 'dl', '⬇');
+        dl.href = c.download;
+        dl.setAttribute('download', x.name);
+        dl.title = 'Download ' + x.name;
+        chip.append(open, dl);
+        return f.append(chip);
+      }
+      // a thumbnail that opens the full image in a new tab
       const a = h('a', 'thumb');
       a.href = src;
       a.target = '_blank';
