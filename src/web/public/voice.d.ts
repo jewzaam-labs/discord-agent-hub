@@ -16,3 +16,5 @@ export function planLive<T extends { seg: number; idx: number }>(
   rows: T[],
   base: number,
 ): { n: number; seg: number; rows: T[] }[];
+
+export function voiceDownload(m: { threadId: string; rid?: string }): string | null;

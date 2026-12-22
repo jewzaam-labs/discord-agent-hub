@@ -208,6 +208,8 @@ export interface HubOptions {
   guildId?: string; // the Discord server: the board links threads with it
   deps?: {
     transcribe?: (file: string) => Promise<string>;
+    ffmpeg?: string; // path of ffmpeg for the voice download (tests)
+    joinRun?: review.Run; // runs ffmpeg or tar for the voice download (tests)
     checkout?: typeof review.checkout;
     gh?: review.Run; // gh for the !review <PR url> label calls (default: the real one)
     putToDrop?: typeof putToDrop;
@@ -2691,7 +2693,8 @@ export class Hub implements HubApi {
     }
     rec.bubble =
       read('bubble.txt') ||
-      this.addChat({ threadId, role: 'voice', text: '🎙 recording…', pending: true, origin: 'web' }).id;
+      this.addChat({ threadId, role: 'voice', text: '🎙 recording…', pending: true, origin: 'web', rid }).id;
+    this.updateChat(threadId, rec.bubble, { rid }); // a bubble found again after a restart
     fs.writeFileSync(path.join(dir, 'bubble.txt'), rec.bubble, { mode: 0o600 });
     this.voiceRecs.set(key, rec);
     this.voiceShow(rec, `🎙 recording… ${rec.parts.size} parts received`, true);
@@ -2744,7 +2747,18 @@ export class Hub implements HubApi {
     rec.gone = true;
     this.voiceRecs.delete(`${rec.threadId}:${rec.rid}`);
     this.voiceRm(rec.dir);
-    this.updateChat(rec.threadId, rec.bubble, { pending: false, text });
+    this.updateChat(rec.threadId, rec.bubble, { pending: false, text, rid: undefined });
+  }
+
+  /** The recording as one downloadable file (for the owner who does not want to wait for the transcript). */
+  async voiceAudio(threadId: string, rid: string): Promise<media.VoiceJoin> {
+    this.voiceCheck(threadId, rid);
+    const dir = path.join(this.settings.quarantineRoot, `hub-voice-${threadId.replace(/[^A-Za-z0-9._-]/g, '_')}`, rid);
+    const run = this.deps.joinRun;
+    return media.joinVoiceParts(dir, rid, {
+      ...(run ? { run } : {}),
+      ...(this.deps.ffmpeg ? { ffmpeg: this.deps.ffmpeg } : {}),
+    });
   }
 
   private voiceRm(dir: string): void {
@@ -2804,7 +2818,7 @@ export class Hub implements HubApi {
   }
 
   private voiceFinal(rec: VoiceRec, text: string): void {
-    this.updateChat(rec.threadId, rec.bubble, { pending: false, text });
+    this.updateChat(rec.threadId, rec.bubble, { pending: false, text, rid: undefined });
   }
 
   /** Recordings nobody finished for 6 hours are deleted; so are folders an earlier hub run left behind. */

@@ -27,7 +27,7 @@ import {
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, unreadFrom } from './unread.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
-import { RETRY_MS, makeCutter, retryable, voiceUrl } from './voice.js';
+import { RETRY_MS, makeCutter, retryable, voiceDownload, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
@@ -1459,6 +1459,17 @@ function bodyEl(m) {
     body.append(document.createTextNode('🎙 voice message'));
     if (m.pending) body.append(document.createTextNode(' · '), h('span', 'pendtx', 'transcribing…'));
     else if (m.text) body.append(document.createTextNode(' · ' + m.text));
+    const audio = voiceDownload(m);
+    if (audio) {
+      // the recording is still on the hub: the owner can take the audio now instead of waiting for the transcript
+      const dl = h('a', 'dl', '⬇ audio');
+      dl.href = audio;
+      dl.setAttribute('download', '');
+      dl.title = 'Download the recording as it is (no quality loss)';
+      const chip = h('span', 'att');
+      chip.append(dl);
+      body.append(document.createTextNode(' '), chip);
+    }
   } else md(body, m.text);
   el.append(body);
   if (m.files && m.files.length) {
