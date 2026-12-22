@@ -30,6 +30,12 @@ describe('poll', () => {
     });
   });
 
+  it('an over-limit question is not a poll and its text form keeps everything', () => {
+    const long = q({ question: 'x'.repeat(2500), options: [{ label: 'o'.repeat(80), description: 'd'.repeat(500) }] });
+    assert.equal(fitsPoll(long), false);
+    assert.ok(textQuestion(long).includes('x'.repeat(2500)));
+  });
+
   it('formats the numbered text question, with descriptions', () => {
     const t = textQuestion(
       q({

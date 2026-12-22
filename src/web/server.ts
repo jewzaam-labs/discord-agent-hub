@@ -59,10 +59,13 @@ const STATIC: Record<string, [string, string]> = {
   '/voice.js': ['voice.js', 'text/javascript; charset=utf-8'],
 };
 
+// The answers object is keyed by the question text, so the key limit is the question limit.
+const MAX_QUESTION = 2000;
+
 const ID = /^[\w-]{1,64}$/;
 
-function fit(v: string, max: number): string {
-  if (v.length > max) throw new HttpError(400, 'field too long');
+function fit(v: string, max: number, what = 'field'): string {
+  if (v.length > max) throw new HttpError(400, `${what} too long (max ${max})`);
   return v;
 }
 
@@ -509,7 +512,8 @@ data: ${JSON.stringify(e.prefs)}
       if (typeof a !== 'object' || a === null || Array.isArray(a)) throw new HttpError(400, 'invalid answers');
       const answers: Record<string, string> = {};
       // refused, never cut: a shortened answer would reach the session as if it were what the user typed
-      for (const [k, v] of Object.entries(a)) answers[fit(k, 500)] = typeof v === 'string' ? fit(v, 5000) : '';
+      for (const [k, v] of Object.entries(a))
+        answers[fit(k, MAX_QUESTION, 'answer key')] = typeof v === 'string' ? fit(v, 5000, 'answer') : '';
       return send(res, 200, { ok: await hub.answer(threadId, str(b.requestId, 200), answers) });
     }
     if (p === '/api/prefs') {
