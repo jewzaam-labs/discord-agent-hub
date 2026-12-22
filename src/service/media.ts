@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { full } from '../util/errors.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 import { run as realRun } from './review.ts';
 import type { Run } from './review.ts';
@@ -196,7 +197,9 @@ const AUDIO_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
   zip: 'application/zip',
 };
-export type VoiceJoin = { path: string; name: string; type: string } | { error: string; status: number };
+/** `detail` is for the hub's log only (an exception with its stack): the web layer sends just `error`. */
+export type VoiceJoin =
+  { path: string; name: string; type: string } | { error: string; status: number; detail?: string };
 
 let ffmpegCache: Promise<string> | null = null;
 /** ffmpeg.exe from the winget package (as scripts/transcribe.ps1 finds it), else `ffmpeg` on PATH. */
@@ -228,7 +231,7 @@ export function joinVoiceParts(
   o: { run?: Run; ffmpeg?: string; timeoutMs?: number } = {},
 ): Promise<VoiceJoin> {
   const job = joinChain.then(() => joinNow(dir, rid, o));
-  joinChain = job.catch(() => {});
+  joinChain = job.catch(() => {}); // the caller of `job` gets the rejection; this only keeps the queue moving
   return job;
 }
 
@@ -241,11 +244,16 @@ async function joinNow(
     error: 'this recording no longer exists (it was transcribed, discarded or deleted)',
     status: 404,
   };
+  // a vanished folder is the normal 404; any other read failure is logged by the hub
+  const unreadable = (e: unknown): VoiceJoin =>
+    (e as NodeJS.ErrnoException).code === 'ENOENT'
+      ? gone
+      : { error: 'could not read the recording', status: 500, detail: full(e) };
   let names: string[];
   try {
     names = (await fs.promises.readdir(dir)).sort();
-  } catch {
-    return gone;
+  } catch (e) {
+    return unreadable(e);
   }
   const parts = names.filter((f) => /^\d{4}\.(webm|ogg|mp4|wav|mp3)$/.test(f));
   if (!parts.length) return { error: 'no audio has reached the hub yet', status: 404 };
@@ -256,8 +264,8 @@ async function joinNow(
   let size = 0;
   try {
     for (const f of parts) size += (await fs.promises.stat(path.join(dir, f))).size;
-  } catch {
-    return gone;
+  } catch (e) {
+    return unreadable(e);
   }
   const ext = exts.size === 1 ? only.slice(5) : 'zip';
   const out = path.join(dir, `joined-${parts.length}-${size}.${ext}`);
@@ -290,8 +298,8 @@ async function joinNow(
     for (const f of names) if (/^joined-/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); // older builds of a growing recording
     fs.renameSync(tmp, out);
     return result;
-  } catch {
-    return fs.existsSync(dir) ? { error: 'could not join the audio', status: 500 } : gone;
+  } catch (e) {
+    return fs.existsSync(dir) ? { error: 'could not join the audio', status: 500, detail: full(e) } : gone;
   } finally {
     fs.rmSync(tmp, { force: true });
     fs.rmSync(list, { force: true });
