@@ -961,6 +961,7 @@ test('queueReview: a failing head lookup or status POST is logged once a minute 
     hub: {
       deps: {
         gh: async (_cmd, args) => {
+          if (args.includes('DELETE')) return { code: 0, stdout: '', stderr: '', timedOut: false }; // error-label removal: not under test here
           if (args[1] === 'repos/o/r/pulls/7')
             return failHead
               ? { code: 1, stdout: '', stderr: 'HTTP 502 https://api.github.com\nmore', timedOut: false }
@@ -1006,4 +1007,33 @@ test('restoreReview: removes the review-dismissed label, rejects non-PR urls, re
     ok: false,
     text: 'Restore failed: nope',
   });
+});
+
+test('startReview / queueReview remove the automated-review/error label (the cluster retries only then); a failure never throws', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'errlabel-')), 'r.ps1');
+  fs.writeFileSync(script, '');
+  const calls: string[][] = [];
+  let reply = { code: 0, stderr: '' };
+  const h = makeHub({
+    settings: { reviewStartScript: script },
+    hub: {
+      deps: {
+        gh: async (_cmd, args) => {
+          calls.push(args);
+          const del = args.includes('DELETE');
+          return { code: del ? reply.code : 0, stdout: '', stderr: del ? reply.stderr : '', timedOut: false };
+        },
+        spawnDetached: async () => {},
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const url = 'https://github.com/o/r/pull/4';
+  assert.equal((await h.hub.startReview(url)).ok, true);
+  const del = calls.filter((a) => a.includes('DELETE'));
+  assert.deepEqual(del[0], ['api', '-X', 'DELETE', 'repos/o/r/issues/4/labels/automated-review%2Ferror']);
+  reply = { code: 1, stderr: 'gh: Label does not exist (HTTP 404)' };
+  assert.equal((await h.hub.startReview(url)).ok, true, 'a missing label is normal');
+  reply = { code: 1, stderr: 'boom' };
+  assert.equal((await h.hub.startReview(url)).ok, true, 'a failed removal does not fail the start');
 });

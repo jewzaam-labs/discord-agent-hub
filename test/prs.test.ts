@@ -846,3 +846,92 @@ test('a failed poll keeps the last good cards and updatedAt, and reports the err
   assert.equal(f.cards().length, 1);
   assert.deepEqual([r.updatedAt, r.error], [NOW, 'gh failed: rate limited']);
 });
+
+// ---------- k3s orchestrator state labels (docs/operations.md) ----------
+const LBL = ['pending', 'reviewing', 'ready', 'findings', 'error'] as const;
+const OLD = 'b'.repeat(40);
+const atHead = { agentReview: { sha: SHA, findings: 0 } };
+const atHead2 = { agentReview: { sha: SHA, findings: 2 } };
+const noRev = { agentReview: null, checks: [] };
+const newHead = { agentReview: { sha: OLD, findings: 0 }, checks: [] };
+const lab = (reviewLabel: (typeof LBL)[number], over: Partial<RawPr> = {}) =>
+  classifyPr(pr({ reviewLabel, ...over }), NOW, O);
+
+test('state label with a review at the head: the review wins, the label is ignored', () => {
+  for (const l of LBL) {
+    assert.deepEqual(lab(l, atHead), classifyPr(pr(atHead), NOW, O), l);
+    assert.deepEqual(lab(l, atHead2), classifyPr(pr(atHead2), NOW, O), l);
+  }
+  assert.equal(lab('ready', atHead)?.state, 'ready');
+  assert.equal(lab('error', atHead2)?.tag, '2 important/critical');
+});
+
+test('state label without a review at the head, or after a push', () => {
+  for (const base of [noRev, newHead]) {
+    for (const l of ['pending', 'ready', 'findings'] as const) {
+      const c = lab(l, base);
+      assert.deepEqual([c?.state, c?.tag], ['pending', 'queued'], `${l} is stale`);
+    }
+    assert.deepEqual([lab('reviewing', base)?.state, lab('reviewing', base)?.tag], ['reviewing', 'reviewing']);
+    const e = lab('error', base);
+    assert.deepEqual([e?.state, e?.tag, e?.tone], ['editing', 'review error', 'r']);
+    assert.match(e!.detail, /remove the automated-review\/error label to retry/);
+  }
+});
+
+test('state labels leave the legacy signals alone: running status and forced queue beat the label', () => {
+  const running = { ...noRev, reviewRunningSince: iso(4 * MIN) };
+  assert.equal(lab('error', running)?.tag, 'running 4m');
+  assert.equal(lab('pending', running)?.state, 'reviewing');
+  assert.equal(lab('error', { ...noRev, reviewQueuedSince: iso(MIN) })?.tag, 'queued by you');
+});
+
+test('state label precedence: draft, dismissed, approved, changes requested, conflict', () => {
+  assert.equal(lab('ready', { ...noRev, isDraft: true })?.tag, 'draft');
+  assert.equal(lab('error', { ...noRev, isDraft: true })?.tag, 'draft');
+  assert.equal(lab('error', { ...noRev, labels: ['review-dismissed'] })?.state, 'dismissed');
+  const appr = { reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN' };
+  assert.equal(lab('error', { ...noRev, ...appr })?.state, 'approved');
+  const cr = { reviewRequestedFrom: [], changesRequestedBy: ['jewzaam'] };
+  assert.equal(lab('reviewing', { ...noRev, ...cr })?.tag, 'changes requested');
+  assert.equal(lab('ready', { ...atHead, mergeable: 'CONFLICTING' })?.tag, 'conflict');
+});
+
+test('a state label opts a PR in to the review lists like the automated-review label', () => {
+  const plain = { ...noRev, autoReview: false };
+  assert.equal(classifyPr(pr(plain), NOW, O)?.tag, 'manual-review');
+  assert.equal(lab('reviewing', plain)?.state, 'reviewing');
+});
+
+test('toRawPr: parses one state label; several conflict and are ignored once-logged in the feed', async () => {
+  const g = (names: string[]) => ({
+    number: 1,
+    url: 'u',
+    title: 't',
+    isDraft: false,
+    headRefOid: SHA,
+    baseRefName: 'main',
+    updatedAt: iso(MIN),
+    mergeable: 'MERGEABLE' as const,
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: null,
+    labels: { nodes: names.map((name) => ({ name })) },
+    author: null,
+    repository: { nameWithOwner: 'o/r' },
+    reviewRequests: { nodes: [] },
+    commits: { nodes: [] },
+    reviews: { nodes: [] },
+    reviewThreads: { nodes: [] },
+  });
+  assert.equal(toRawPr(g(['automated-review', 'automated-review/error'])).reviewLabel, 'error');
+  assert.equal(toRawPr(g(['automated-review'])).reviewLabel, undefined);
+  const two = toRawPr(g(['automated-review/ready', 'automated-review/error']));
+  assert.deepEqual([two.reviewLabel, two.reviewLabelConflict], [undefined, true]);
+  const entries: unknown[][] = [];
+  const log = recordingLogger(entries);
+  const f = new PrFeed({ ...O, now: () => NOW, log, fetch: async () => [pr({ ...noRev, reviewLabelConflict: true })] });
+  await f.poll();
+  await f.poll();
+  assert.equal(f.cards()[0]?.tag, 'queued');
+  assert.equal(JSON.stringify(entries).split('several automated-review/').length - 1, 1);
+});
