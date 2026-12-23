@@ -1236,31 +1236,25 @@ export class Hub implements HubApi {
 
   // A suppressed reply (compact dump / compaction) must not lose PR links: post only the new ones so recordPrOrigin registers them.
   private async relayPrs(meta: ThreadMeta, text: string): Promise<void> {
-    const seen = new Set<string>(Object.keys(this.store.state.prOrigin));
-    const urls: string[] = [];
-    for (const m of text.matchAll(PR_URL)) {
-      const key = `${m[1]}#${m[2]}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      urls.push(m[0]);
-    }
+    const urls = this.recordPrOrigin(meta, text);
     if (!urls.length) return;
-    const msg = ['PRs from the compact sequence:', ...urls.map((u) => `- ${u}`)].join('\n');
-    this.recordPrOrigin(meta, msg);
-    await this.notify(meta.id, msg, false);
+    await this.notify(meta.id, ['PRs from the compact sequence:', ...urls.map((u) => `- ${u}`)].join('\n'), false);
   }
 
-  private recordPrOrigin(meta: ThreadMeta, t: string): void {
-    if (meta.review) return; // a review thread talks about other people's PRs
+  /** Owns the PR-ownership rule (review guard, key, first thread wins); returns the URLs newly recorded. */
+  private recordPrOrigin(meta: ThreadMeta, t: string): string[] {
+    if (meta.review) return []; // a review thread talks about other people's PRs
     const o = this.store.state.prOrigin;
-    // shortcut: the first thread to mention a URL keeps it (never overwritten)
+    const added: string[] = [];
     for (const m of t.matchAll(PR_URL)) {
       const key = `${m[1]}#${m[2]}`;
       if (!o[key]) {
         o[key] = meta.id;
-        this.store.save();
+        added.push(m[0]);
       }
     }
+    if (added.length) this.store.save();
+    return added;
   }
 
   // ---------- board model ----------
@@ -1275,8 +1269,6 @@ export class Hub implements HubApi {
     try {
       ensureOwnerOnlyDir(dir);
       fs.writeFileSync(f, this.systemPrompt(meta), { mode: 0o600 });
-      meta.rulesHash = this.curRules().hash; // the session is about to read today's rules
-      this.store.save();
       return f;
     } catch (e) {
       this.logOnce('session prompt file', full(e), meta.id);
@@ -1291,7 +1283,7 @@ export class Hub implements HubApi {
       await this.toSession(
         meta,
         compactDumpPrompt(this.settings, date, this.ruleFiles(), this.sessionPromptFile(meta)),
-        { typing: true },
+        { typing: true, raw: true }, // raw: a pending rules notice stays pending until the resume message
       );
     } catch (e) {
       this.compacts.delete(meta.id);
@@ -1323,6 +1315,8 @@ export class Hub implements HubApi {
           typing: true,
           raw: true,
         });
+        meta.rulesHash = this.curRules().hash; // delivered: the resume message names the freshly written prompt file
+        this.store.save();
       } else {
         this.compacts.delete(id);
         const note = c.native
