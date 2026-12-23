@@ -234,7 +234,6 @@ function hostRow(c, value) {
 function hostPop(key) {
   const p = h('div', 'pop hostpop');
   on(p, 'click', (e) => e.stopPropagation());
-  p.append(closeBtn());
   const rows = hostProcs ? (key === 'cpu' ? hostProcs.cpu : hostProcs.mem) : null;
   if (!rows) p.append(h('div', 'empty', hostProcsFailed ? 'Could not read the host processes' : 'Reading the host…'));
   else if (!rows.length) p.append(h('div', 'empty', 'Nothing is using the CPU right now'));
@@ -322,8 +321,9 @@ function renderTop() {
   on(sg, 'mouseenter', () => clearTimeout(hoverTimer)); // the popup is inside sg: crossing the gap to it must cancel the pending close, as it does for PR chips
   on(sg, 'mouseleave', hoverOut);
   sg.append(cs, ct);
-  if (pop === 'sched') sg.append(schedPop());
-  else if (pop === 'todo') sg.append(todoPop());
+  // phone: .sg is hidden (the Owner menu opens these), so the sheet hangs off #top instead
+  const sheet = pop === 'sched' ? schedPop() : pop === 'todo' ? todoPop() : null;
+  if (sheet) (phone() ? top : sg).append(sheet);
   top.append(sg);
 
   const q = state.quota;
@@ -386,12 +386,13 @@ function renderTop() {
     $('mq').replaceChildren(mq);
   }
   renderHost(); // it follows the open popover
-  document.body.classList.toggle('popopen', !!pop);
+  document.body.classList.toggle('sheetopen', !!sheet && phone());
   top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
 }
-// Phone: the popover is a bottom sheet (board.css) with this close button; it is hidden on desktop, where a click outside or Escape closes.
+const phone = () => matchMedia('(max-width: 760px)').matches;
+// Phone: the Schedules/TODOs popover is a bottom sheet (board.css) with this close button; hidden on desktop.
 function closeBtn() {
   const b = h('button', 'pclose', '✕');
   b.title = 'Close';
@@ -402,7 +403,6 @@ function closeBtn() {
   });
   return b;
 }
-const touchOnly = () => matchMedia('(hover: none)').matches; // a tap fires mouseenter: opening on it would rebuild the chip under the finger and lose the click
 let popHover = false; // the popup was opened by hovering: it closes when the pointer leaves chip and popup
 let hoverTimer = 0;
 function togglePop(k) {
@@ -415,7 +415,6 @@ function togglePop(k) {
   renderTop();
 }
 function hoverIn(key) {
-  if (touchOnly()) return;
   clearTimeout(hoverTimer);
   if (pop === key || (pop && !popHover)) return; // already open, or pinned open by a click
   pop = key;
@@ -456,7 +455,6 @@ function safeUrl(u) {
 function prPop(cards) {
   const p = h('div', 'pop');
   on(p, 'click', (e) => e.stopPropagation());
-  p.append(closeBtn());
   if (!cards.length) p.append(h('div', 'empty', 'Nothing here'));
   for (const c of cards) {
     const a = h('a', 'pc ' + (c.tone || ''));
@@ -582,7 +580,7 @@ function threadHead(id, first) {
   return hd;
 }
 function popBody(title, items, row) {
-  const p = h('div', 'pop r');
+  const p = h('div', 'pop r sheet');
   on(p, 'click', (e) => e.stopPropagation());
   p.append(closeBtn(), popHeader(title));
   const groups = groupByThread(items);
@@ -2279,6 +2277,23 @@ function profileMenu() {
   const menu = $('pmenu');
   if (menu.firstChild) return menu.replaceChildren();
   on(menu, 'click', (e) => e.stopPropagation());
+  if (phone()) {
+    // the top-bar Schedules/TODOs chips are hidden on a phone: reach them here
+    const entry = (label, n, k) => {
+      const b = on(h('button', 'pent'), 'click', () => {
+        menu.replaceChildren();
+        pop = k;
+        popHover = false;
+        renderTop();
+      });
+      b.append(h('span', '', label), h('b', '', String(n)));
+      return b;
+    };
+    menu.append(
+      entry('⏰ Schedules', state.schedules.filter((x) => x.status === 'open').length, 'sched'),
+      entry('☐ TODOs', state.todos.filter((x) => !x.done).length, 'todo'),
+    );
+  }
   menu.append(h('div', 'mh', 'Chat width'));
   const wr = h('div', 'seg');
   for (const k of Object.keys(WIDTHS)) {
