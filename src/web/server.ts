@@ -120,6 +120,8 @@ export function createServer(o: ServerOptions) {
     }
   };
   let streams = 0;
+  // distinct failures on one path must each log: the gate key carries a bounded slice of the cause
+  const errKey = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 80);
   // Anything a client can trigger repeatedly is logged at most once a minute per key (status and address, stream cap, path).
   const logRefusal = makeLogGate(now);
 
@@ -226,7 +228,9 @@ data: ${JSON.stringify(e.prefs)}
     try {
       size = fs.statSync(a.path).size;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') o.log?.error('voice', { detail: full(e) }); // ENOENT is the normal 404
+      // ENOENT is the normal 404; another failure is logged once a minute per recording, not per playback attempt
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' && logRefusal(`stat ${a.path}`))
+        o.log?.error('voice', { detail: full(e) });
       throw new HttpError(404, 'this recording no longer exists (it was transcribed, discarded or deleted)');
     }
     res.writeHead(200, {
@@ -597,6 +601,7 @@ data: ${JSON.stringify(e.prefs)}
     throw new HttpError(404, 'not found');
   }
 
+  const refusalReason = new WeakMap<http.ServerResponse, string>(); // the HttpError message, for the 'web refused' log
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -612,6 +617,7 @@ data: ${JSON.stringify(e.prefs)}
       )
         o.log?.warn('web refused', {
           status: res.statusCode,
+          reason: refusalReason.get(res),
           method: req.method,
           path: (req.url ?? '').split('?')[0],
           addr: req.socket.remoteAddress ?? '',
@@ -621,11 +627,12 @@ data: ${JSON.stringify(e.prefs)}
       const path = (req.url ?? '').split('?')[0];
       if (res.headersSent) {
         // failed mid-response (SSE, streamed body): the client sees a cut connection, the log says why
-        if (logRefusal(`500 ${path}`))
+        if (logRefusal(`500 ${path} ${errKey(e)}`))
           o.log?.error('request failed after headers were sent', { method: req.method, path, detail: full(e) });
         return res.destroy();
       }
       if (e instanceof HttpError) {
+        refusalReason.set(res, e.message);
         // a file opened in a browser tab (Accept: text/html) gets a readable page, not raw JSON
         if (
           (path?.startsWith('/api/file/') || path === '/api/voice/audio') &&
@@ -645,7 +652,8 @@ data: ${JSON.stringify(e.prefs)}
         }
         return send(res, e.status, { error: e.message });
       }
-      if (logRefusal(`500 ${path}`)) o.log?.error('request failed', { method: req.method, path, detail: full(e) });
+      if (logRefusal(`500 ${path} ${errKey(e)}`))
+        o.log?.error('request failed', { method: req.method, path, detail: full(e) });
       send(res, 500, { error: 'internal error' });
     });
   };

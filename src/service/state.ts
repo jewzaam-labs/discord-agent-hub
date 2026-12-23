@@ -68,9 +68,13 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 export function normalizeState(raw: unknown, warn: (msg: string) => void = () => {}): PersistedState {
   const s = emptyState();
   if (!isObj(raw)) return s;
+  let badThreads = 0;
   if (isObj(raw['threads']))
     for (const [id, m] of Object.entries(raw['threads'])) {
-      if (!isObj(m) || typeof m['name'] !== 'string') continue;
+      if (!isObj(m) || typeof m['name'] !== 'string') {
+        badThreads++;
+        continue;
+      }
       s.threads[id] = {
         ...(m as unknown as ThreadMeta),
         id,
@@ -89,8 +93,14 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
         t['held'] = t['held'].filter((h) => isObj(h) && typeof h['t'] === 'number' && typeof h['text'] === 'string');
       else delete t['held'];
     }
+  if (badThreads) warn(`state: dropped ${badThreads} malformed thread(s)`);
+  let badFolders = 0;
   if (isObj(raw['folders']))
-    for (const [k, v] of Object.entries(raw['folders'])) if (typeof v === 'string') s.folders[k] = v;
+    for (const [k, v] of Object.entries(raw['folders'])) {
+      if (typeof v === 'string') s.folders[k] = v;
+      else badFolders++;
+    }
+  if (badFolders) warn(`state: dropped ${badFolders} malformed folder(s)`);
   const num = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
   const KINDS = ['session', 'remind'];
   const STATUSES = ['open', 'fired', 'cancelled', 'failed'];
@@ -116,12 +126,18 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
   if (Array.isArray(raw['announcedPrs'])) s.announcedPrs = raw['announcedPrs'].filter((x) => typeof x === 'string');
   if (isObj(raw['prOrigin']))
     for (const [k, v] of Object.entries(raw['prOrigin'])) if (typeof v === 'string') s.prOrigin[k] = v;
+  let badFinals = 0;
   if (isObj(raw['pendingFinals']))
     for (const [k, v] of Object.entries(raw['pendingFinals'])) {
-      if (!Array.isArray(v)) continue;
+      if (!Array.isArray(v)) {
+        badFinals++;
+        continue;
+      }
       const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
+      badFinals += v.length - q.length;
       if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
     }
+  if (badFinals) warn(`state: dropped ${badFinals} malformed pending final(s)`);
   const lw = raw['loginWarned'];
   if (isObj(lw) && num(lw['expiresAt']) && num(lw['level']))
     s.loginWarned = { expiresAt: lw['expiresAt'] as number, level: lw['level'] as number };
@@ -129,10 +145,19 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     s.order = [...new Set(raw['order'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))];
   if (Array.isArray(raw['groups'])) {
     const seen = new Set<string>();
+    let bad = 0;
     for (const g of raw['groups']) {
-      if (!isObj(g) || typeof g['id'] !== 'string' || typeof g['name'] !== 'string' || !Array.isArray(g['members']))
+      if (
+        !isObj(g) ||
+        typeof g['id'] !== 'string' ||
+        typeof g['name'] !== 'string' ||
+        !Array.isArray(g['members']) ||
+        !SAFE_ID.test(g['id']) ||
+        seen.has(g['id'])
+      ) {
+        bad++;
         continue;
-      if (!SAFE_ID.test(g['id']) || seen.has(g['id'])) continue;
+      }
       seen.add(g['id']);
       s.groups.push({
         id: g['id'],
@@ -140,6 +165,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
         members: [...new Set(g['members'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))],
       });
     }
+    if (bad) warn(`state: dropped ${bad} malformed group(s)`);
   }
   if (isObj(raw['prefs'])) {
     const p = raw['prefs'];

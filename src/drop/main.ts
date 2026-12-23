@@ -66,7 +66,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     installCrashHandlers(log);
     main(args, log);
   } catch (e) {
-    log.error(`Error: ${(e as Error).message}`);
+    log.error(`Error: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 }
