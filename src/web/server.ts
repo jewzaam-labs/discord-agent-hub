@@ -46,6 +46,7 @@ const STATIC: Record<string, [string, string]> = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/board.css': ['board.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/favicon.ico': ['favicon.svg', 'image/svg+xml'], // browsers ask for it by default; serve the same icon
   '/board.js': ['board.js', 'text/javascript; charset=utf-8'],
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
@@ -54,6 +55,7 @@ const STATIC: Record<string, [string, string]> = {
   '/groups.js': ['groups.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
+  '/tabdot.js': ['tabdot.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
   '/recstore.js': ['recstore.js', 'text/javascript; charset=utf-8'],
   '/voice.js': ['voice.js', 'text/javascript; charset=utf-8'],

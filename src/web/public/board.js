@@ -25,7 +25,8 @@ import {
   renameGroup,
 } from './groups.js';
 import { parseBlocks } from './markdown.js';
-import { UNREAD_ROLES, unreadFrom } from './unread.js';
+import { UNREAD_ROLES, anyUnread, unreadFrom } from './unread.js';
+import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
 import { RETRY_MS, makeCutter, retryable, voiceDownload, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
@@ -651,6 +652,7 @@ let sidePending = false;
 function renderSide() {
   if (!state) return;
   reportHost();
+  setTabDot(anyUnread(state.unread, sel, reading()));
   if (dragId) {
     sidePending = true; // a re-render would destroy the row being dragged and end the drag
     return;
