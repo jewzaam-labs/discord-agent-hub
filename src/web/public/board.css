@@ -1386,8 +1386,10 @@ button:disabled {
   font-size: 11px;
   color: var(--mut);
 }
-.pclose {
-  display: none;
+
+.pclose,
+#pmenu .pent {
+  display: none; /* phone only */
 }
 
 /* back button: only on narrow screens */
@@ -1400,55 +1402,49 @@ button:disabled {
 /* Phones: the thread list and the chat are separate screens (body.inchat = chat). Ready PRs and unread threads come first. */
 @media (max-width: 760px) {
   body {
-    grid-template-rows: auto 1fr; /* the chips wrap into rows: the bar grows to fit them */
     font-size: 15px;
   }
   #top {
     padding: 8px;
     gap: 6px;
-    flex-wrap: wrap; /* every chip is visible at once: nothing needs a hidden swipe */
+    overflow-x: auto;
   }
   #top .sp,
   #top .sep,
-  #top .use {
-    display: none; /* the quota is in the profile bar below the list (#mq) */
+  #top .use,
+  #top .sg,
+  #top .host {
+    display: none;
   }
   #top .chip {
     padding: 6px 10px;
     flex: none;
-    min-height: 44px;
   }
-  /* wrapped rows, in this order: Schedules + TODOs, the PR chips, CPU/MEM, the offline status */
-  #top .sg,
-  #top .host {
-    position: static;
-    transform: none; /* a transform would make the fixed sheet below relative to this box */
+  #top .chip.dism {
+    display: none;
   }
-  #top .sg {
-    order: -1;
-    flex: 1 0 100%;
+  .pop,
+  .pop.r {
+    position: fixed;
+    top: 64px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: calc(100dvh - 80px);
   }
-  #top .sg .chip {
-    flex: 1;
-    justify-content: center;
-  }
-  #top .host {
-    order: 2;
-    flex: none;
-  }
-  #top .chip.warn {
-    order: 3;
-  }
-  #top .host .hc {
-    padding: 12px 8px;
-    min-height: 44px;
-    box-sizing: border-box;
+  /* Schedules and TODOs (reached from the Owner menu): bottom sheet, dimmed page behind (a tap on it closes), 44px rows */
+  #pmenu .pent {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 8px;
+    margin-bottom: 4px;
+    border-radius: 7px;
+    background: #1c2535;
   }
-  /* popovers are bottom sheets: full width, dimmed page behind (a tap on it closes), a close button, 44px rows */
-  #top .pop,
-  #top .pop.r,
-  #top .hostpop {
+  #top .pop.sheet {
     position: fixed;
     top: auto;
     bottom: 0;
@@ -1462,7 +1458,7 @@ button:disabled {
     z-index: 30;
     overscroll-behavior: contain;
   }
-  body.popopen:not(.inchat)::after {
+  body.sheetopen:not(.inchat)::after {
     content: '';
     position: fixed;
     inset: 0;
@@ -1476,43 +1472,33 @@ button:disabled {
     height: 44px;
     padding: 0;
     font-size: 20px;
-    flex: none;
   }
-  .pop .phd {
-    min-height: 44px;
-  }
-  .pop .phd label {
+  .pop.sheet .phd,
+  .pop.sheet .phd label {
     min-height: 44px;
     display: flex;
     align-items: center;
   }
-  .pop h4 {
+  .pop.sheet h4 {
     padding: 10px 0;
   }
-  .pop .sch {
+  .pop.sheet .sch {
     margin-left: 0;
     min-height: 48px;
     box-sizing: border-box;
   }
-  .sch .x,
-  .sch .rs {
+  .pop.sheet .sch .x,
+  .pop.sheet .sch .rs {
     min-width: 88px;
     padding: 12px 0;
     font-size: 14px;
   }
-  .sch .cb {
+  .pop.sheet .sch .cb {
     min-width: 44px;
     min-height: 44px;
     display: grid;
     place-items: center;
     font-size: 24px;
-  }
-  .pc {
-    min-height: 44px;
-  }
-  .hostpop .hr {
-    min-height: 44px;
-    align-items: center;
   }
   #main {
     grid-template-columns: minmax(0, 1fr); /* 1fr alone grows to the widest thread name */
