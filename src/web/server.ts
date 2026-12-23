@@ -546,6 +546,7 @@ data: ${JSON.stringify(e.prefs)}
       }[p]!;
       return send(res, 200, await act.call(hub, url));
     }
+    if (p === '/api/prs/refresh') return send(res, 200, await hub.refreshPrs());
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);
       const a = b.answers;

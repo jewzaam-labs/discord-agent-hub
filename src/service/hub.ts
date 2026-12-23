@@ -1336,6 +1336,8 @@ export class Hub implements HubApi {
       sessions,
       schedules: this.schedules.all(),
       todos: this.todos.recent(),
+      prsUpdatedAt: this.prFeed?.updatedAt ?? null,
+      prsError: this.prFeed?.lastError ?? null,
       prs: (this.prFeed?.cards() ?? []).map((c) => {
         const m = this.live(this.store.state.prOrigin[c.key] ?? '');
         return m ? { ...c, threadId: m.id, threadName: m.name } : c;
@@ -2029,6 +2031,7 @@ export class Hub implements HubApi {
       case 'sessions':
         return text(this.sessionsReport());
       case 'prs':
+        if (p.refresh && this.prFeed) await this.refreshPrs();
         return text(this.prsReport());
       case 'pr-owner':
         return text(this.prOwnerCmd(tid, p.pr, p.target));
@@ -2577,9 +2580,21 @@ export class Hub implements HubApi {
   private async pollPrs(): Promise<void> {
     if (!this.prFeed) return;
     await this.safe('pr poll', () => this.prFeed!.poll());
-    this.store.state.announcedPrs = this.prFeed.announced();
+    this.afterPoll();
+  }
+
+  private afterPoll(): void {
+    this.store.state.announcedPrs = this.prFeed!.announced();
     this.store.save();
     this.publish();
+  }
+
+  /** Manual refresh (board button, !prs refresh): one real poll for concurrent callers, at least 5 s apart (see PrFeed.refresh). */
+  async refreshPrs(): Promise<{ ok: boolean; throttled: boolean; updatedAt: number | null; error: string | null }> {
+    if (!this.prFeed) return { ok: false, throttled: false, updatedAt: null, error: 'The PR feed is not configured.' };
+    const r = await this.prFeed.refresh();
+    this.afterPoll();
+    return { ok: !r.error, ...r };
   }
 
   /** PrFeed `onMerged` callback (main wires it): tells the session that authored the PR that it was merged (a no-op turn when nothing is left to do). */

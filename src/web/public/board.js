@@ -285,6 +285,39 @@ setInterval(() => {
 function prCards() {
   return foldApproved(state.prs);
 }
+// Refresh pull requests: re-polls the hub's PR feed now. The state lives here, not on the button, because every state push rebuilds the top bar.
+let prRefreshing = false;
+let prRefreshNote = ''; // why the last click failed; shown in the tooltip until the next one
+const REFRESH_SVG =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>';
+function prRefreshTitle() {
+  const parts = ['Refresh pull requests'];
+  if (state && state.prsUpdatedAt) parts.push('Updated ' + new Date(state.prsUpdatedAt).toLocaleTimeString('en-GB'));
+  if (prRefreshNote) parts.push('⚠ ' + prRefreshNote);
+  else if (state && state.prsError) parts.push('⚠ last poll failed: ' + state.prsError);
+  return parts.join('\n');
+}
+async function refreshPrs() {
+  if (prRefreshing) return;
+  prRefreshing = true;
+  prRefreshNote = '';
+  renderTop();
+  const r = await post('/api/prs/refresh');
+  prRefreshing = false;
+  if (!r.ok) prRefreshNote = errText(r);
+  else if (r.data && r.data.error) prRefreshNote = r.data.error;
+  renderTop();
+}
+function prRefreshBtn() {
+  const b = h('button', 'ib rfb' + (prRefreshing ? ' spin' : ''));
+  b.id = 'prrefresh';
+  b.innerHTML = REFRESH_SVG;
+  b.title = prRefreshTitle();
+  b.setAttribute('aria-label', 'Refresh pull requests');
+  b.disabled = prRefreshing;
+  on(b, 'click', (e) => (e.stopPropagation(), refreshPrs()));
+  return b;
+}
 function renderTop() {
   if (!state) return;
   const top = $('top');
@@ -308,7 +341,7 @@ function renderTop() {
   if (hl && (!hl.runner || !hl.discord)) {
     top.append(h('div', 'chip warn', !hl.runner ? 'runner offline' : 'discord offline'));
   }
-  top.append(h('div', 'sp'));
+  top.append(prRefreshBtn(), h('div', 'sp'));
 
   const openSch = state.schedules.filter((x) => x.status === 'open').length;
   const openTd = state.todos.filter((x) => !x.done).length;
@@ -2417,7 +2450,11 @@ function profileMenu() {
       b.append(h('span', '', label), h('b', '', String(n)));
       return b;
     };
+    const rf = on(h('button', 'pent'), 'click', () => (menu.replaceChildren(), refreshPrs()));
+    rf.append(h('span', '', '↻ Refresh pull requests'), h('b', '', ''));
+    rf.title = prRefreshTitle();
     menu.append(
+      rf,
       entry('⏰ Schedules', state.schedules.filter((x) => x.status === 'open').length, 'sched'),
       entry('☐ TODOs', state.todos.filter((x) => !x.done).length, 'todo'),
     );

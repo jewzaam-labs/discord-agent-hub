@@ -46,6 +46,12 @@ test('simple commands, case-insensitive', () => {
     assert.deepEqual(parse(`!${n.toUpperCase()}`), { name: n });
 });
 
+test('!prs refresh', () => {
+  assert.deepEqual(parse('!prs refresh'), { name: 'prs', refresh: true });
+  assert.deepEqual(parse('!PRS Refresh'), { name: 'prs', refresh: true });
+  assert.deepEqual(parse('!prs'), { name: 'prs' });
+});
+
 test('aliases', () => {
   assert.deepEqual(parse('!unpause'), { name: 'resume' });
   assert.deepEqual(parse('!resume'), { name: 'resume' });

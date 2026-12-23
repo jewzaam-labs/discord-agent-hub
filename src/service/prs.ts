@@ -193,8 +193,23 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
 
 const ORDER: PrState[] = ['ready', 'pending', 'reviewing', 'editing', 'approved', 'dismissed'];
 
+/** The least time between two real polls (manual refreshes beyond it get the current state back); GitHub's GraphQL budget is shared and a poll costs ~21 points. */
+export const MIN_POLL_GAP_MS = 5000;
+
+export interface RefreshResult {
+  /** True when no new poll was started: one was already running or the last one began less than MIN_POLL_GAP_MS ago. */
+  throttled: boolean;
+  updatedAt: number | null;
+  error: string | null;
+}
+
 export class PrFeed {
   lastError: string | null = null;
+  /** When the last poll that succeeded finished (ms); null before the first one. A failed poll leaves the old list and this time as they were. */
+  updatedAt: number | null = null;
+  private lastStart = 0;
+  private running: Promise<void> | null = null;
+  private refreshing: Promise<RefreshResult> | null = null;
   private o: PrOptions & {
     fetch: () => Promise<RawPr[]>;
     now?: () => number;
@@ -214,7 +229,38 @@ export class PrFeed {
     this.seen = new Set(o.announced ?? []);
   }
 
-  async poll(): Promise<void> {
+  poll(): Promise<void> {
+    this.lastStart = (this.o.now ?? Date.now)();
+    const p = this.pollOnce().finally(() => {
+      if (this.running === p) this.running = null;
+    });
+    this.running = p;
+    return p;
+  }
+
+  /**
+   * The manual refresh: one real poll for any number of concurrent callers, none within MIN_POLL_GAP_MS of the last one.
+   * A caller that arrives while a poll runs (the timer's too) waits for it and gets throttled: true.
+   */
+  refresh(): Promise<RefreshResult> {
+    if (this.refreshing) return this.refreshing;
+    const p = (async (): Promise<RefreshResult> => {
+      const gap = (this.o.now ?? Date.now)() - this.lastStart;
+      let throttled = true;
+      if (this.running) await this.running;
+      else if (gap >= MIN_POLL_GAP_MS) {
+        throttled = false;
+        await this.poll();
+      }
+      return { throttled, updatedAt: this.updatedAt, error: this.lastError };
+    })().finally(() => {
+      this.refreshing = null;
+    });
+    this.refreshing = p;
+    return p;
+  }
+
+  private async pollOnce(): Promise<void> {
     const before = JSON.stringify([this.list, this.lastError]);
     try {
       const prs = await this.o.fetch();
@@ -240,6 +286,7 @@ export class PrFeed {
       await this.detectMerged(prs);
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
+      this.updatedAt = (this.o.now ?? Date.now)();
       if (this.lastError) this.o.log?.info('pr feed', { detail: 'recovered' });
       this.lastError = null;
     } catch (e) {
