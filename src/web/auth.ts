@@ -83,7 +83,14 @@ export class Auth implements AuthPort {
     this.log = o.log ?? nullLogger;
     this.refusedGate = makeLogGate(this.now); // unauthenticated callers drive refusals: once a minute per reason and address
     if (this.store) {
-      const d = readJson<{ sessions?: unknown }>(this.store);
+      let d: { sessions?: unknown } | undefined;
+      try {
+        d = readJson<{ sessions?: unknown }>(this.store);
+      } catch (e) {
+        this.log.warn('session store unreadable, starting with no sessions', {
+          detail: (e as NodeJS.ErrnoException).code ?? (e as Error).name,
+        });
+      }
       const list: unknown[] = Array.isArray(d?.sessions) ? d.sessions : [];
       for (const e of list) {
         if (!e || typeof e !== 'object') continue; // a hand-edited or corrupt store must not stop startup
