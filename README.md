@@ -9,6 +9,7 @@ The hub for Claude Code agent sessions: a browser board, a state and command ser
 
 - **[Discord bot setup](docs/setup/discord-bot.md)** — create the bot, invite it, store the token, check the setup
 - **[Architecture](docs/architecture/README.md)** — design, dependencies and rebuild, build readiness, UI mock
+- **[Board UI standards](docs/ui-standards.md)** — where actions go on the board and how they look
 - **[Operations](docs/operations.md)** — install, configure, run the hub and the drop endpoint, dev mode, troubleshooting
 
 ## Overview
