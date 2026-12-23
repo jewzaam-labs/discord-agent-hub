@@ -1400,12 +1400,13 @@ button:disabled {
 /* Phones: the thread list and the chat are separate screens (body.inchat = chat). Ready PRs and unread threads come first. */
 @media (max-width: 760px) {
   body {
+    grid-template-rows: auto 1fr; /* the chips wrap into rows: the bar grows to fit them */
     font-size: 15px;
   }
   #top {
     padding: 8px;
     gap: 6px;
-    overflow-x: auto;
+    flex-wrap: wrap; /* every chip is visible at once: nothing needs a hidden swipe */
   }
   #top .sp,
   #top .sep,
@@ -1417,12 +1418,26 @@ button:disabled {
     flex: none;
     min-height: 44px;
   }
-  /* every top-bar control sits in the one scrolling strip: PR chips, Schedules, TODOs, CPU, MEM */
+  /* wrapped rows, in this order: Schedules + TODOs, the PR chips, CPU/MEM, the offline status */
   #top .sg,
   #top .host {
     position: static;
     transform: none; /* a transform would make the fixed sheet below relative to this box */
+  }
+  #top .sg {
+    order: -1;
+    flex: 1 0 100%;
+  }
+  #top .sg .chip {
+    flex: 1;
+    justify-content: center;
+  }
+  #top .host {
+    order: 2;
     flex: none;
+  }
+  #top .chip.warn {
+    order: 3;
   }
   #top .host .hc {
     padding: 12px 8px;
