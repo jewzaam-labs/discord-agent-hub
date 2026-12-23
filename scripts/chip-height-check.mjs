@@ -35,11 +35,15 @@ for (const n of [
   'Code reviews',
   'Grouped plain',
   'Grouped ready',
+  'A very long thread name that cannot fit on one line and is truncated',
 ]) {
   await hub.incoming({ threadId: 'main', text: '!new ' + n, origin: 'web' });
   ids[n] = hub.snapshot().sessions.find((s) => s.name === n).id;
 }
-hub.setGroups([{ id: 'g1', name: 'discord-agent-hub', members: [ids['Grouped plain'], ids['Grouped ready']] }]);
+const LONG = Object.keys(ids).find((k) => k.startsWith('A very long'));
+hub.setGroups([
+  { id: 'g1', name: 'discord-agent-hub', members: [ids['Grouped plain'], ids['Grouped ready'], ids[LONG]] },
+]);
 hub.addChat({ threadId: ids['Code reviews'], role: 'assistant', text: 'unread reply' });
 hub.todos.add('main', 'Back up the capture drive');
 hub.schedules.add({ kind: 'remind', threadId: 'main', due: now + 3_600_000, text: 'Check the dome' });
@@ -64,6 +68,14 @@ const cards = [
   card('ready', 14, ids['Grouped ready']),
   card('ready', 15), // no thread: the Hub (main) row
   card('editing', 16),
+  card('pending', 17, ids['Code reviews']),
+  card('pending', 18, ids['Code reviews']),
+  card('pending', 19, ids['Grouped ready']),
+  card('pending', 20),
+  card('editing', 21, ids[LONG]),
+  card('pending', 22, ids[LONG]),
+  card('reviewing', 23, ids[LONG]),
+  card('ready', 24, ids[LONG]),
 ];
 // the dev hub has no runner mirror or PR feed: overlay the chips on the snapshot the board reads
 const snap = hub.snapshot.bind(hub);
@@ -73,7 +85,8 @@ const over = {
   'Model bg review': { model: 'opus', contextPercent: 53, background: 1 },
   'Code reviews': { model: 'fable', contextPercent: 48, scheduleCount: 1, todoCount: 1 },
   'Grouped plain': { model: 'sonnet', contextPercent: 25 },
-  'Grouped ready': { model: 'sonnet', contextPercent: 53 },
+  'Grouped ready': { model: 'sonnet', contextPercent: 53, scheduleCount: 2 },
+  [LONG]: { model: 'opus', contextPercent: 12, scheduleCount: 3, todoCount: 12 },
 };
 hub.snapshot = () => {
   const s = snap();
@@ -94,33 +107,74 @@ for (const [w, h, name] of [
   const page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.waitForSelector('.s .m .tag');
-  await page.waitForFunction(() => document.querySelectorAll('.s').length >= 7);
+  await page.waitForFunction(() => document.querySelectorAll('.s').length >= 8);
   if (w > 600) await page.locator('.s', { hasText: 'Model bg review' }).click(); // the selected row
   await page.waitForTimeout(500);
-  const rows = await page.evaluate(() =>
-    [...document.querySelectorAll('.s')].map((r) => ({
-      name: r.querySelector('.n').textContent,
-      chips: [...r.querySelectorAll('.m > *')]
-        .filter((c) => c.getClientRects().length)
-        .map((c) => {
-          const b = c.getBoundingClientRect();
-          return { t: c.textContent, h: b.height, mid: b.top + b.height / 2 };
-        }),
-    })),
-  );
+  const rows = await page.evaluate(() => {
+    const box = (c) => {
+      const b = c.getBoundingClientRect();
+      return { t: c.textContent, h: b.height, mid: b.top + b.height / 2, l: b.left, r: b.right };
+    };
+    const vis = (c) => c.getClientRects().length;
+    return [...document.querySelectorAll('.s')].map((r) => {
+      const n = r.querySelector('.n').getBoundingClientRect();
+      const nel = r.querySelector('.n');
+      return {
+        name: nel.textContent,
+        nameBox: { l: n.left, r: n.right, mid: n.top + n.height / 2, cut: nel.scrollWidth > nel.clientWidth },
+        title: [...r.querySelectorAll('.tr > :not(.n)')].filter(vis).map(box),
+        titleRight: r.querySelector('.tr').getBoundingClientRect().right,
+        chips: [...r.querySelectorAll('.m > *')].filter(vis).map(box),
+        pend: !!r.querySelector('.m [data-rp^="pending:"].y'),
+        overflow: r.scrollWidth > r.clientWidth,
+      };
+    });
+  });
+  const docW = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  if (docW[0] > docW[1]) (bad++, console.log(`FAIL ${name}: page scrolls sideways ${docW}`));
+  const need = (ok, msg) => ok || (bad++, console.log(`FAIL ${name} ${msg}`));
   for (const r of rows) {
+    // title row: alarm/todo chips sit right-justified on the name's line, never over the name, same height as the other chips
+    const refH = (r.chips[0] ?? r.title[0])?.h;
+    for (const c of r.title) {
+      need(Math.abs(c.h - refH) <= 1, `${r.name}: title chip "${c.t}" ${c.h} vs ${refH}`);
+      need(c.l >= r.nameBox.r - 0.5, `${r.name}: chip "${c.t}" overlaps the name`);
+      need(Math.abs(c.mid - r.nameBox.mid) <= 2, `${r.name}: chip "${c.t}" is not on the title row`);
+    }
+    if (r.title.length) {
+      need(Math.abs(r.title.at(-1).r - r.titleRight) <= 1, `${r.name}: title chips are not at the right edge`);
+      console.log(name, r.name.slice(0, 16).padEnd(16), 'title row:', r.title.map((c) => c.t.trim()).join(' | '));
+    }
+    need(!r.overflow, `${r.name}: row overflows`);
+    if (r.name.startsWith('A very long')) {
+      need(r.nameBox.cut, 'long name is not truncated');
+      need(r.chips.some((c) => /pending/.test(c.t)) && r.pend, 'long row has no yellow pending label');
+    }
     const [ref, ...rest] = r.chips;
+    if (!ref) continue;
     console.log(name, r.name.padEnd(16), r.chips.map((c) => `${c.t.trim()}:${c.h.toFixed(1)}`).join(' | '));
     for (const c of rest) {
       if (Math.abs(c.h - ref.h) > 1)
         (bad++, console.log(`FAIL ${name} ${r.name}: "${c.t}" ${c.h} vs "${ref.t}" ${ref.h}`));
-      if (Math.abs(c.mid - ref.mid) > 1)
+      if (Math.abs(c.mid - ref.mid) > 1 && Math.abs(c.mid - ref.mid) < ref.h)
+        // a chip on a wrapped line is not compared
         (bad++, console.log(`FAIL ${name} ${r.name}: "${c.t}" not centred (${c.mid} vs ${ref.mid})`));
     }
   }
   if (shotDir) {
     fs.mkdirSync(shotDir, { recursive: true });
     await page.locator('#side').screenshot({ path: path.join(shotDir, `${tag}-${name}.png`) });
+    // one crop per row kind: all PR labels, alarm+todo with a truncated name, the Hub row, a grouped row
+    for (const [file, text] of [
+      ['all-pr-labels', 'Code reviews'],
+      ['title-chips-long-name', 'A very long'],
+      ['hub-row', 'Hub (main)'],
+      ['grouped-row', 'Grouped ready'],
+    ])
+      await page
+        .locator('#side .s', { hasText: text })
+        .first()
+        .screenshot({ path: path.join(shotDir, `${file}-${name}.png`) });
   }
   await ctx.close();
 }

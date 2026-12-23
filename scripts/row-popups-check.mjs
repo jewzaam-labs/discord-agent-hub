@@ -61,6 +61,9 @@ const cards = [
   card(A, 'editing', 'changes requested', 'y', 'refactor: thread A editing'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 1'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 2'),
+  card(B, 'pending', 'waiting', 'y', 'feat: thread B pending 1'),
+  card(B, 'pending', 'waiting', 'y', 'feat: thread B pending 2'),
+  card(A, 'pending', 'waiting', 'y', 'feat: thread A pending'),
   card(B, 'reviewing', 'running 4m', 'b', 'feat: thread B under review'),
   card(undefined, 'ready', 'automated-review', 'g', 'docs: PR without a thread'),
 ];
@@ -106,11 +109,21 @@ for (const [vn, viewport, opts] of VIEWS.filter((v) => !process.env.VIEW || v[0]
   for (const [h, a] of hs)
     if (Math.abs(h - tagH) > 0.6 || !a) fail(`${vn} chip height ${h} vs tag ${tagH} or no aria-label (${a})`);
 
+  // pending label is yellow, and the labels follow the top-bar order edit, pending, review, ready
+  const order = await page.evaluate((id) => {
+    const r = [...document.querySelectorAll(`#side [data-rp$=":${id}"]`)].map((e) => e.dataset.rp.split(':')[0]);
+    return r.filter((k) => ['editing', 'pending', 'reviewing', 'ready'].includes(k)).join(',');
+  }, B);
+  if (order !== 'pending,reviewing,ready') fail(`${vn} label order for B is ${order}`);
+  if (!(await chip('pending', B).evaluate((e) => e.classList.contains('y')))) fail(`${vn} pending label is not yellow`);
+
   const before = await sel();
   const cases = [
     ['ready', A, 6, 'Ready'],
     ['editing', A, 1, 'Editing'],
     ['ready', B, 2, 'Ready'],
+    ['pending', B, 2, 'Pending'],
+    ['pending', A, 1, 'Pending'],
     ['reviewing', B, 1, 'Reviewing'],
     ['sched', A, 2, 'Schedules'],
     ['todo', A, 3, 'TODOs'],

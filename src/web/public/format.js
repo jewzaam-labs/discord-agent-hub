@@ -56,13 +56,14 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
   return { elapsed, used, over: used > elapsed };
 }
 
-// PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, reviewing = being worked on,
-// ready = waiting for the owner). Pending and dismissed are left out. A PR whose opening thread is not known belongs to Main.
+// PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, pending = queued, reviewing = being
+// worked on, ready = waiting for the owner). Dismissed is left out. A PR whose opening thread is not known belongs to Main.
 export function prsByThread(cards) {
   const out = {};
   for (const c of cards) {
-    if (c.state !== 'editing' && c.state !== 'reviewing' && c.state !== 'ready') continue;
-    const t = out[c.threadId || 'main'] || (out[c.threadId || 'main'] = { editing: [], reviewing: [], ready: [] });
+    if (c.state !== 'editing' && c.state !== 'pending' && c.state !== 'reviewing' && c.state !== 'ready') continue;
+    const t =
+      out[c.threadId || 'main'] || (out[c.threadId || 'main'] = { editing: [], pending: [], reviewing: [], ready: [] });
     t[c.state].push(c);
   }
   return out;

@@ -518,11 +518,28 @@ button:disabled {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* title row: the name shrinks (ellipsis) before the alarm/todo chips, which never wrap or shrink, are pushed out */
+.s .tr {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.s .tr .n {
+  flex: 1;
+  min-width: 0;
+}
+.s .tr .tag {
+  flex: none;
+}
+.s .m:not(:has(> :not(.hidden))) {
+  display: none;
+}
 .s .m {
   margin-top: 4px;
   display: flex;
-  gap: 5px;
-  flex-wrap: nowrap;
+  gap: 4px 5px;
+  flex-wrap: wrap; /* many labels wrap to a second line instead of being cut to "+4 ..." */
   overflow: hidden;
 }
 #chat {
@@ -1197,7 +1214,7 @@ button:disabled {
   font-weight: 700;
   padding: 2px 7px;
 }
-.s .m button.rpc {
+.s button.rpc {
   border: 0;
   margin: 0;
   font: inherit;
@@ -1205,8 +1222,8 @@ button:disabled {
   line-height: inherit;
   cursor: pointer;
 }
-.s .m button.rpc:hover,
-.s .m button.rpc:focus-visible {
+.s button.rpc:hover,
+.s button.rpc:focus-visible {
   filter: brightness(1.4);
   outline: 1px solid #5a6a88;
 }
