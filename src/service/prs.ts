@@ -29,6 +29,12 @@ export interface RawPr {
   // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
   // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
   reviewRunningSince?: string;
+  // The owner clicked Queue / Start now: the hub marked the head with a pending `automated-review/running` status "queued ...". Shown as queued until the review starts (which replaces it).
+  reviewQueuedSince?: string;
+  // The running status says "forced ...": a re-review of a head that already has a review, requested by the owner.
+  reviewRunningForced?: boolean;
+  // The review task (or the hub, when it could not start it) ended the running status with error/failure: its description says why.
+  reviewFailed?: { why: string; at: string };
   // The repo has .github/workflows/automated-review.yml on its default branch; undefined = unknown (treated as yes).
   // shortcut: a workflow under another file name is not seen, add it to the query when a repo needs it.
   autoReview?: boolean;
@@ -64,6 +70,8 @@ const REVIEW_CHECK = 'automated-review';
 const RUNNING_CONTEXT = 'automated-review/running';
 /** A pending running status older than this is a crashed review task's leftover, not a review. */
 const RUNNING_MAX_MS = 2 * 3600_000;
+/** An owner-forced review that has not started after this long is treated as lost: the card falls back to the plain queue. */
+const QUEUED_MAX_MS = 30 * 60_000;
 /** A PR carrying this label is dismissed from the review lists (and skipped by the automatic review). State lives on GitHub. */
 export const DISMISS_LABEL = 'review-dismissed';
 /** The label that opts a PR in to the automatic review; a PR in a repo with the workflow is opted in already. */
@@ -142,12 +150,24 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   if (hasReview && (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY'))
     return { state: 'editing', tag: 'conflict', tone: 'y', detail: `updated ${ago(now - updated)}` };
   const runStart = ms(p.reviewRunningSince);
-  if (runStart && !hasReview && now - runStart < RUNNING_MAX_MS)
+  // A pending status beside a review at this head is a leftover, except a forced re-review ("forced ..." description): that one really runs
+  if (runStart && (!hasReview || p.reviewRunningForced) && now - runStart < RUNNING_MAX_MS)
     return { state: 'reviewing', tag: `running ${mins(now - runStart)}m`, tone: 'b', detail: `sha ${sha7}` };
   if (rc?.status === 'in_progress') {
     const started = ms(rc.startedAt) || ms(p.pushedAt) || updated;
     return { state: 'reviewing', tag: `running ${mins(now - started)}m`, tone: 'b', detail: `sha ${sha7}` };
   }
+  const forced = ms(p.reviewQueuedSince);
+  if (forced && now - forced < QUEUED_MAX_MS)
+    return { state: 'pending', tag: 'queued by you', tone: 'b', detail: `sha ${sha7}, waiting for a review slot` };
+  const failedAt = ms(p.reviewFailed?.at);
+  if (p.reviewFailed && !hasReview)
+    return {
+      state: 'pending',
+      tag: 'review failed',
+      tone: 'r',
+      detail: `${p.reviewFailed.why}${failedAt ? `, ${ago(now - failedAt)} ago` : ''}`,
+    };
   if (rc?.status === 'queued' || !hasReview) {
     const conflict = p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY';
     return conflict
@@ -274,7 +294,7 @@ const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } he
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
-    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } } } } } } }
+    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt description } } } } } } }
   reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
   reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
@@ -314,7 +334,7 @@ interface GqlPr {
 }
 type GqlContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt: string | null }
-  | { __typename: 'StatusContext'; context: string; state: string; createdAt?: string };
+  | { __typename: 'StatusContext'; context: string; state: string; createdAt?: string; description?: string | null };
 
 const MARKER = /^(Automated review on behalf of|Review generated with) /;
 const FINDING = /^#### [CI][0-9]+:/m;
@@ -326,6 +346,9 @@ export function toRawPr(g: GqlPr): RawPr {
   const commit = g.commits.nodes[0]?.commit;
   const checks: RawPr['checks'] = [];
   let runningSince: string | undefined;
+  let queuedSince: string | undefined;
+  let forcedRun = false;
+  let failed: RawPr['reviewFailed'];
   for (const c of commit?.statusCheckRollup?.contexts.nodes ?? []) {
     if (!c) continue;
     if (c.__typename === 'CheckRun')
@@ -336,7 +359,14 @@ export function toRawPr(g: GqlPr): RawPr {
         startedAt: c.startedAt,
       });
     else if (c.__typename === 'StatusContext' && c.context === RUNNING_CONTEXT) {
-      if (c.state === 'PENDING') runningSince = c.createdAt;
+      if (c.state === 'PENDING') {
+        if (/^queued/i.test(c.description ?? '')) queuedSince = c.createdAt;
+        else {
+          runningSince = c.createdAt;
+          forcedRun = /^forced/i.test(c.description ?? '');
+        }
+      } else if (c.state === 'ERROR' || c.state === 'FAILURE')
+        failed = { why: c.description || 'review failed', at: c.createdAt ?? '' };
     } else if (c.__typename === 'StatusContext')
       checks.push({
         name: c.context,
@@ -388,6 +418,9 @@ export function toRawPr(g: GqlPr): RawPr {
     reviewDecision: g.reviewDecision,
     queued: !!(g.mergeQueueEntry || g.autoMergeRequest),
     ...(runningSince ? { reviewRunningSince: runningSince } : {}),
+    ...(forcedRun ? { reviewRunningForced: true } : {}),
+    ...(queuedSince ? { reviewQueuedSince: queuedSince } : {}),
+    ...(failed ? { reviewFailed: failed } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
     changesRequestedBy,

@@ -583,8 +583,38 @@ test('classifyPr: a PR labelled review-dismissed is only in Dismissed, approved 
   assert.ok(classifyPr(pr({ labels: ['other'] }), NOW, O));
 });
 
+function withStatusFor(state: string, description?: string) {
+  return toRawPr(
+    gql({
+      commits: {
+        nodes: [
+          {
+            commit: {
+              committedDate: '2026-12-12T11:40:00Z',
+              statusCheckRollup: {
+                contexts: {
+                  nodes: [
+                    {
+                      __typename: 'StatusContext',
+                      context: 'automated-review/running',
+                      state,
+                      description,
+                      createdAt: iso(5 * MIN),
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+      reviewDecision: 'REVIEW_REQUIRED',
+    }) as never,
+  );
+}
+
 test('a pending automated-review/running status on the head means Reviewing, with its real start time', () => {
-  const withStatus = (state: string) =>
+  const withStatus = (state: string, description?: string) =>
     toRawPr(
       gql({
         commits: {
@@ -599,6 +629,7 @@ test('a pending automated-review/running status on the head means Reviewing, wit
                         __typename: 'StatusContext',
                         context: 'automated-review/running',
                         state,
+                        description,
                         createdAt: iso(5 * MIN),
                       },
                     ],
@@ -622,6 +653,27 @@ test('a pending automated-review/running status on the head means Reviewing, wit
   assert.equal(classifyPr(stale, NOW, O)?.state, 'pending');
   const done = { ...running, agentReview: { sha: running.headSha, findings: 0 }, approvals: [] };
   assert.notEqual(classifyPr(done, NOW, O)?.state, 'reviewing');
+});
+
+test('forced review (owner Queue / Start now): queued by you, a forced re-review shows running, a failure shows its reason', () => {
+  const at = (state: string, description: string) => withStatusFor(state, description);
+  const queued = at('PENDING', 'queued by owner, review starting');
+  assert.equal(queued.reviewRunningSince, undefined);
+  const c = classifyPr({ ...queued, agentReview: null, approvals: [] }, NOW, O);
+  assert.deepEqual([c?.state, c?.tag], ['pending', 'queued by you']);
+  const lost = classifyPr({ ...queued, reviewQueuedSince: iso(40 * MIN), agentReview: null, approvals: [] }, NOW, O);
+  assert.equal(lost?.tag, 'queued', 'a forced request that never started falls back to the plain queue');
+  const forced = at('PENDING', 'forced review running');
+  const reviewed = { agentReview: { sha: forced.headSha, findings: 0 }, approvals: [] };
+  assert.equal(
+    classifyPr({ ...forced, ...reviewed }, NOW, O)?.state,
+    'reviewing',
+    'forced re-review of a reviewed head',
+  );
+  const failed = at('ERROR', 'recipe stalled (no file activity for 30 min)');
+  const f = classifyPr({ ...failed, agentReview: null, approvals: [] }, NOW, O);
+  assert.deepEqual([f?.state, f?.tag, f?.tone], ['pending', 'review failed', 'r']);
+  assert.match(f!.detail, /recipe stalled/);
 });
 
 test('classifyPr: no workflow and no label = manual-review, in Ready for the owner; the label or the workflow makes it automatic', () => {

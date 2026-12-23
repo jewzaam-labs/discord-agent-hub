@@ -1472,14 +1472,40 @@ export class Hub implements HubApi {
     return { ok: false, text: `Cancel failed: ${why}` };
   }
 
-  /** The board's "Queue review" on a manual-review PR: the same as `!review <url>`, it labels the PR automated-review and the normal flow takes over. */
+  /** The board's "Queue": labels the PR automated-review AND forces the review now (the same as Start now), so the click is never left to the tick's scan order, back-off or slot queue. */
   async queueReview(url: string): Promise<{ ok: boolean; text: string }> {
     const r = review.parseReviewArg(url);
     if (!r?.n) return { ok: false, text: 'Queue failed: not a pull request url.' };
     const x = await this.addReviewLabel(`${r.owner}/${r.repo}`, r.n);
     if (!x.ok) return { ok: false, text: `Queue failed: could not label ${r.owner}/${r.repo}#${r.n}: ${x.error}` };
-    await this.pollPrs(); // the card moves to Pending now, not at the next poll
-    return { ok: true, text: 'Queued for review.' };
+    const s = await this.startReview(`https://github.com/${r.owner}/${r.repo}/pull/${r.n}`);
+    return s.ok ? { ok: true, text: 'Queued for review.' } : s;
+  }
+
+  /** Puts a pending `automated-review/running` status "queued by owner" on the PR head: the board shows the click at once and keeps showing it until the review task replaces it with running / error. Best effort. */
+  private async markForced(url: string, state: 'pending' | 'error', description: string): Promise<void> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return;
+    const gh = this.deps.gh ?? review.run;
+    const head = await gh('gh', ['api', `repos/${m[1]}/pulls/${m[2]}`, '--jq', '.head.sha'], { timeoutMs: 30_000 });
+    const sha = head.stdout.trim();
+    if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return;
+    await gh(
+      'gh',
+      [
+        'api',
+        '-X',
+        'POST',
+        `repos/${m[1]}/statuses/${sha}`,
+        '-f',
+        `state=${state}`,
+        '-f',
+        'context=automated-review/running',
+        '-f',
+        `description=${description.slice(0, 140)}`,
+      ],
+      { timeoutMs: 30_000 },
+    );
   }
 
   /** Brings a dismissed PR back: removes the `review-dismissed` label (the label is the state). */
@@ -1543,13 +1569,17 @@ export class Hub implements HubApi {
     if (!fs.existsSync(script))
       return { ok: false, text: `Start failed: script not found at ${script}, set reviewStartScript in config.json.` };
     const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Pr', url];
+    await this.markForced(url, 'pending', 'queued by owner, review starting');
     // a review runs for many minutes: started detached, its progress shows on the PR card through the feed
     try {
       await (this.deps.spawnDetached ?? spawnDetached)('powershell', args);
     } catch (e) {
       this.log.error('review start', { detail: short(e) });
+      await this.markForced(url, 'error', `start failed: ${short(e)}`);
+      await this.pollPrs();
       return { ok: false, text: `Start failed: ${short(e).slice(0, 100)}` };
     }
+    await this.pollPrs(); // the card shows "queued by you" now, not at the next poll
     return { ok: true, text: 'Review starting.' };
   }
 

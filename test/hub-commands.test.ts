@@ -885,24 +885,50 @@ test('dismissReview: labels the PR review-dismissed (creating the label), reject
   });
 });
 
-test('queueReview: labels the PR automated-review and reports it queued; a failed add is reported', async (t) => {
-  const ok = labelHub(t, []);
-  assert.deepEqual(await ok.h.hub.queueReview('https://github.com/o/r/pull/7'), {
-    ok: true,
-    text: 'Queued for review.',
+test('queueReview: labels the PR, marks the head queued by owner and forces the review now (-Pr); failures are reported on the card', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-')), 'r.ps1');
+  fs.writeFileSync(script, '');
+  const sha = 'a'.repeat(40);
+  const calls: string[][] = [];
+  const spawned: string[][] = [];
+  let failLabel = false;
+  let failSpawn = false;
+  const h = makeHub({
+    settings: { reviewStartScript: script },
+    hub: {
+      deps: {
+        gh: async (_cmd, args) => {
+          calls.push(args);
+          const label = args.some((a) => a.endsWith('/labels'));
+          if (label && failLabel) return { code: 1, stdout: '', stderr: 'nope\nmore', timedOut: false };
+          const head = args[1] === 'repos/o/r/pulls/7';
+          return { code: 0, stdout: head ? sha + '\n' : '', stderr: '', timedOut: false };
+        },
+        spawnDetached: async (_cmd, args) => {
+          if (failSpawn) throw new Error('spawn EACCES');
+          spawned.push(args);
+        },
+        checkout: async () => assert.fail('a PR url is never checked out'),
+      },
+    },
   });
-  assert.deepEqual(ok.calls[1]!.args, [
-    'api',
-    '-X',
-    'POST',
-    'repos/o/r/issues/7/labels',
-    '-f',
-    'labels[]=automated-review',
-  ]);
-  assert.equal((await ok.h.hub.queueReview('https://github.com/o/r')).ok, false);
-  const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: 'nope' }]);
+  t.after(h.cleanup);
+  assert.deepEqual(await h.hub.queueReview('https://github.com/o/r/pull/7'), { ok: true, text: 'Queued for review.' });
+  assert.ok(calls.some((a) => a.includes('labels[]=automated-review')));
+  const mark = calls.find((a) => a.includes(`repos/o/r/statuses/${sha}`))!;
+  assert.ok(mark.includes('state=pending') && mark.includes('description=queued by owner, review starting'));
+  assert.deepEqual(
+    spawned[0]!.slice(-2),
+    ['-Pr', 'https://github.com/o/r/pull/7'],
+    'the click is a forced review, not a hope for the tick',
+  );
+  assert.equal((await h.hub.queueReview('https://github.com/o/r')).ok, false);
+  failSpawn = true;
+  assert.equal((await h.hub.queueReview('https://github.com/o/r/pull/7')).ok, false);
+  assert.ok(calls.some((a) => a.includes('state=error') && a.some((x) => x.startsWith('description=start failed'))));
+  failLabel = true;
   assert.match(
-    (await bad.h.hub.queueReview('https://github.com/o/r/pull/8')).text,
+    (await h.hub.queueReview('https://github.com/o/r/pull/8')).text,
     /^Queue failed: could not label o\/r#8: nope/,
   );
 });
