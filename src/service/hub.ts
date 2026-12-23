@@ -155,7 +155,11 @@ PART 2 - write a HANDOFF NOTE so that a fresh context can continue without this 
 File: {handoffDir}/{date}-<short-slug>.md (slug from the card number or the topic of this thread). Max 90 lines, markdown, links for every PR, commit and issue.
 Content: what exists and works; the decisions and standing rules the user set (one line each); the current state and what is running right now (verify, do not guess); open items and the next steps in order; traps learned; the card numbers involved; where each thing lives.
 Then commit it in the git repo that holds that folder (use the commit skill) and push to origin main (never force-push).
-Your reply must be exactly one line, nothing about part 1: HANDOFF: <full path of the file>`;
+The owner's standing rules (short replies, background agents for slow work, PRs reported as links) still apply during this dump. Compaction removes your original session instructions and the rules from your context: the FIRST line of the handoff note must be 'First action after compaction: read {sessionFile}, then the rules files: {rules}', and AFTER the compaction you must read those, in full, before doing anything else. Every PR you opened or changed in part 1 or 2 must be reported, or it is not tracked.
+Your reply must be exactly these lines, nothing else about part 1:
+HANDOFF: <full path of the file>
+PRS: none
+(or, when there are PRs, "PRS:" alone on its line, then one full markdown link per PR on its own line, e.g. [repo#12 title](https://github.com/owner/repo/pull/12))`;
 
 type PromptSettings = {
   memoryScript?: string;
@@ -183,24 +187,45 @@ function fill(tpl: string, o: PromptSettings, date = ''): string {
  */
 export const dumpPrompt = (o: PromptSettings = {}): string => fill(DUMP_PROMPT, o);
 /** !compact step 1: dump plus handoff note (handoffDir default <sourceRoot>/work/handoff). */
-export const compactDumpPrompt = (o: PromptSettings, date: string): string => fill(COMPACT_PROMPT, o, date);
+export const compactDumpPrompt = (
+  o: PromptSettings,
+  date: string,
+  ruleFiles: string[] = [],
+  sessionFile = '',
+): string =>
+  fill(COMPACT_PROMPT, o, date)
+    .replaceAll('{rules}', ruleNames(ruleFiles))
+    .replaceAll('{sessionFile}', sessionFile || 'your session instructions file');
 export const parseHandoffPath = (text: string): string => /HANDOFF:\s*(\S.*)/.exec(text)?.[1]?.trim() ?? '';
-export const compactFocus = (focus: string, p: string): string =>
+const ruleNames = (files: string[]): string =>
+  files.length
+    ? files.join(', ')
+    : 'SESSION-BOOT.md, USER-RULES.md, PROCESS.md and the CLAUDE.md files of your project and home folder';
+const sessionLine = (sessionFile: string): string =>
+  sessionFile
+    ? `The compaction removed your original session instructions. Read ${sessionFile} now, in full, before anything else: it is exactly what you were given when this thread started (thread, folder, rules, how to send files, how to ask questions, how to end quiet turns). `
+    : '';
+export const compactFocus = (focus: string, p: string, ruleFiles: string[] = [], sessionFile = ''): string =>
   '/compact ' +
   (focus ? focus + '. ' : '') +
+  sessionLine(sessionFile) +
+  `First re-read the rules files: ${ruleNames(ruleFiles)}; they were removed from your context by the compaction, they are the owner's standing instructions and bind you. ` +
   (p
     ? `After the compaction read ${p} first, then continue with the next steps in it.`
     : 'After the compaction read the newest file in the handoff folder first.');
 // Compaction drops the rules text from the conversation: name the rules files (absolute paths) and say why they bind.
-export const resumePrompt = (p: string, ruleFiles: string[] = []): string =>
+export const resumePrompt = (p: string, ruleFiles: string[] = [], sessionFile = ''): string =>
   [
+    sessionLine(sessionFile).trim(),
     'The context was compacted. Before anything else, re-read the rules: compaction removed the detailed rules from your memory, but they still apply.',
     ruleFiles.length
       ? `Read now, in full, with the Read tool:\n${ruleFiles.map((f) => `- ${f}`).join('\n')}`
-      : 'Read now, in full: SESSION-BOOT.md, USER-RULES.md, PROCESS.md and the CLAUDE.md files of your project and home folder.',
+      : `Read now, in full: ${ruleNames([])}.`,
     "Why: they are the owner's standing instructions and override your defaults (work runs in background agents, PRs are reported as links in the reply, short replies, never share codes or credentials, no @-mentions). Sessions that skip them keep breaking things the owner already told them.",
     `Then read ${p || 'the newest handoff note'} and continue with the next steps in it. Reply with one short line (do not summarise the rules).`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
 const fileHint = (roots: string[]): string =>
   'File sharing: to send the user a screenshot or file, put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
@@ -348,7 +373,7 @@ export class Hub implements HubApi {
   // !compact sequence per thread (dump -> compact -> resume). shortcut: in memory only, a hub restart abandons it; upgrade if restarts mid-compact matter.
   private compacts = new Map<
     string,
-    { stage: 'dump' | 'compact' | 'resume'; focus: string; path: string; auto: boolean; pct: number }
+    { stage: 'dump' | 'compact' | 'resume'; focus: string; path: string; auto: boolean; pct: number; native?: boolean }
   >();
   private autoCompactAt = new Map<string, number>(); // shortcut: not persisted, so a restart resets the 30 min cooldown
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
@@ -858,6 +883,7 @@ export class Hub implements HubApi {
           // the handoff reply and the /compact output are the sequence's own business: not posted
           if (c.stage === 'dump') c.path = parseHandoffPath(e.text);
           this.addChat({ threadId: id, role: 'assistant', text: e.text });
+          await this.relayPrs(meta, e.text);
           return;
         }
         await this.postFinal(meta, e.text);
@@ -1208,6 +1234,22 @@ export class Hub implements HubApi {
     return { line: `(not attached: ${f.name}: file too large and no drop reachable)` };
   }
 
+  // A suppressed reply (compact dump / compaction) must not lose PR links: post only the new ones so recordPrOrigin registers them.
+  private async relayPrs(meta: ThreadMeta, text: string): Promise<void> {
+    const seen = new Set<string>(Object.keys(this.store.state.prOrigin));
+    const urls: string[] = [];
+    for (const m of text.matchAll(PR_URL)) {
+      const key = `${m[1]}#${m[2]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      urls.push(m[0]);
+    }
+    if (!urls.length) return;
+    const msg = ['PRs from the compact sequence:', ...urls.map((u) => `- ${u}`)].join('\n');
+    this.recordPrOrigin(meta, msg);
+    await this.notify(meta.id, msg, false);
+  }
+
   private recordPrOrigin(meta: ThreadMeta, t: string): void {
     if (meta.review) return; // a review thread talks about other people's PRs
     const o = this.store.state.prOrigin;
@@ -1222,11 +1264,35 @@ export class Hub implements HubApi {
   }
 
   // ---------- board model ----------
+  private ruleFiles(): string[] {
+    return this.rulesCfg.files.filter((f) => fs.existsSync(f));
+  }
+
+  /** What a new session is handed (systemPrompt), rebuilt now into <stateDir>/session-prompts/<thread>.md: read again after a compaction. */
+  private sessionPromptFile(meta: ThreadMeta): string {
+    const dir = path.join(this.settings.stateDir, 'session-prompts');
+    const f = path.join(dir, `${meta.id}.md`);
+    try {
+      ensureOwnerOnlyDir(dir);
+      fs.writeFileSync(f, this.systemPrompt(meta), { mode: 0o600 });
+      meta.rulesHash = this.curRules().hash; // the session is about to read today's rules
+      this.store.save();
+      return f;
+    } catch (e) {
+      this.logOnce('session prompt file', full(e), meta.id);
+      return '';
+    }
+  }
+
   private async startCompact(meta: ThreadMeta, focus: string, auto: boolean, pct: number): Promise<void> {
     this.compacts.set(meta.id, { stage: 'dump', focus, path: '', auto, pct });
     try {
       const date = new Date(this.clock.now()).toISOString().slice(0, 10);
-      await this.toSession(meta, compactDumpPrompt(this.settings, date), { typing: true });
+      await this.toSession(
+        meta,
+        compactDumpPrompt(this.settings, date, this.ruleFiles(), this.sessionPromptFile(meta)),
+        { typing: true },
+      );
     } catch (e) {
       this.compacts.delete(meta.id);
       throw e;
@@ -1247,22 +1313,23 @@ export class Hub implements HubApi {
       if (c.stage === 'dump') {
         c.stage = 'compact';
         if (!c.path) this.logOnce('compact', 'no HANDOFF line in the dump reply', id);
-        await this.toSession(meta, compactFocus(c.focus, c.path), { typing: true, raw: true });
+        await this.toSession(meta, compactFocus(c.focus, c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
+          typing: true,
+          raw: true,
+        });
       } else if (c.stage === 'compact') {
         c.stage = 'resume';
-        await this.toSession(
-          meta,
-          resumePrompt(
-            c.path,
-            this.rulesCfg.files.filter((f) => fs.existsSync(f)),
-          ),
-          { typing: true, raw: true },
-        );
+        await this.toSession(meta, resumePrompt(c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
+          typing: true,
+          raw: true,
+        });
       } else {
         this.compacts.delete(id);
-        const note = c.path
-          ? `Handoff note: ${c.path}`
-          : 'No handoff note was written (the dump reply had no HANDOFF line).';
+        const note = c.native
+          ? ''
+          : c.path
+            ? `Handoff note: ${c.path}`
+            : 'No handoff note was written (the dump reply had no HANDOFF line).';
         await this.notify(id, `${c.auto ? `Auto-compacted at ${c.pct}% context. ` : 'Compacted. '}${note}`, !c.auto);
       }
     } catch (e) {
@@ -1951,6 +2018,9 @@ export class Hub implements HubApi {
         this.store.save();
       }
       await afterSend?.();
+      // a /compact the owner typed (or the session ran) gets the same resume message, with no dump or handoff
+      if (!o.raw && /^\s*\/compact\b/.test(t) && !this.compacts.has(meta.id))
+        this.compacts.set(meta.id, { stage: 'compact', focus: '', path: '', auto: false, pct: 0, native: true });
     } catch (e) {
       if (o.typing) this.setTyping(meta.id, false);
       throw e;

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { HELP, parse } from '../src/service/commands.ts';
 import { compactDumpPrompt, compactFocus, parseHandoffPath, resumePrompt } from '../src/service/hub.ts';
@@ -25,6 +27,7 @@ const started = async (h: Harness) => {
   await finish(h, id, 'hello');
   return id;
 };
+const store = (h: Harness) => (h.hub as unknown as { store: { state: { prOrigin: Record<string, string> } } }).store;
 const sentTexts = (h: Harness) => h.runner.sent.map((s) => s.text);
 const HANDOFF = '/work/handoff/2026-12-15-x.md';
 
@@ -43,11 +46,21 @@ test('prompt texts', () => {
   assert.match(compactDumpPrompt({ handoffDir: 'D:\\h' }, 'd'), /D:\/h\/d-/);
   assert.equal(parseHandoffPath(`blah\nHANDOFF: ${HANDOFF}\n`), HANDOFF);
   assert.equal(parseHandoffPath('nothing'), '');
+  const pr = compactDumpPrompt({}, 'd', ['/r/A.md', '/r/B.md'], '/s/t.md');
+  assert.match(pr, /PRS: none/);
+  assert.match(pr, /First action after compaction: read \/s\/t\.md, then the rules files: \/r\/A\.md, \/r\/B\.md/);
   assert.equal(
-    compactFocus('keep x', HANDOFF),
-    `/compact keep x. After the compaction read ${HANDOFF} first, then continue with the next steps in it.`,
+    compactFocus('keep x', HANDOFF, ['/r/A.md'], '/s/t.md'),
+    `/compact keep x. The compaction removed your original session instructions. Read /s/t.md now, in full, before anything else: it is exactly what you were given when this thread started (thread, folder, rules, how to send files, how to ask questions, how to end quiet turns). First re-read the rules files: /r/A.md; they were removed from your context by the compaction, they are the owner's standing instructions and bind you. After the compaction read ${HANDOFF} first, then continue with the next steps in it.`,
   );
-  assert.match(compactFocus('', ''), /^\/compact After the compaction read the newest file/);
+  assert.match(
+    compactFocus('', ''),
+    /^\/compact First re-read the rules files: SESSION-BOOT\.md[^]*After the compaction read the newest file/,
+  );
+  assert.match(
+    resumePrompt(HANDOFF, [], '/s/t.md'),
+    /^The compaction removed your original session instructions\. Read \/s\/t\.md now/,
+  );
   const r = resumePrompt(HANDOFF, ['C:\\s\\_claude\\PROCESS.md', 'C:\\h\\.claude\\CLAUDE.md']);
   assert.match(r, /^The context was compacted\. Before anything else, re-read the rules/);
   assert.match(r, /removed the detailed rules/);
@@ -71,14 +84,16 @@ test('!compact runs dump -> /compact -> resume and posts only the closing note',
   assert.match(sentTexts(h)[1]!, /HANDOFF: <full path/);
   assert.match(sentTexts(h)[1]!, /Run the dump skill/);
   await finish(h, id, `HANDOFF: ${HANDOFF}`);
-  assert.equal(
-    sentTexts(h)[2],
-    `/compact keep the rest. After the compaction read ${HANDOFF} first, then continue with the next steps in it.`,
+  assert.match(
+    sentTexts(h)[2]!,
+    new RegExp(
+      `^/compact keep the rest\\. The compaction removed[^]*After the compaction read ${HANDOFF} first, then continue`,
+    ),
   );
   await finish(h, id, null);
   assert.match(
     sentTexts(h)[3]!,
-    /^The context was compacted[^]*\n- \S+SESSION-BOOT\.md\n[^]*Then read \/work\/handoff\/2026-12-15-x\.md/,
+    /The context was compacted[^]*\n- \S+SESSION-BOOT\.md\n[^]*Then read \/work\/handoff\/2026-12-15-x\.md/,
   );
   assert.equal(h.chat.said.length, said); // nothing posted yet
   await finish(h, id, 'Read it, continuing.');
@@ -107,7 +122,10 @@ test('a missing HANDOFF line still compacts, with the fallback text', async (t) 
   const id = await started(h);
   await say(h, id, '!compact');
   await finish(h, id, 'I forgot the line');
-  assert.equal(sentTexts(h)[2], '/compact After the compaction read the newest file in the handoff folder first.');
+  assert.match(
+    sentTexts(h)[2]!,
+    /^\/compact [^]*After the compaction read the newest file in the handoff folder first\.$/,
+  );
   await finish(h, id, null);
   assert.match(sentTexts(h)[3]!, /Then read the newest handoff note and continue/);
   await finish(h, id, 'ok');
@@ -233,4 +251,75 @@ test('auto-compact uses the mirrored context percent when the event has none', a
   h.runner.emit({ type: 'session.updated', key: id, session: { ...session } });
   await finish(h, id, 'x');
   assert.equal(h.runner.sent.length, 2);
+});
+
+test('PR links in a suppressed compact reply are relayed once and register ownership; PRS: none posts nothing', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  await say(h, id, '!compact');
+  assert.match(sentTexts(h)[1]!, /PRS: none/);
+  const url = 'https://github.com/o/r/pull/7';
+  await finish(
+    h,
+    id,
+    `HANDOFF: ${HANDOFF}
+PRS:
+[r#7 x](${url})`,
+  );
+  const posted = h.chat.texts(id).filter((x) => x.includes(url));
+  assert.equal(posted.length, 1);
+  assert.match(posted[0]!, /^PRs from the compact sequence/);
+  assert.equal(store(h).state.prOrigin['o/r#7'], id);
+  await finish(h, id, `already seen ${url} and new https://github.com/o/r/pull/8`); // compaction step
+  assert.equal(h.chat.texts(id).filter((x) => x.includes(url)).length, 1); // #7 not repeated
+  assert.equal(store(h).state.prOrigin['o/r#8'], id);
+  await finish(h, id, 'resumed');
+  const h2 = makeHub();
+  t.after(h2.cleanup);
+  const id2 = await started(h2);
+  const n = h2.chat.said.length;
+  await say(h2, id2, '!compact');
+  await finish(
+    h2,
+    id2,
+    `HANDOFF: ${HANDOFF}
+PRS: none`,
+  );
+  assert.equal(h2.chat.said.length, n);
+});
+
+const promptFile = (h: Harness, id: string) => path.join(h.settings.stateDir, 'session-prompts', `${id}.md`);
+
+test('every compaction path hands the session prompt file again, equal to the new-session prompt', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  const first = h.runner.puts.find((p) => p.key === id)!.body.appendSystemPrompt;
+  assert.ok(first);
+  // !compact (auto-compact shares startCompact)
+  await say(h, id, '!compact');
+  assert.match(sentTexts(h)[1]!, /First action after compaction: read .*session-prompts/);
+  assert.equal(fs.readFileSync(promptFile(h, id), 'utf8'), first);
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  assert.match(sentTexts(h)[2]!, /Read .*session-prompts.* now, in full/);
+  fs.writeFileSync(promptFile(h, id), 'stale'); // refreshed on each compaction
+  await finish(h, id, null);
+  assert.match(sentTexts(h)[3]!, /^The compaction removed your original session instructions\. Read .*session-prompts/);
+  assert.equal(fs.readFileSync(promptFile(h, id), 'utf8'), first);
+  await finish(h, id, 'ok');
+  // auto-compact
+  await finish(h, id, 'long turn', 'success', 95);
+  await h.settle();
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  await finish(h, id, null);
+  assert.match(sentTexts(h).at(-1)!, /^The compaction removed your original session instructions/);
+  await finish(h, id, 'ok');
+  // a /compact the user types
+  const n = h.runner.sent.length;
+  await say(h, id, '/compact');
+  await finish(h, id, null);
+  assert.equal(h.runner.sent.length, n + 2);
+  assert.match(sentTexts(h).at(-1)!, /^The compaction removed your original session instructions/);
+  assert.doesNotMatch(first, /token|password|secret/i);
 });
