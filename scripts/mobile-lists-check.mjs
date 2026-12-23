@@ -1,5 +1,5 @@
 // Phone-width check for the top-bar controls: seeds a throwaway dev hub (port from PORT, default 18461, fake data, loopback only),
-// taps every chip (PR chips, Schedules, TODOs, CPU, MEM) with touch emulation and fails if its sheet is missing, off-screen,
+// checks every chip is fully on screen without swiping, taps every chip (PR chips, Schedules, TODOs, CPU, MEM) with touch emulation and fails if its sheet is missing, off-screen,
 // wider than the viewport, has rows under 44px or lacks a working close button; also toggles a todo and cancels a schedule by tap.
 // Needs playwright-core and Chrome (not part of make check). Usage:
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/mobile-lists-check.mjs [shotDir]
@@ -95,9 +95,38 @@ for (const [w, h] of [
     await page.screenshot({ path: path.join(shotDir, `${n}-${w}x${h}.png`) });
   };
   await shot('list');
+  // no hidden swipe: every top-bar chip is fully inside the viewport, and the page does not scroll sideways
+  const lay = await page.evaluate(() => {
+    const chips = [...document.querySelectorAll('#top .chip:not(.use), #top .hc')].map((e) => {
+      const r = e.getBoundingClientRect();
+      return {
+        t: e.textContent.trim().replace(/\s+/g, ' '),
+        l: r.left,
+        r: r.right,
+        top: r.top,
+        b: r.bottom,
+        h: r.height,
+      };
+    });
+    return {
+      chips,
+      iw: innerWidth,
+      ih: innerHeight,
+      sw: document.documentElement.scrollWidth,
+      tsw: document.getElementById('top').scrollWidth,
+    };
+  });
+  for (const c of lay.chips) {
+    if (c.l < -0.5 || c.r > lay.iw + 0.5 || c.top < 0 || c.b > lay.ih)
+      fail(`${w}x${h} chip "${c.t}" not fully visible ${JSON.stringify(c)}`);
+    if (c.h < 44) fail(`${w}x${h} chip "${c.t}" under 44px high (${c.h})`);
+  }
+  if (lay.sw > lay.iw || lay.tsw > lay.iw)
+    fail(`${w}x${h} page or top bar scrolls sideways ${lay.sw}/${lay.tsw}/${lay.iw}`);
+  for (const n of ['Schedules', 'TODOs']) if (!lay.chips.some((c) => c.t.includes(n))) fail(`${w}x${h} no ${n} chip`);
+  console.log(`${w}x${h} chips`, lay.chips.map((c) => `${c.t}@${Math.round(c.top)}`).join(' | '));
   for (const name of ['Dismissed', 'Editing', 'Pending', 'Reviewing', 'Ready', 'Schedules', 'TODOs', 'CPU', 'MEM']) {
     const chip = chipFor(page, name);
-    await chip.scrollIntoViewIfNeeded();
     await chip.tap();
     const pop = page.locator('#top .pop');
     try {
