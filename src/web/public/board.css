@@ -1386,6 +1386,9 @@ button:disabled {
   font-size: 11px;
   color: var(--mut);
 }
+.pclose {
+  display: none;
+}
 
 /* back button: only on narrow screens */
 .back {
@@ -1406,26 +1409,95 @@ button:disabled {
   }
   #top .sp,
   #top .sep,
-  #top .use,
-  #top .sg,
-  #top .host {
-    display: none;
+  #top .use {
+    display: none; /* the quota is in the profile bar below the list (#mq) */
   }
   #top .chip {
     padding: 6px 10px;
     flex: none;
+    min-height: 44px;
   }
-  #top .chip.dism {
-    display: none;
+  /* every top-bar control sits in the one scrolling strip: PR chips, Schedules, TODOs, CPU, MEM */
+  #top .sg,
+  #top .host {
+    position: static;
+    transform: none; /* a transform would make the fixed sheet below relative to this box */
+    flex: none;
   }
-  .pop,
-  .pop.r {
+  #top .host .hc {
+    padding: 12px 8px;
+    min-height: 44px;
+    box-sizing: border-box;
+    align-items: center;
+  }
+  /* popovers are bottom sheets: full width, dimmed page behind (a tap on it closes), a close button, 44px rows */
+  #top .pop,
+  #top .pop.r,
+  #top .hostpop {
     position: fixed;
-    top: 64px;
-    left: 8px;
-    right: 8px;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
     width: auto;
-    max-height: calc(100dvh - 80px);
+    max-height: 75dvh;
+    box-sizing: border-box;
+    border-radius: 14px 14px 0 0;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+    z-index: 30;
+    overscroll-behavior: contain;
+  }
+  body.popopen:not(.inchat)::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: #0008;
+    z-index: 25;
+  }
+  .pclose {
+    display: block;
+    margin: 0 0 4px auto;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    font-size: 20px;
+    flex: none;
+  }
+  .pop .phd {
+    min-height: 44px;
+  }
+  .pop .phd label {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .pop h4 {
+    padding: 10px 0;
+  }
+  .pop .sch {
+    margin-left: 0;
+    min-height: 48px;
+    box-sizing: border-box;
+  }
+  .sch .x,
+  .sch .rs {
+    min-width: 88px;
+    padding: 12px 0;
+    font-size: 14px;
+  }
+  .sch .cb {
+    min-width: 44px;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+    font-size: 24px;
+  }
+  .pc {
+    min-height: 44px;
+  }
+  .hostpop .hr {
+    min-height: 44px;
+    align-items: center;
   }
   #main {
     grid-template-columns: minmax(0, 1fr); /* 1fr alone grows to the widest thread name */
