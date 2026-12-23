@@ -5,6 +5,7 @@ import {
   foldApproved,
   modelLine,
   prsByThread,
+  ofThread,
   quotaBar,
   splitAnswer,
   stripIcons,
@@ -65,6 +66,7 @@ let skew = 0; // server clock minus local clock, so countdowns follow the hub's 
 let sel = 'main';
 let pop = '';
 let hist = false;
+let rowPop = null; // { kind, id }: popup of ONE thread's items of one kind, opened from a chip in the thread list (see renderRowPop)
 let es = null;
 const chats = new Map(); // threadId -> ChatMessage[]
 const loading = new Map(); // threadId -> events that arrived during the history fetch
@@ -387,6 +389,7 @@ function renderTop() {
     $('mq').replaceChildren(mq);
   }
   renderHost(); // it follows the open popover
+  renderRowPop();
   document.body.classList.toggle('sheetopen', !!sheet && phone());
   top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
@@ -400,6 +403,7 @@ function closeBtn() {
   on(b, 'click', () => {
     pop = '';
     popHover = false;
+    rowPop = null;
     renderTop();
   });
   return b;
@@ -407,6 +411,7 @@ function closeBtn() {
 let popHover = false; // the popup was opened by hovering: it closes when the pointer leaves chip and popup
 let hoverTimer = 0;
 function togglePop(k) {
+  rowPop = null;
   if (popHover && pop === k) {
     popHover = false; // a click on a hover-opened popup pins it
     return;
@@ -417,7 +422,7 @@ function togglePop(k) {
 }
 function hoverIn(key) {
   clearTimeout(hoverTimer);
-  if (pop === key || (pop && !popHover)) return; // already open, or pinned open by a click
+  if (pop === key || (pop && !popHover) || rowPop) return; // already open, or pinned open by a click
   pop = key;
   popHover = true;
   renderTop();
@@ -433,15 +438,17 @@ function hoverOut() {
   }, 200); // crossing the gap between chip and popup must not close it
 }
 on(document, 'click', () => {
-  if (pop) {
+  if (pop || rowPop) {
     pop = '';
     popHover = false;
+    rowPop = null;
     renderTop();
   }
 });
 on(document, 'keydown', (e) => {
-  if (e.key === 'Escape' && pop) {
+  if (e.key === 'Escape' && (pop || rowPop)) {
     pop = '';
+    rowPop = null;
     renderTop();
   }
 });
@@ -453,9 +460,15 @@ async function signOut() {
 function safeUrl(u) {
   return /^https:\/\//i.test(String(u)) ? String(u) : '#';
 }
-function prPop(cards) {
+function prPop(cards, title) {
   const p = h('div', 'pop');
   on(p, 'click', (e) => e.stopPropagation());
+  if (title) {
+    // a thread's own popup (row chip) names itself
+    const hd = h('div', 'phd');
+    hd.append(h('b', '', title));
+    p.append(closeBtn(), hd);
+  }
   if (!cards.length) p.append(h('div', 'empty', 'Nothing here'));
   for (const c of cards) {
     const a = h('a', 'pc ' + (c.tone || ''));
@@ -477,6 +490,7 @@ function prPop(cards) {
         e.preventDefault();
         e.stopPropagation();
         pop = '';
+        rowPop = null;
         select(c.threadId);
       });
       det.prepend(th, document.createTextNode(' · '));
@@ -580,59 +594,125 @@ function threadHead(id, first) {
   });
   return hd;
 }
-function popBody(title, items, row) {
+// only: a thread id (row chip popup): just that thread's items, no thread heading, the title names the thread and the count
+function popBody(title, items, row, only) {
   const p = h('div', 'pop r sheet');
   on(p, 'click', (e) => e.stopPropagation());
-  p.append(closeBtn(), popHeader(title));
+  p.append(closeBtn(), popHeader(only === undefined ? title : `${threadName(only)}: ${title} (${items.length})`));
   const groups = groupByThread(items);
   if (!groups.length) p.append(h('div', 'empty', 'Nothing here'));
   groups.forEach(([id, list], i) => {
-    p.append(threadHead(id, i === 0));
+    if (only === undefined) p.append(threadHead(id, i === 0));
     for (const it of list) p.append(row(it));
   });
   return p;
 }
-function schedPop() {
-  const items = state.schedules
+function schedPop(only) {
+  const items = ofThread(state.schedules, only)
     .filter((x) => x.status === 'open' || x.status === 'failed' || hist)
     .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || a.due - b.due);
-  return popBody('Schedules', items, (it) => {
-    const open = it.status === 'open';
-    const row = h('div', 'sch' + (open ? '' : ' dim'));
-    let actEl;
-    if (open) actEl = on(h('span', 'x', '✕ Cancel'), 'click', () => act('/api/schedule/' + it.id + '/cancel'));
-    else if (it.status === 'cancelled' || it.status === 'failed')
-      actEl = on(h('span', 'rs', it.status === 'failed' ? '↺ Retry' : '↺ Restore'), 'click', () =>
-        act('/api/schedule/' + it.id + '/restore'),
-      );
-    else actEl = h('span', 'x invis', '·');
-    const tm = h('span', open ? 'tm' : 'tm dim');
-    const icon = h('span', '', open ? '⏰' : it.status === 'fired' ? '✅' : it.status === 'failed' ? '⚠' : '✕');
-    if (it.status === 'cancelled' || it.status === 'failed') icon.className = 'redx';
-    tm.append(icon, h('i'), h('i'));
-    if (open) tm.dataset.due = String(it.due);
-    else tm.dataset.since = String(it.closedAt || it.due);
-    paintTm(tm);
-    const tx = h('span', 'tx t1', it.text);
-    tx.title = it.text;
-    row.append(actEl, tm, tx);
-    return row;
-  });
+  return popBody(
+    'Schedules',
+    items,
+    (it) => {
+      const open = it.status === 'open';
+      const row = h('div', 'sch' + (open ? '' : ' dim'));
+      let actEl;
+      if (open) actEl = on(h('span', 'x', '✕ Cancel'), 'click', () => act('/api/schedule/' + it.id + '/cancel'));
+      else if (it.status === 'cancelled' || it.status === 'failed')
+        actEl = on(h('span', 'rs', it.status === 'failed' ? '↺ Retry' : '↺ Restore'), 'click', () =>
+          act('/api/schedule/' + it.id + '/restore'),
+        );
+      else actEl = h('span', 'x invis', '·');
+      const tm = h('span', open ? 'tm' : 'tm dim');
+      const icon = h('span', '', open ? '⏰' : it.status === 'fired' ? '✅' : it.status === 'failed' ? '⚠' : '✕');
+      if (it.status === 'cancelled' || it.status === 'failed') icon.className = 'redx';
+      tm.append(icon, h('i'), h('i'));
+      if (open) tm.dataset.due = String(it.due);
+      else tm.dataset.since = String(it.closedAt || it.due);
+      paintTm(tm);
+      const tx = h('span', 'tx t1', it.text);
+      tx.title = it.text;
+      row.append(actEl, tm, tx);
+      return row;
+    },
+    only,
+  );
 }
-function todoPop() {
-  const items = state.todos.filter((x) => !x.done || hist).sort((a, b) => a.created - b.created);
-  return popBody('TODOs', items, (it) => {
-    const done = !!it.done;
-    const row = h('div', 'sch' + (done ? ' dim' : ''));
-    const cb = h('span', 'cb', done ? '☑' : '☐');
-    cb.title = done ? 'Mark not done' : 'Mark done';
-    on(cb, 'click', () => act('/api/todo/' + it.id + '/done', { done: !done }));
-    const tx = h('span', 'tx t1' + (done ? ' strk' : ''), it.text);
-    tx.title = it.text;
-    row.append(cb, tx);
-    return row;
-  });
+function todoPop(only) {
+  const items = ofThread(state.todos, only)
+    .filter((x) => !x.done || hist)
+    .sort((a, b) => a.created - b.created);
+  return popBody(
+    'TODOs',
+    items,
+    (it) => {
+      const done = !!it.done;
+      const row = h('div', 'sch' + (done ? ' dim' : ''));
+      const cb = h('span', 'cb', done ? '☑' : '☐');
+      cb.title = done ? 'Mark not done' : 'Mark done';
+      on(cb, 'click', () => act('/api/todo/' + it.id + '/done', { done: !done }));
+      const tx = h('span', 'tx t1' + (done ? ' strk' : ''), it.text);
+      tx.title = it.text;
+      row.append(cb, tx);
+      return row;
+    },
+    only,
+  );
 }
+// Row chips (thread list): the same popovers as the top bar, filtered to one thread. Fixed under the chip on desktop; on a phone the .pop rule
+// (top-anchored fixed panel, as the top-bar PR popovers) applies. Rebuilt on every feed update so it stays correct while open.
+const RP_LABEL = { editing: 'Editing', reviewing: 'Reviewing', ready: 'Ready', sched: 'Schedules', todo: 'TODOs' };
+function rowChip(text, tone, kind, id) {
+  const label = RP_LABEL[kind] + (kind === 'sched' || kind === 'todo' ? '' : ' pull requests');
+  const el = h('button', 'tag rpc' + (tone ? ' ' + tone : ''), text);
+  el.type = 'button';
+  el.dataset.rp = kind + ':' + id;
+  el.setAttribute('aria-label', `${label} in ${threadName(id)}`);
+  on(el, 'click', (e) => {
+    e.stopPropagation();
+    hideTip();
+    const same = rowPop && rowPop.kind === kind && rowPop.id === id;
+    rowPop = same ? null : { kind, id };
+    pop = '';
+    popHover = false;
+    renderTop();
+  });
+  return el;
+}
+function renderRowPop() {
+  const old = document.querySelector('.rowpop');
+  const scroll = old ? old.scrollTop : 0;
+  if (old) old.remove();
+  if (!rowPop || !state) return;
+  const { kind, id } = rowPop;
+  const anchor = [...document.querySelectorAll('#side [data-rp]')].find((e) => e.dataset.rp === kind + ':' + id);
+  let p;
+  if (!anchor)
+    rowPop = null; // the chip is gone (all done, or the thread closed)
+  else if (kind === 'sched') p = schedPop(id);
+  else if (kind === 'todo') p = todoPop(id);
+  else {
+    const cards = (prsByThread(prCards())[id] || {})[kind] || [];
+    p = prPop(cards, `${threadName(id)}: ${RP_LABEL[kind]} (${cards.length})`);
+  }
+  if (!p) return;
+  p.classList.add('rowpop');
+  document.body.append(p);
+  if (!phone()) {
+    const r = anchor.getBoundingClientRect();
+    const top = r.bottom + 6;
+    p.style.position = 'fixed';
+    p.style.right = 'auto';
+    p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px';
+    p.style.top = top + 'px';
+    p.style.maxHeight = Math.max(160, innerHeight - top - 12) + 'px';
+  }
+  p.scrollTop = scroll;
+}
+on(window, 'resize', () => rowPop && renderRowPop());
+on(document, 'scroll', (e) => rowPop && !(e.target.closest && e.target.closest('.rowpop')) && renderRowPop(), true); // the thread list scrolls under the popup: it follows its chip
+
 function paintTm(el) {
   const secs = el.dataset.due
     ? Math.max(0, (Number(el.dataset.due) - now()) / 1000)
@@ -667,7 +747,12 @@ function renderSide() {
     const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
-    mm.append(tag('⏰ ' + mainSch), tag('☑ ' + mainTd), ...prTags(byThread, 'main'), unreadBadge('main'));
+    mm.append(
+      rowChip('⏰ ' + mainSch, '', 'sched', 'main'),
+      rowChip('☑ ' + mainTd, '', 'todo', 'main'),
+      ...prTags(byThread, 'main'),
+      unreadBadge('main'),
+    );
     mb.append(h('div', 'n', 'Hub (main)'), mm);
     mr.append(h('span', 'hd', '#'), mb);
     if (expandedIds(groups(), collapsed).length) mr.append(collapseAllButton());
@@ -684,6 +769,7 @@ function renderSide() {
   // the unread filter hides groups it emptied; otherwise empty groups stay (they are drop targets)
   for (const g of lay.groups) if (g.ids.length || !cfg.unreadOnly) frag.append(groupBlock(g, row));
   side.replaceChildren(frag);
+  renderRowPop(); // the chip it hangs off was rebuilt
 }
 const groups = () => state.groups || [];
 
@@ -860,7 +946,7 @@ function prTags(byThread, id) {
   const t = byThread[id];
   if (!t) return [];
   return PR_TAGS.filter(([k]) => t[k].length).map(([k, label, tone, help]) => {
-    const el = tag('+' + t[k].length + ' ' + label, tone);
+    const el = rowChip('+' + t[k].length + ' ' + label, tone, k, id);
     el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n');
     return el;
   });
@@ -872,8 +958,8 @@ function sessionRow(s, byThread) {
   const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
   ml.title = 'Model and context use';
   m.append(ml);
-  if (s.scheduleCount) m.append(tag('⏰ ' + s.scheduleCount));
-  if (s.todoCount) m.append(tag('☑ ' + s.todoCount));
+  if (s.scheduleCount) m.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
+  if (s.todoCount) m.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
   if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
   m.append(...prTags(byThread, s.id));

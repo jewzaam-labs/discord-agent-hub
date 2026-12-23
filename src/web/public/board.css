@@ -1197,6 +1197,19 @@ button:disabled {
   font-weight: 700;
   padding: 2px 7px;
 }
+.s .m button.rpc {
+  border: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: inherit;
+  cursor: pointer;
+}
+.s .m button.rpc:hover,
+.s .m button.rpc:focus-visible {
+  filter: brightness(1.4);
+  outline: 1px solid #5a6a88;
+}
 .s .m .tag {
   min-width: 0;
   overflow: hidden;
