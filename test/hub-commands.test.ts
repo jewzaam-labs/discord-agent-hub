@@ -933,6 +933,51 @@ test('queueReview: labels the PR, marks the head queued by owner and forces the 
   );
 });
 
+test('queueReview: a failing head lookup or status POST is logged once a minute and never throws', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-')), 'r.ps1');
+  fs.writeFileSync(script, '');
+  let failHead = false;
+  let failPost = false;
+  const h = makeHub({
+    settings: { reviewStartScript: script },
+    hub: {
+      deps: {
+        gh: async (_cmd, args) => {
+          if (args[1] === 'repos/o/r/pulls/7')
+            return failHead
+              ? { code: 1, stdout: '', stderr: 'HTTP 502 https://api.github.com\nmore', timedOut: false }
+              : { code: 0, stdout: 'a'.repeat(40), stderr: '', timedOut: false };
+          return failPost
+            ? { code: 1, stdout: '', stderr: 'x'.repeat(300), timedOut: false }
+            : { code: 0, stdout: '', stderr: '', timedOut: false };
+        },
+        spawnDetached: async () => {},
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const url = 'https://github.com/o/r/pull/7';
+  const recs = () => h.logs.filter((l) => l[0] === 'review status');
+  failHead = true;
+  assert.equal((await h.hub.startReview(url)).ok, true, 'best effort: the review still starts');
+  assert.deepEqual(
+    recs().map((l) => l.slice(1)),
+    [[url, 'head lookup: HTTP 502 https://api.github.com']],
+  );
+  await h.hub.startReview(url);
+  assert.equal(recs().length, 1, 'repeat within a minute is throttled');
+  h.clock.advance(61_000);
+  await h.hub.startReview(url);
+  assert.equal(recs().length, 2);
+  failHead = false;
+  failPost = true;
+  assert.equal((await h.hub.startReview(url)).ok, true);
+  assert.equal(recs().length, 3);
+  assert.equal(String(recs()[2]![2]), 'status post: ' + 'x'.repeat(200));
+  await h.hub.startReview(url);
+  assert.equal(recs().length, 3, 'post failure throttled too');
+});
+
 test('restoreReview: removes the review-dismissed label, rejects non-PR urls, reports a failed removal', async (t) => {
   const ok = labelHub(t, []);
   assert.deepEqual(await ok.h.hub.restoreReview('https://github.com/o/r/pull/7'), { ok: true, text: 'Restored.' });
