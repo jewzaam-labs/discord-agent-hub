@@ -1503,25 +1503,37 @@ export class Hub implements HubApi {
     const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
     if (!m) return;
     const gh = this.deps.gh ?? review.run;
-    const head = await gh('gh', ['api', `repos/${m[1]}/pulls/${m[2]}`, '--jq', '.head.sha'], { timeoutMs: 30_000 });
-    const sha = head.stdout.trim();
-    if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return;
-    await gh(
-      'gh',
-      [
-        'api',
-        '-X',
-        'POST',
-        `repos/${m[1]}/statuses/${sha}`,
-        '-f',
-        `state=${state}`,
-        '-f',
-        'context=automated-review/running',
-        '-f',
-        `description=${description.slice(0, 140)}`,
-      ],
-      { timeoutMs: 30_000 },
-    );
+    // gh stderr is URLs and messages, never a token; only its first line, capped, goes to the log (at most once a minute per PR)
+    const fail = (r: { code: number | null; stderr: string; timedOut?: boolean }, what: string): void => {
+      if (!this.logGate(`review status|${url}|${what}`)) return;
+      const detail = (r.timedOut ? 'timed out' : r.stderr.trim().split('\n')[0] || `exit ${r.code}`).slice(0, 200);
+      this.log.warn('review status', { id: url, detail: `${what}: ${detail}` });
+    };
+    try {
+      const head = await gh('gh', ['api', `repos/${m[1]}/pulls/${m[2]}`, '--jq', '.head.sha'], { timeoutMs: 30_000 });
+      const sha = head.stdout.trim();
+      if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha))
+        return fail(head.code === 0 ? { ...head, stderr: 'no head sha in the reply' } : head, 'head lookup');
+      const post = await gh(
+        'gh',
+        [
+          'api',
+          '-X',
+          'POST',
+          `repos/${m[1]}/statuses/${sha}`,
+          '-f',
+          `state=${state}`,
+          '-f',
+          'context=automated-review/running',
+          '-f',
+          `description=${description.slice(0, 140)}`,
+        ],
+        { timeoutMs: 30_000 },
+      );
+      if (post.code !== 0) fail(post, 'status post');
+    } catch (e) {
+      fail({ code: null, stderr: short(e) }, 'gh call');
+    }
   }
 
   /** Brings a dismissed PR back: removes the `review-dismissed` label (the label is the state). */
