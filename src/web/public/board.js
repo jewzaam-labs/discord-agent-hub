@@ -731,7 +731,7 @@ async function saveGroups(next) {
 const newGroupId = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function groupBlock(g, row) {
   const isCollapsed = collapsed.has(g.id);
-  const box = h('div', 'g');
+  const box = h('div', 'grp');
   const hd = h('div', 'gh');
   hd.draggable = true;
   // the total sits right of the name and stays when expanded; unread is right-justified and only while folded

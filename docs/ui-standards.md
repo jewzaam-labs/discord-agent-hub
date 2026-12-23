@@ -56,6 +56,10 @@ The page must never scroll sideways. A wide child (file chip, code, table, long 
 
 Check after any change to message, chip or composer CSS: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-width-check.mjs [shotDir] [tag]`. It starts a throwaway dev hub on port 18460 (`PORT` overrides), seeds a thread with a long URL, a long unbroken string, a code block, a table and long file chips, opens it in headless Chrome at 360x800, 412x915, two keyboard-height viewports and desktop, and exits 1 if `scrollWidth` exceeds the viewport or any element extends past it. It needs Chrome and playwright-core, so it is not part of `make check`.
 
+## Thread-list chips
+
+Every chip in a thread row (model, alarm/todo count, bg, edit/review/ready, unread) is one `.tag` or `.ub` box: same font size, padding and height, never a class name that another rule also uses (the group box was `.g`, which is also the green `.tag.g`, and its margin stretched the neighbours). Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/chip-height-check.mjs [shotDir] [tag]` seeds a dev hub on port 18463 with the row variants (model only, + ready, + bg + review, + alarm/todo/edit/ready/unread, grouped, selected, Hub row), opens the list on desktop and at 390 px and exits 1 if a chip is more than 1px taller or shorter than the first chip of its row or not vertically centred on it. Not part of `make check`.
+
 ## Top-bar controls on a phone
 
 The phone top bar is deliberate and stays as it is: at max-width 760px it hides Dismissed, Schedules/TODOs and CPU/MEM to save space, and the remaining PR chips (Editing, Pending, Reviewing, Ready) stay in one row at their normal size with their normal popover placement. Do not re-show, wrap or enlarge them.
