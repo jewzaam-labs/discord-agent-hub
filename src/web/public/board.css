@@ -1596,8 +1596,8 @@ button:disabled {
 }
 
 /* thread groups: a header row per group; threads keep their normal padding (no indent) */
-/* the box is a subtle neutral frame (the selected thread's blue outline stays distinct); -2px margin cancels border+padding so content does not shift */
-.g {
+/* the group box (not .g: that is also the green .tag.g, whose margin and padding it overrode) is a subtle neutral frame (the selected thread's blue outline stays distinct); -2px margin cancels border+padding so content does not shift */
+.grp {
   margin: 4px -2px 2px;
   padding: 1px;
   border: 1px solid #2f384a;
