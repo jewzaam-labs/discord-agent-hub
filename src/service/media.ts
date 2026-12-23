@@ -62,6 +62,37 @@ export function sniffAudio(b: Uint8Array): (typeof VOICE_PART_EXTS)[number] | nu
   return null;
 }
 
+/** Pixel size from the header of a PNG, GIF, WebP or JPEG (the board reserves the thumbnail's space with it); null when unknown. */
+export function imageSize(b: Uint8Array): { w: number; h: number } | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ok = (w: number, h: number) => (w > 0 && h > 0 ? { w, h } : null);
+  if (b.length >= 24 && startsWith(b, 0, [0x89, 0x50, 0x4e, 0x47])) return ok(v.getUint32(16), v.getUint32(20));
+  if (b.length >= 10 && startsWith(b, 0, ascii('GIF8'))) return ok(v.getUint16(6, true), v.getUint16(8, true));
+  if (b.length >= 30 && startsWith(b, 0, ascii('RIFF')) && startsWith(b, 8, ascii('WEBP'))) {
+    const k = String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!);
+    if (k === 'VP8X')
+      return ok(1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16)), 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16)));
+    if (k === 'VP8L') {
+      const x = v.getUint32(21, true);
+      return ok(1 + (x & 0x3fff), 1 + ((x >> 14) & 0x3fff));
+    }
+    if (k === 'VP8 ') return ok(v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff);
+    return null;
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1]!;
+      if (m === 0xff) i++;
+      else if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc)
+        return ok(v.getUint16(i + 7), v.getUint16(i + 5));
+      else i += 2 + v.getUint16(i + 2);
+    }
+  }
+  return null;
+}
+
 export const isAudio = (a: { name?: string | null; contentType?: string | null }): boolean =>
   /^audio\//i.test(a.contentType ?? '') || /\.(ogg|oga|opus|mp3|m4a|wav)$/i.test(a.name ?? '');
 

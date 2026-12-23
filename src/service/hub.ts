@@ -72,6 +72,22 @@ import type {
 const threadState = (s: RunnerSession | undefined): ThreadState =>
   !s ? 'stopped' : s.state === 'stopped' && s.live ? 'idle' : s.state;
 
+// An image's pixel size, read from its first 128 KB, so the board can reserve its space before it loads (no layout jump).
+function withImageSize<T extends { name: string; path: string; w?: number; h?: number }>(f: T): T {
+  if (f.w || !/\.(png|jpe?g|gif|webp)$/i.test(f.name)) return f;
+  try {
+    const fd = fs.openSync(f.path, 'r');
+    try {
+      const buf = Buffer.alloc(131072);
+      const s = media.imageSize(buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)));
+      return s ? { ...f, ...s } : f;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return f; // unreadable now: the board falls back to anchoring the scroll
+  }
+}
 export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (docs/architecture/design.md section 13)
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the hub; larger ones use the drop directly
 export const DEFAULT_MODEL = 'sonnet';
@@ -1610,6 +1626,7 @@ export class Hub implements HubApi {
   private addChat(m: Omit<ChatMessage, 'id' | 't'>): ChatMessage {
     const msg: ChatMessage = {
       ...m,
+      ...(m.files ? { files: m.files.map(withImageSize) } : {}),
       id: `${this.clock.now().toString(36)}-${(++this.msgN).toString(36)}`,
       t: this.clock.now(),
     };
