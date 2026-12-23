@@ -32,7 +32,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import { DISMISS_LABEL, type PrFeed } from './prs.ts';
+import { DISMISS_LABEL, ERROR_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -1538,6 +1538,28 @@ export class Hub implements HubApi {
     }
   }
 
+  /** The k3s orchestrator retries an `error` head only when a person removes the label: Queue / Start now do that. Best effort, never throws; a missing label (404) is the normal case. */
+  private async removeErrorLabel(url: string): Promise<void> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return;
+    try {
+      const r = await (this.deps.gh ?? review.run)(
+        'gh',
+        ['api', '-X', 'DELETE', `repos/${m[1]}/issues/${m[2]}/labels/${encodeURIComponent(ERROR_LABEL)}`],
+        { timeoutMs: 30_000 },
+      );
+      if (r.code === 0 || /404|Not Found|Label does not exist/i.test(r.stderr)) return;
+      if (this.logGate(`review status|${url}|error label`))
+        this.log.warn('review status', {
+          id: url,
+          detail: `error label removal: ${(r.timedOut ? 'timed out' : r.stderr.trim().split('\n')[0] || `exit ${r.code}`).slice(0, 200)}`,
+        });
+    } catch (e) {
+      if (this.logGate(`review status|${url}|error label`))
+        this.log.warn('review status', { id: url, detail: `error label removal: ${short(e)}` });
+    }
+  }
+
   /** Brings a dismissed PR back: removes the `review-dismissed` label (the label is the state). */
   async restoreReview(url: string): Promise<{ ok: boolean; text: string }> {
     const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -1599,6 +1621,7 @@ export class Hub implements HubApi {
     if (!fs.existsSync(script))
       return { ok: false, text: `Start failed: script not found at ${script}, set reviewStartScript in config.json.` };
     const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Pr', url];
+    await this.removeErrorLabel(url);
     await this.markForced(url, 'pending', 'queued by owner, review starting');
     // a review runs for many minutes: started detached, its progress shows on the PR card through the feed
     try {

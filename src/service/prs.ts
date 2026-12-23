@@ -26,6 +26,9 @@ export interface RawPr {
   // Logins whose latest decisive review is CHANGES_REQUESTED: the owner asking for changes puts the PR in Editing, even if he was never a requested reviewer.
   changesRequestedBy?: string[];
   labels?: string[]; // GitHub label names on the PR
+  // The k3s orchestrator's state label (`automated-review/<state>`, docs/operations.md); absent = none, or several (then reviewLabelConflict).
+  reviewLabel?: ReviewLabel;
+  reviewLabelConflict?: boolean;
   // When the automatic review started, from the pending commit status `automated-review/running` that the review task sets on the
   // head commit while it works (GitHub has no other signal until the review is posted). Absent = no review running.
   reviewRunningSince?: string;
@@ -50,6 +53,11 @@ export interface RawPr {
   approvals?: { login: string; sha: string }[];
   sentBackAt?: string | null;
 }
+
+export type ReviewLabel = 'pending' | 'reviewing' | 'ready' | 'findings' | 'error';
+const REVIEW_LABELS: ReviewLabel[] = ['pending', 'reviewing', 'ready', 'findings', 'error'];
+export const REVIEW_LABEL_PREFIX = 'automated-review/';
+export const ERROR_LABEL = `${REVIEW_LABEL_PREFIX}error`;
 
 export interface PrOptions {
   githubUser: string;
@@ -139,7 +147,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   }
 
   // The automatic review skips a PR with neither the workflow nor the label: it is for the owner to look at, and he can queue it.
-  if (!(p.labels?.includes(AUTO_LABEL) || p.autoReview !== false))
+  if (!(p.labels?.includes(AUTO_LABEL) || p.autoReview !== false || p.reviewLabel))
     return requested
       ? { state: 'ready', tag: 'manual-review', tone: 'r', detail: `updated ${ago(now - updated)}` }
       : null;
@@ -170,6 +178,17 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       tone: 'r',
       detail: `${p.reviewFailed.why}${failedAt ? `, ${ago(now - failedAt)} ago` : ''}`,
     };
+  // The orchestrator's labels (per PR, not per head): a review at this head outranks them, so only labels that speak for a head without
+  // a review count here. ready / findings / pending without a review at the head are stale after a push: the legacy "queued" below applies.
+  if (!hasReview && p.reviewLabel === 'error')
+    return {
+      state: 'editing',
+      tag: 'review error',
+      tone: 'r',
+      detail: `remove the ${ERROR_LABEL} label to retry, or push`,
+    };
+  if (!hasReview && p.reviewLabel === 'reviewing')
+    return { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: `sha ${sha7}` };
   if (rc?.status === 'queued' || !hasReview) {
     const conflict = p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY';
     return conflict
@@ -222,6 +241,7 @@ export class PrFeed {
   };
   private list: PrCard[] = [];
   private seen: Set<string>;
+  private conflictLogged = new Set<string>();
   private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
 
   constructor(o: PrFeed['o']) {
@@ -266,7 +286,16 @@ export class PrFeed {
       const prs = await this.o.fetch();
       const now = (this.o.now ?? Date.now)();
       const cards: PrCard[] = [];
+      const conflicting = new Set<string>();
       for (const p of prs) {
+        if (p.reviewLabelConflict) {
+          const k = `${p.repo}#${p.number}`;
+          conflicting.add(k);
+          if (!this.conflictLogged.has(k))
+            this.o.log?.warn('pr feed', {
+              detail: `${k} has several automated-review/ state labels: ignored, legacy signals used`,
+            });
+        }
         const c = classifyPr(p, now, this.o);
         if (!c) continue;
         cards.push({
@@ -283,6 +312,7 @@ export class PrFeed {
           updatedAt: ms(p.updatedAt),
         });
       }
+      this.conflictLogged = conflicting; // logged once per PR while it stays conflicting
       await this.detectMerged(prs);
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
@@ -451,6 +481,8 @@ export function toRawPr(g: GqlPr): RawPr {
   const approvals = [...latest.values()].flatMap((r) =>
     r.state === 'APPROVED' && r.commit ? [{ login: r.author!.login, sha: r.commit.oid }] : [],
   );
+  const labels = (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : []));
+  const stateLabels = REVIEW_LABELS.filter((l) => labels.includes(REVIEW_LABEL_PREFIX + l));
   return {
     repo: g.repository.nameWithOwner,
     number: g.number,
@@ -471,7 +503,9 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(queuedSince ? { reviewQueuedSince: queuedSince } : {}),
     ...(failed ? { reviewFailed: failed } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
-    labels: (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : [])),
+    labels,
+    ...(stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
+    ...(stateLabels.length > 1 ? { reviewLabelConflict: true } : {}),
     changesRequestedBy,
     everRequestedFrom: (g.timelineItems?.nodes ?? []).flatMap((n) =>
       n?.requestedReviewer?.login ? [n.requestedReviewer.login] : [],
