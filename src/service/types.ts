@@ -96,6 +96,8 @@ export interface BoardSession {
   lastUserText?: string; // the user's last message, truncated (hover preview)
   scheduleCount: number; // open schedules
   todoCount: number; // open to-dos
+  voice: number; // voice recordings in flight: being transcribed plus one per recording being made now (voiceRecording is the second part)
+  voiceRecording: number; // of voice: recordings being made right now
   background: number;
   review?: string; // reviewKey for !review threads
   folder: string; // drop folder name for the thread (see util/folder-name.ts)
@@ -151,7 +153,7 @@ export interface Quota {
 
 export interface BoardState {
   now: number;
-  main: { name: 'Main' };
+  main: { name: 'Main'; voice: number; voiceRecording: number };
   sessions: BoardSession[]; // unsorted; the page groups and sorts
   schedules: ScheduleItem[]; // open, plus fired/cancelled from the last hour
   todos: TodoItem[]; // open, plus done from the last hour
@@ -288,6 +290,9 @@ export interface HubApi {
   voiceFinish(threadId: string, rid: string, parts: number): Promise<void>;
   /** Throws the recording away (cancelled or discarded on the board). */
   voiceDrop(threadId: string, rid: string): Promise<void>;
+  /** A browser is recording now (first call) or still is (every 30 s); a stop, finish or drop ends it, 90 s of silence too. */
+  voiceStart(threadId: string, rid: string): Promise<void>;
+  voiceStop(threadId: string, rid: string): Promise<void>;
   /** A file from the composer: saved under the quarantine folder; the opaque handle goes with the next message (as `attachments`, origin web). */
   saveUpload(
     threadId: string,

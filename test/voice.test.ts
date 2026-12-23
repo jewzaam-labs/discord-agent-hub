@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CUT, RETRY_MS, makeCutter, retryable, voiceUrl, planLive } from '../src/web/public/voice.js';
+import {
+  CUT,
+  RETRY_MS,
+  makeCutter,
+  retryable,
+  voiceUrl,
+  planLive,
+  voiceChipLabel,
+  rowState,
+} from '../src/web/public/voice.js';
 
 // feeds the cutter one reading per 100 ms: [level, ms] runs; returns the time of the first cut (or -1)
 function firstCut(runs: [number, number][]): number {
@@ -95,4 +104,16 @@ test('planLive numbers orphan segments after the stored parts, chunks in index o
     ],
   );
   assert.deepEqual(planLive([], 5), []);
+});
+
+test('voice chip: label and row dot', () => {
+  assert.equal(voiceChipLabel(1, 0), '1 voice message transcribing');
+  assert.equal(voiceChipLabel(3, 1), '2 voice messages transcribing, 1 recording now');
+  assert.equal(voiceChipLabel(1, 1), '1 recording now');
+  assert.equal(voiceChipLabel(0, 0), '');
+  assert.equal(voiceUrl('start', 't1', 'abcd'), '/api/voice/start?threadId=t1&rid=abcd');
+  assert.equal(rowState('idle', 1), 'running');
+  assert.equal(rowState('stopped', 2), 'running');
+  assert.equal(rowState('pending', 1), 'pending');
+  assert.equal(rowState('idle', 0), 'idle');
 });

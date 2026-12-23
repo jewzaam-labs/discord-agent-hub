@@ -13,7 +13,7 @@ import type { BoardState, ChatMessage, HubApi, HubEvent, Incoming, SignInRequest
 
 const state = {
   now: 1,
-  main: { name: 'Main' },
+  main: { name: 'Main', voice: 0, voiceRecording: 0 },
   sessions: [],
   health: { runner: true, discord: true, drop: null },
 } as unknown as BoardState;
@@ -55,6 +55,8 @@ const hub: HubApi = {
   },
   voiceFinish: async (t, rid, parts) => void calls.push(`finish:${t}:${rid}:${parts}`),
   voiceDrop: async (t, rid) => void calls.push(`drop:${t}:${rid}`),
+  voiceStart: async (t, rid) => void calls.push(`vstart:${t}:${rid}`),
+  voiceStop: async (t, rid) => void calls.push(`vstop:${t}:${rid}`),
   voiceAudio: async (t, rid) =>
     t === 't1' && rid === 'rec-0001'
       ? { path: imgPath, name: 'voice-rec-0001.webm', type: 'audio/webm' }
@@ -516,6 +518,23 @@ test('voice parts: auth, origin, validation, 404 thread, 413 per part, finish 20
   assert.equal(calls.at(-1), 'finish:t1:abcd1234:2');
   assert.equal((await post(q('drop'), '', own)).status, 200);
   assert.equal(calls.at(-1), 'drop:t1:abcd1234');
+});
+
+test('voice start/stop pings: auth, origin, validation, 404 thread, rate limit', async () => {
+  const own = session;
+  const q = (p: string, rid = 'pingrec1') => `/api/voice/${p}?threadId=t1&rid=${rid}`;
+  assert.equal((await call('POST', q('start'))).status, 401);
+  assert.equal((await call('POST', q('start'), { cookie: own, origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post('/api/voice/start?threadId=nope&rid=pingrec1', '', own)).status, 404);
+  assert.equal((await post(q('start', 'a'), '', own)).status, 400);
+  assert.equal((await post(q('stop', 'ab/../cd'), '', own)).status, 400);
+  assert.equal((await post(q('start'), '', own)).status, 200);
+  assert.equal(calls.at(-1), 'vstart:t1:pingrec1');
+  assert.equal((await post(q('stop'), '', own)).status, 200);
+  assert.equal(calls.at(-1), 'vstop:t1:pingrec1');
+  let last = 200;
+  for (let i = 0; i < 125 && last === 200; i++) last = (await post(q('start'), '', own)).status;
+  assert.equal(last, 429, 'a flood of pings is limited');
 });
 
 test('SSE: current state first, then hub events; cleans up on close', async () => {

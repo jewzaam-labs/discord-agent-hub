@@ -346,3 +346,101 @@ test('voice download: a failing join is logged once a minute and not rerun while
   await h.hub.voiceDrop(id, RID);
   assert.match(((await h.hub.voiceAudio(id, RID)) as { error: string }).error, /no longer exists/);
 });
+
+const voiceOf = (h: ReturnType<typeof makeHub>, id: string) => {
+  const s = h.hub.snapshot();
+  const x = id === 'main' ? s.main : s.sessions.find((v) => v.id === id)!;
+  return [x.voice, x.voiceRecording];
+};
+
+test('voice chip count: start, heartbeat, finish, deliver; main thread too', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = makeHub({ hub: { deps: { transcribe: async () => (await gate, 'ok') } } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+  await h.hub.voiceStart(id, RID);
+  assert.deepEqual(voiceOf(h, id), [1, 1], 'counted from the moment recording starts');
+  await h.hub.voiceStart(id, RID); // heartbeat
+  await h.hub.voicePart(id, RID, 0, part(1));
+  assert.deepEqual(voiceOf(h, id), [1, 1], 'a part of the same recording is not a second one');
+  await h.hub.voiceStart(id, 'rec-0002');
+  assert.deepEqual(voiceOf(h, id), [2, 2]);
+  await h.hub.voiceFinish(id, RID, 1);
+  assert.deepEqual(voiceOf(h, id), [2, 1], 'one transcribing, one recording');
+  await h.hub.voiceStart(id, RID); // late heartbeat after finish
+  assert.deepEqual(voiceOf(h, id), [2, 1]);
+  await h.hub.voiceStart('main', 'rec-0003');
+  assert.deepEqual(voiceOf(h, 'main'), [1, 1]);
+  await h.hub.voiceStop('main', 'rec-0003');
+  assert.deepEqual(voiceOf(h, 'main'), [0, 0]);
+  release();
+  await h.settle();
+  assert.deepEqual(voiceOf(h, id), [1, 1], 'delivered: only the second recording is left');
+  await h.hub.voiceDrop(id, 'rec-0002');
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+});
+
+test('voice chip count: TTL without a ping drops a recording, published to the board', async (t) => {
+  const h = makeHub({ hub: { deps: { transcribe: forDir([]) } } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voiceStart(id, RID);
+  h.clock.advance(30_000);
+  await h.hub.voiceStart(id, RID);
+  h.clock.advance(89_000);
+  assert.deepEqual(voiceOf(h, id), [1, 1]);
+  h.clock.advance(30_000);
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+});
+
+test('voice chip count: a failed recording kept for retry is not counted; retry counts again', async (t) => {
+  let fail = true;
+  const h = makeHub({
+    hub: {
+      deps: {
+        transcribe: async () => {
+          if (fail) throw new Error('boom');
+          return 'fine';
+        },
+      },
+    },
+  });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voiceFinish(id, RID, 1);
+  await h.settle();
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+  assert.equal(bubble(h, id)[0]!.rid, RID, 'the audio link stays');
+  fail = false;
+  await h.hub.voiceFinish(id, RID, 1);
+  await h.settle();
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+});
+
+test('voice chip count: the 6 h sweep and the legacy one-shot upload', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = makeHub({ hub: { deps: { transcribe: async () => (await gate, 'x') } } });
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.voicePart(id, RID, 0, part(1));
+  await h.hub.voiceFinish(id, RID, 1);
+  assert.deepEqual(voiceOf(h, id), [1, 0]);
+  await h.hub.voice(id, part(9));
+  assert.deepEqual(voiceOf(h, id), [2, 0]);
+  release();
+  await h.settle();
+  assert.deepEqual(voiceOf(h, id), [0, 0]);
+  const h2 = makeHub({ hub: { deps: { transcribe: forDir([]) } } });
+  t.after(h2.cleanup);
+  const id2 = await h2.thread();
+  await h2.hub.voicePart(id2, RID, 0, part(1));
+  await h2.hub.voiceFinish(id2, RID, 2); // part 1 never comes
+  assert.deepEqual(voiceOf(h2, id2), [1, 0]);
+  h2.clock.advance(7 * 3600_000);
+  (h2.hub as unknown as { sweepVoice(): void }).sweepVoice();
+  assert.deepEqual(voiceOf(h2, id2), [0, 0]);
+});

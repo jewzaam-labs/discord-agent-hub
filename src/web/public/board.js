@@ -29,7 +29,7 @@ import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, anyUnread, unreadFrom } from './unread.js';
 import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
-import { RETRY_MS, makeCutter, retryable, voiceDownload, voiceUrl } from './voice.js';
+import { RETRY_MS, makeCutter, retryable, rowState, voiceChipLabel, voiceDownload, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 
@@ -791,6 +791,7 @@ function renderSide() {
     const mt = h('div', 'tr');
     mt.append(
       h('div', 'n', 'Hub (main)'),
+      ...voiceChip('main', (state.main && state.main.voice) || 0, (state.main && state.main.voiceRecording) || 0),
       rowChip('⏰ ' + mainSch, '', 'sched', 'main'),
       rowChip('☑ ' + mainTd, '', 'todo', 'main'),
     );
@@ -993,8 +994,19 @@ function prTags(byThread, id) {
     return el;
   });
 }
+// Microphone chip left of the alarm/checkbox chips: voice messages transcribing plus recordings being made now; nothing at zero. A click opens the thread (the row's own click).
+function voiceChip(id, total, recording) {
+  if (!total) return [];
+  const el = h('button', 'tag rpc vc', '🎙 ' + total);
+  el.type = 'button';
+  const label = voiceChipLabel(total, recording);
+  el.title = label;
+  el.setAttribute('aria-label', label + ' in ' + threadName(id));
+  return [el];
+}
 function sessionRow(s, byThread) {
-  const r = h('div', 's ' + s.state + (sel === s.id ? ' sel' : ''));
+  const shown = rowState(s.state, s.voice || 0);
+  const r = h('div', 's ' + shown + (sel === s.id ? ' sel' : ''));
   const body = h('div', 'minw0 sp');
   const m = h('div', 'm');
   const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
@@ -1008,11 +1020,13 @@ function sessionRow(s, byThread) {
   n.title = threadName(s.id);
   const tr = h('div', 'tr');
   tr.append(n);
+  tr.append(...voiceChip(s.id, s.voice || 0, s.voiceRecording || 0));
   if (s.scheduleCount) tr.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
   if (s.todoCount) tr.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
   body.append(tr, m);
-  const dot = h('span', 'dot ' + s.state);
-  dot.title = DOT_HELP[s.state] || s.state;
+  const dot = h('span', 'dot ' + shown);
+  dot.title =
+    shown !== s.state ? 'Green: a voice message is being recorded or transcribed' : DOT_HELP[s.state] || s.state;
   r.append(dot, body);
   on(r, 'mouseenter', () => showTip(r, s.lastUserText));
   on(r, 'mouseleave', hideTip);
@@ -2024,6 +2038,8 @@ async function onMic() {
   }
   rec = r;
   startingRec = false;
+  pingRec(r);
+  r.beat = setInterval(() => pingRec(r), 30000);
   r.timer = setInterval(tickRec, 80);
   ui.mic.classList.add('hot');
   renderRec();
@@ -2126,6 +2142,10 @@ async function finishCall(tid, rid, count) {
   if (!err) await dropRecording(rid).catch(() => {});
   return err;
 }
+// The hub counts a recording from its start (the row's microphone chip); best effort, a failed ping never touches the recording.
+function pingRec(r, kind = 'start') {
+  api(voiceUrl(kind, r.tid, r.rid), { method: 'POST' }).catch(() => {});
+}
 async function endRec(r) {
   clearInterval(r.timer);
   r.stream.getTracks().forEach((t) => t.stop());
@@ -2139,6 +2159,8 @@ async function endRec(r) {
   } else if (!r.count) err = 'empty recording';
   else if (r.unsent.size) err = r.unsent.size + ' of ' + r.count + ' parts could not be sent';
   else err = await finishCall(r.tid, r.rid, r.count);
+  clearInterval(r.beat);
+  if (r.discard || err) pingRec(r, 'stop'); // finish ends it on the hub by itself
   if (rec === r) rec = null;
   renderRec();
   if (err && !r.discard) {

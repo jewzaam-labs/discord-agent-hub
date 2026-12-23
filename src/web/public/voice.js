@@ -41,3 +41,15 @@ export function planLive(rows, base) {
 
 /** The download link a voice bubble shows while its audio is still on the hub (pending or failed); null once it was delivered. */
 export const voiceDownload = (m) => (m.rid ? voiceUrl('audio', m.threadId, m.rid) : null);
+
+/** Tooltip and aria-label of the row's microphone chip: '2 voice messages transcribing, 1 recording now'. */
+export function voiceChipLabel(total, recording) {
+  const tr = Math.max(0, (total || 0) - (recording || 0));
+  const parts = [];
+  if (tr) parts.push(tr + (tr === 1 ? ' voice message' : ' voice messages') + ' transcribing');
+  if (recording) parts.push(recording + ' recording now');
+  return parts.join(', ');
+}
+
+/** The dot of a thread row: a voice recording or transcription in flight shows an idle or stopped thread as working (green); a pending one stays yellow. */
+export const rowState = (state, voice) => (voice > 0 && (state === 'idle' || state === 'stopped') ? 'running' : state);
