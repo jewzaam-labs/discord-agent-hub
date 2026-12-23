@@ -181,3 +181,86 @@ Rules:
 - Several state labels on one PR are a conflict: none is used, the legacy signals decide, and the hub logs it once per PR (`pr feed`).
 - The orchestrator does not retry an `error` head. Queue and Start now remove `automated-review/error` (a missing label is ignored; failures are logged at most once a minute per PR), which makes the cluster set `pending` on its next tick.
 - Not read: the `reviewing` lease time (a label event, not in the feed), so the tag has no minutes.
+
+## PR classification truth table
+
+<!-- classify-table:start -->
+
+### Decision order
+
+First match wins. `classifyPr` returns one of the six chips, or nothing (**NONE**: the PR is in no chip).
+
+1. Not requested of the owner (now or ever), no changes-requested by him, no approval of his at the head: **NONE** (not his PR).
+2. `review-dismissed` label: dismissed.
+3. Owner requested changes and was not re-requested: editing / changes requested.
+4. Draft: editing / draft.
+5. Owner approved the head commit: approved.
+6. No opt-in (no workflow, no `automated-review` label, no state label): ready / manual-review if requested, else **NONE**.
+7. Agent review at the head and a merge conflict: editing / conflict.
+8. Running status fresh (no review at head, or a forced re-review newer than it) or the check run in progress: reviewing / running.
+9. Owner Queue / Start now marker fresh (and newer than the review): pending / queued by you.
+10. Running status ended with an error (newer than the review): pending / review failed.
+11. No review at head and label `error`: editing / review error; label `reviewing`: reviewing / reviewing.
+12. No review at head, or the check queued: pending / queued (or conflict, skipped).
+13. Review at head with findings: editing / N important/critical.
+14. Clean review at head: ready / automated-review if the owner is requested, else **NONE**.
+
+### Label and review at the head
+
+A state label never decides while an agent review exists at the head: the review does. Without one, only `error` and `reviewing` speak for the head; `pending`, `ready` and `findings` are stale and show Pending / queued.
+Plain case: owner requested, workflow present, no conflict, nothing running, no check, no queue marker.
+
+| state label | agent review at head | result                         | result when the owner is no longer a requested reviewer |
+| ----------- | -------------------- | ------------------------------ | ------------------------------------------------------- |
+| none        | none                 | pending / queued               | pending / queued                                        |
+| none        | clean                | ready / automated-review       | **NONE**                                                |
+| none        | findings             | editing / N important/critical | editing / N important/critical                          |
+| pending     | none                 | pending / queued               | pending / queued                                        |
+| pending     | clean                | ready / automated-review       | **NONE**                                                |
+| pending     | findings             | editing / N important/critical | editing / N important/critical                          |
+| reviewing   | none                 | reviewing / reviewing          | reviewing / reviewing                                   |
+| reviewing   | clean                | ready / automated-review       | **NONE**                                                |
+| reviewing   | findings             | editing / N important/critical | editing / N important/critical                          |
+| ready       | none                 | pending / queued               | pending / queued                                        |
+| ready       | clean                | ready / automated-review       | **NONE**                                                |
+| ready       | findings             | editing / N important/critical | editing / N important/critical                          |
+| findings    | none                 | pending / queued               | pending / queued                                        |
+| findings    | clean                | ready / automated-review       | **NONE**                                                |
+| findings    | findings             | editing / N important/critical | editing / N important/critical                          |
+| error       | none                 | editing / review error         | editing / review error                                  |
+| error       | clean                | ready / automated-review       | **NONE**                                                |
+| error       | findings             | editing / N important/critical | editing / N important/critical                          |
+
+### Full enumeration
+
+Columns are the inputs (0/1 unless a name is given); `*` is a don't-care. Generated by `scripts/classify-table.mjs`, which runs the real `classifyPr` over all 2,211,840 combinations of these inputs and fails if any row disagrees (so every `*` is proven). Rows are first-match, in the order above.
+Inputs: `dismissed` label review-dismissed; `changesReq` owner latest review is changes-requested; `draft`; `approvedHead` owner approved the head; `requested` owner is a requested reviewer now; `everReq` owner was ever requested; `workflow` repo has the workflow; `autoLabel` PR has the `automated-review` label; `label` the `automated-review/<state>` label (several = ignored = none); `review` agent review at the head (none, clean, findings); `conflict` merge conflict; `running` pending running status (fresh, forced newer/older than the review, stale = over 2 h); `rc` the `automated-review` check; `queuedBy` owner queue marker (new/old relative to the review, expired = over 30 min); `failed` running status ended in error (new/old relative to the review).
+Not read by `classifyPr`: author, title, pushedAt for any rule except the check start time, other reviewers, `reviewLabelConflict` (the feed drops the label then, so it equals `label` none).
+
+| #   | dismissed | changesReq | draft | approvedHead | requested | everReq | workflow | autoLabel | label     | review          | conflict | running                       | rc          | queuedBy | failed   | result (chip / tag)            | note                                                                                                                  |
+| --- | --------- | ---------- | ----- | ------------ | --------- | ------- | -------- | --------- | --------- | --------------- | -------- | ----------------------------- | ----------- | -------- | -------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| 1   | *         | 0          | *     | 0            | 0         | 0       | *        | *         | *         | *               | *        | *                             | *           | *        | *        | **NONE**                       | legit: never asked for the owner, no changes-requested, no approval at head: not his to review                        |
+| 2   | 1         | *          | *     | *            | *         | *       | *        | *         | *         | *               | *        | *                             | *           | *        | *        | dismissed / dismissed          | the dismiss label beats everything                                                                                    |
+| 3   | *         | 1          | *     | *            | 0         | *       | *        | *         | *         | *               | *        | *                             | *           | *        | *        | editing / changes requested    | owner asked for changes and has not been re-requested                                                                 |
+| 4   | *         | *          | 1     | *            | *         | *       | *        | *         | *         | *               | *        | *                             | *           | *        | *        | editing / draft                |                                                                                                                       |
+| 5   | *         | *          | *     | 1            | *         | *       | *        | *         | *         | *               | *        | *                             | *           | *        | *        | approved / *                   | tag = blocking reason or "ready to merge"                                                                             |
+| 6   | *         | *          | *     | *            | 1         | *       | 0        | 0         | none      | *               | *        | *                             | *           | *        | *        | ready / manual-review          | no opt-in: left to the owner                                                                                          |
+| 7   | *         | *          | *     | *            | 0         | *       | 0        | 0         | none      | *               | *        | *                             | *           | *        | *        | **NONE**                       | legit (pre-existing): known only from the timeline, request dropped, automatic review not enabled                     |
+| 8   | *         | *          | *     | *            | *         | *       | *        | *         | *         | clean\|findings | 1        | *                             | *           | *        | *        | editing / conflict             | reviewed head, base moved                                                                                             |
+| 9   | *         | *          | *     | *            | *         | *       | *        | *         | *         | none            | *        | fresh\|forced-new\|forced-old | *           | *        | *        | reviewing / running Nm         | running status fresh (<2h), no review at head                                                                         |
+| 10  | *         | *          | *     | *            | *         | *       | *        | *         | *         | clean\|findings | *        | forced-new                    | *           | *        | *        | reviewing / running Nm         | forced re-review newer than the review                                                                                |
+| 11  | *         | *          | *     | *            | *         | *       | *        | *         | *         | *               | *        | *                             | in_progress | *        | *        | reviewing / running Nm         | the check run is in progress                                                                                          |
+| 12  | *         | *          | *     | *            | *         | *       | *        | *         | *         | none            | *        | *                             | *           | new\|old | *        | pending / queued by you        | owner queued it, under 30 min                                                                                         |
+| 13  | *         | *          | *     | *            | *         | *       | *        | *         | *         | clean\|findings | *        | *                             | *           | new      | *        | pending / queued by you        | forced re-review newer than the review                                                                                |
+| 14  | *         | *          | *     | *            | *         | *       | *        | *         | *         | none            | *        | *                             | *           | *        | new\|old | pending / review failed        |                                                                                                                       |
+| 15  | *         | *          | *     | *            | *         | *       | *        | *         | *         | clean\|findings | *        | *                             | *           | *        | new      | pending / review failed        | newer than the review                                                                                                 |
+| 16  | *         | *          | *     | *            | *         | *       | *        | *         | error     | none            | *        | *                             | *           | *        | *        | editing / review error         | label only counts without a review at head                                                                            |
+| 17  | *         | *          | *     | *            | *         | *       | *        | *         | reviewing | none            | *        | *                             | *           | *        | *        | reviewing / reviewing          | label only counts without a review at head                                                                            |
+| 18  | *         | *          | *     | *            | *         | *       | *        | *         | *         | none            | 1        | *                             | *           | *        | *        | pending / conflict, skipped    |                                                                                                                       |
+| 19  | *         | *          | *     | *            | *         | *       | *        | *         | *         | none            | 0        | *                             | *           | *        | *        | pending / queued               | includes labels pending / ready / findings (stale without a review at head)                                           |
+| 20  | *         | *          | *     | *            | *         | *       | *        | *         | *         | clean\|findings | *        | *                             | queued      | *        | *        | pending / queued               | check queued                                                                                                          |
+| 21  | *         | *          | *     | *            | *         | *       | *        | *         | *         | findings        | *        | *                             | *           | *        | *        | editing / N important/critical | labels ignored: the review decides                                                                                    |
+| 22  | *         | *          | *     | *            | 0         | *       | *        | *         | *         | clean           | *        | *                             | *           | *        | *        | **NONE**                       | legit by owner rule (pre-existing): clean review, owner not currently asked (known from timeline / changes-requested) |
+| 23  | *         | *          | *     | *            | 1         | *       | *        | *         | *         | clean           | *        | *                             | *           | *        | *        | ready / automated-review       | labels ignored: the review decides                                                                                    |
+
+<!-- classify-table:end -->
