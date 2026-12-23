@@ -234,6 +234,7 @@ function hostRow(c, value) {
 function hostPop(key) {
   const p = h('div', 'pop hostpop');
   on(p, 'click', (e) => e.stopPropagation());
+  p.append(closeBtn());
   const rows = hostProcs ? (key === 'cpu' ? hostProcs.cpu : hostProcs.mem) : null;
   if (!rows) p.append(h('div', 'empty', hostProcsFailed ? 'Could not read the host processes' : 'Reading the host…'));
   else if (!rows.length) p.append(h('div', 'empty', 'Nothing is using the CPU right now'));
@@ -385,10 +386,23 @@ function renderTop() {
     $('mq').replaceChildren(mq);
   }
   renderHost(); // it follows the open popover
+  document.body.classList.toggle('popopen', !!pop);
   top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
 }
+// Phone: the popover is a bottom sheet (board.css) with this close button; it is hidden on desktop, where a click outside or Escape closes.
+function closeBtn() {
+  const b = h('button', 'pclose', '✕');
+  b.title = 'Close';
+  on(b, 'click', () => {
+    pop = '';
+    popHover = false;
+    renderTop();
+  });
+  return b;
+}
+const touchOnly = () => matchMedia('(hover: none)').matches; // a tap fires mouseenter: opening on it would rebuild the chip under the finger and lose the click
 let popHover = false; // the popup was opened by hovering: it closes when the pointer leaves chip and popup
 let hoverTimer = 0;
 function togglePop(k) {
@@ -401,6 +415,7 @@ function togglePop(k) {
   renderTop();
 }
 function hoverIn(key) {
+  if (touchOnly()) return;
   clearTimeout(hoverTimer);
   if (pop === key || (pop && !popHover)) return; // already open, or pinned open by a click
   pop = key;
@@ -441,6 +456,7 @@ function safeUrl(u) {
 function prPop(cards) {
   const p = h('div', 'pop');
   on(p, 'click', (e) => e.stopPropagation());
+  p.append(closeBtn());
   if (!cards.length) p.append(h('div', 'empty', 'Nothing here'));
   for (const c of cards) {
     const a = h('a', 'pc ' + (c.tone || ''));
@@ -568,7 +584,7 @@ function threadHead(id, first) {
 function popBody(title, items, row) {
   const p = h('div', 'pop r');
   on(p, 'click', (e) => e.stopPropagation());
-  p.append(popHeader(title));
+  p.append(closeBtn(), popHeader(title));
   const groups = groupByThread(items);
   if (!groups.length) p.append(h('div', 'empty', 'Nothing here'));
   groups.forEach(([id, list], i) => {
