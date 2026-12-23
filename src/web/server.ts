@@ -114,6 +114,7 @@ export function createServer(o: ServerOptions) {
 
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
   const authLimit = new RateLimit(30, 60_000, now);
+  const pingLimit = new RateLimit(120, 60_000, now); // recording start/stop/heartbeat pings: one heartbeat per 30 s is the norm
   const decodeSegment = (s: string): string => {
     try {
       return decodeURIComponent(s);
@@ -409,7 +410,13 @@ data: ${JSON.stringify(e.prefs)}
     }
     if (method !== 'POST') throw new HttpError(404, 'not found');
 
-    if (p === '/api/voice/part' || p === '/api/voice/finish' || p === '/api/voice/drop') {
+    if (
+      p === '/api/voice/part' ||
+      p === '/api/voice/finish' ||
+      p === '/api/voice/drop' ||
+      p === '/api/voice/start' ||
+      p === '/api/voice/stop'
+    ) {
       const threadId = await requireThread(url.searchParams.get('threadId'));
       const rid = url.searchParams.get('rid') ?? '';
       if (!VOICE_RID.test(rid)) throw new HttpError(400, 'invalid recording id');
@@ -419,6 +426,11 @@ data: ${JSON.stringify(e.prefs)}
         return Number(v);
       };
       try {
+        if (p === '/api/voice/start' || p === '/api/voice/stop') {
+          if (!pingLimit.take(sid)) throw new HttpError(429, 'rate limit');
+          await (p === '/api/voice/start' ? hub.voiceStart(threadId, rid) : hub.voiceStop(threadId, rid));
+          return send(res, 200, { ok: true });
+        }
         if (p === '/api/voice/part') {
           const n = num('n');
           const body = await readBody(req, MAX_AUDIO_BYTES).catch((e) => {

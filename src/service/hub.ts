@@ -43,6 +43,8 @@ import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { parseSettings } from '../web/public/settings.js';
 import { Todos } from './todos.ts';
+import { ActiveRecs, countVoice } from './voicecount.ts';
+import type { VoiceCount } from './voicecount.ts';
 import { readCount, unreadFrom } from '../web/public/unread.js';
 import { RunnerError, VoiceError } from './types.ts';
 import type { ThreadGroup } from './types.ts';
@@ -355,6 +357,8 @@ export class Hub implements HubApi {
   private needPut = new Set<string>();
   private voiceLimit: media.RateLimit;
   private voiceRecs = new Map<string, VoiceRec>();
+  private voiceActive = new ActiveRecs(); // recordings a browser is making now (pings with a TTL)
+  private voiceLegacy = new Map<string, number>(); // one-shot uploads being transcribed, per thread
   /** Failed audio joins by thread:rid: answered again for a minute while the parts are unchanged (no ffmpeg rerun). */
   private voiceJoinFails = new Map<string, { sig: string; until: number; r?: media.VoiceJoin; e?: unknown }>();
   private tracked: Clock;
@@ -562,6 +566,9 @@ export class Hub implements HubApi {
       this.publish(); // quota and countdowns change without any event
     });
     this.every(10 * 60_000, async () => this.sweepVoice());
+    this.every(15_000, async () => {
+      if (this.voiceActive.prune(this.clock.now())) this.publish(); // a recording nobody pings any more is gone
+    });
     if (this.authCheck) {
       this.tracked.setTimeout(() => this.track(this.runAuthCheck()), 60_000);
       this.every(
@@ -1303,6 +1310,11 @@ export class Hub implements HubApi {
 
   snapshot(): BoardState {
     const sessions: BoardSession[] = [];
+    const vc = this.voiceCounts();
+    const voiceOf = (id: string): { voice: number; voiceRecording: number } => {
+      const c = vc.get(id);
+      return { voice: c ? c.transcribing + c.recording : 0, voiceRecording: c?.recording ?? 0 };
+    };
     for (const m of Object.values(this.store.state.threads)) {
       if (m.closed) continue;
       const s = this.mirror.get(m.id);
@@ -1316,6 +1328,7 @@ export class Hub implements HubApi {
         ...(m.lastUserText ? { lastUserText: m.lastUserText } : {}),
         scheduleCount: this.schedules.open(m.id).length,
         todoCount: this.todos.list(m.id).length,
+        ...voiceOf(m.id),
         background: s?.background ?? 0,
         contextPercent: s?.contextPercent ?? null,
         paused: !!m.paused,
@@ -1332,7 +1345,7 @@ export class Hub implements HubApi {
     }
     return {
       now: this.clock.now(),
-      main: { name: 'Main' },
+      main: { name: 'Main', ...voiceOf('main') },
       sessions,
       schedules: this.schedules.all(),
       todos: this.todos.recent(),
@@ -2688,6 +2701,8 @@ export class Hub implements HubApi {
       bytes,
     );
     const bubble = this.addChat({ threadId, role: 'voice', text: '🎙 transcribing…', pending: true, origin: 'web' });
+    this.voiceLegacy.set(threadId, (this.voiceLegacy.get(threadId) ?? 0) + 1);
+    this.publish();
     this.track(
       (async () => {
         try {
@@ -2706,6 +2721,10 @@ export class Hub implements HubApi {
           this.updateChat(threadId, bubble.id, { pending: false, text: `🎙 ⚠ ${short(e)}` });
         } finally {
           fs.rmSync(saved.path, { force: true });
+          const left = (this.voiceLegacy.get(threadId) ?? 1) - 1;
+          if (left > 0) this.voiceLegacy.set(threadId, left);
+          else this.voiceLegacy.delete(threadId);
+          this.publish();
         }
       })(),
     );
@@ -2785,6 +2804,7 @@ export class Hub implements HubApi {
     if (!kind) throw new VoiceError(415, 'unsupported audio');
     const rec = this.voiceRec(threadId, rid, true)!;
     rec.last = this.clock.now();
+    if (!rec.asked && !rec.delivered && !rec.gone && this.voiceActive.beat(threadId, rid, rec.last)) this.publish(); // a part is proof of life
     if (rec.delivered || rec.gone || rec.running) return; // a re-upload, or a late retry of a part already used
     const old = rec.parts.get(n);
     if (old) return; // a re-upload of a part the hub already has
@@ -2806,6 +2826,8 @@ export class Hub implements HubApi {
     if (rec.delivered || rec.running) return; // twice: one transcription, one delivery
     rec.total = parts;
     rec.asked = true;
+    this.voiceActive.end(threadId, rid, rec.last); // from here on it counts as transcribing
+    this.publish();
     this.log.info('voice', {
       detail: `recording finished: ${parts} parts, ${rec.parts.size} received, ${rec.bytes} bytes`,
     }); // the parts are deleted after delivery: this is the only trace of the chunking
@@ -2817,6 +2839,26 @@ export class Hub implements HubApi {
     this.voiceCheck(threadId, rid);
     const rec = this.voiceRec(threadId, rid, false);
     if (rec && !rec.delivered) this.voiceEnd(rec, '🎙 recording discarded');
+    this.voiceActive.end(threadId, rid, this.clock.now());
+    this.publish();
+  }
+
+  async voiceStart(threadId: string, rid: string): Promise<void> {
+    this.voiceCheck(threadId, rid);
+    const rec = this.voiceRecs.get(`${threadId}:${rid}`);
+    if (rec && (rec.asked || rec.delivered || rec.gone)) return; // already finished: a late ping is not a recording
+    if (this.voiceActive.beat(threadId, rid, this.clock.now())) this.publish();
+  }
+
+  async voiceStop(threadId: string, rid: string): Promise<void> {
+    this.voiceCheck(threadId, rid);
+    if (this.voiceActive.end(threadId, rid, this.clock.now())) this.publish();
+  }
+
+  /** Per thread: recordings in flight (finish was asked, not delivered or failed) and recordings being made now. */
+  private voiceCounts(): Map<string, VoiceCount> {
+    const going = [...this.voiceRecs.values()].filter((r) => r.asked && !r.delivered && !r.gone);
+    return countVoice(going, this.voiceActive.list(this.clock.now()), this.voiceLegacy);
   }
 
   private voiceEnd(rec: VoiceRec, text: string): void {
@@ -2825,6 +2867,7 @@ export class Hub implements HubApi {
     this.voiceJoinFails.delete(`${rec.threadId}:${rec.rid}`);
     this.voiceRm(rec.dir);
     this.updateChat(rec.threadId, rec.bubble, { pending: false, text, rid: undefined });
+    this.publish();
   }
 
   /** The recording as one downloadable file (for the owner who does not want to wait for the transcript). */
@@ -2902,6 +2945,7 @@ export class Hub implements HubApi {
           }
           if (rec.gone) return;
           rec.delivered = true;
+          this.publish();
           this.voiceRm(rec.dir);
           if (!transcript) return this.voiceFinal(rec, '🎙 ⚠ no speech recognised');
           this.voiceFinal(rec, `🎙 ${transcript}`);
@@ -2913,6 +2957,7 @@ export class Hub implements HubApi {
           this.log.error('voice', { detail: full(e) });
           if (rec.gone || rec.delivered) return;
           rec.asked = false; // the audio stays; the next finish call retries
+          this.publish(); // a failed recording waiting for a retry is not counted
           this.voiceShow(rec, `🎙 ⚠ ${short(e)}`, false);
         } finally {
           rec.running = false;

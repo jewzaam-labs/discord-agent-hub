@@ -6,7 +6,7 @@ export function makeCutter(cfg?: typeof CUT): {
 };
 export function retryable(status: number): boolean;
 export function voiceUrl(
-  kind: 'part' | 'finish' | 'drop',
+  kind: 'part' | 'finish' | 'drop' | 'start' | 'stop',
   threadId: string,
   rid: string,
   extra?: Record<string, string>,
@@ -18,3 +18,6 @@ export function planLive<T extends { seg: number; idx: number }>(
 ): { n: number; seg: number; rows: T[] }[];
 
 export function voiceDownload(m: { threadId: string; rid?: string }): string | null;
+
+export function voiceChipLabel(total: number, recording: number): string;
+export function rowState(state: string, voice: number): string;
