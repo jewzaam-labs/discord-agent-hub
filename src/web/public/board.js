@@ -695,7 +695,14 @@ function todoPop(only) {
 }
 // Row chips (thread list): the same popovers as the top bar, filtered to one thread. Fixed under the chip on desktop; on a phone the .pop rule
 // (top-anchored fixed panel, as the top-bar PR popovers) applies. Rebuilt on every feed update so it stays correct while open.
-const RP_LABEL = { editing: 'Editing', reviewing: 'Reviewing', ready: 'Ready', sched: 'Schedules', todo: 'TODOs' };
+const RP_LABEL = {
+  editing: 'Editing',
+  pending: 'Pending',
+  reviewing: 'Reviewing',
+  ready: 'Ready',
+  sched: 'Schedules',
+  todo: 'TODOs',
+};
 function rowChip(text, tone, kind, id) {
   const label = RP_LABEL[kind] + (kind === 'sched' || kind === 'todo' ? '' : ' pull requests');
   const el = h('button', 'tag rpc' + (tone ? ' ' + tone : ''), text);
@@ -780,13 +787,14 @@ function renderSide() {
     const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
-    mm.append(
+    mm.append(...prTags(byThread, 'main'), unreadBadge('main'));
+    const mt = h('div', 'tr');
+    mt.append(
+      h('div', 'n', 'Hub (main)'),
       rowChip('⏰ ' + mainSch, '', 'sched', 'main'),
       rowChip('☑ ' + mainTd, '', 'todo', 'main'),
-      ...prTags(byThread, 'main'),
-      unreadBadge('main'),
     );
-    mb.append(h('div', 'n', 'Hub (main)'), mm);
+    mb.append(mt, mm);
     mr.append(h('span', 'hd', '#'), mb);
     if (expandedIds(groups(), collapsed).length) mr.append(collapseAllButton());
     on(mr, 'click', () => select('main'));
@@ -969,9 +977,10 @@ function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
-// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips: +1 edit (purple), +1 review (blue), +1 ready (green).
+// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips, in the top bar's order: +1 edit (purple), +1 pending (yellow), +1 review (blue), +1 ready (green).
 const PR_TAGS = [
   ['editing', 'edit', 'pu', 'Editing'],
+  ['pending', 'pending', 'y', 'Pending'],
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
 ];
@@ -991,15 +1000,17 @@ function sessionRow(s, byThread) {
   const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
   ml.title = 'Model and context use';
   m.append(ml);
-  if (s.scheduleCount) m.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
-  if (s.todoCount) m.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
   if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
   m.append(...prTags(byThread, s.id));
   m.append(unreadBadge(s.id));
   const n = h('div', 'n', threadName(s.id));
   n.title = threadName(s.id);
-  body.append(n, m);
+  const tr = h('div', 'tr');
+  tr.append(n);
+  if (s.scheduleCount) tr.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
+  if (s.todoCount) tr.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
+  body.append(tr, m);
   const dot = h('span', 'dot ' + s.state);
   dot.title = DOT_HELP[s.state] || s.state;
   r.append(dot, body);

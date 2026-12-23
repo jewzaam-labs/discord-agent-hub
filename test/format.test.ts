@@ -59,7 +59,7 @@ test('quotaBar: elapsed time inside the window, used quota, and over when usage 
   assert.equal(quotaBar(100, reset, 7 * day, reset + day).elapsed, 100, 'past the reset clamps');
 });
 
-test('prsByThread: editing, reviewing and ready PRs per thread; no thread means Main; pending and dismissed are left out', () => {
+test('prsByThread: editing, pending, reviewing and ready PRs per thread; no thread means Main; dismissed is left out', () => {
   const c = (key: string, state: string, threadId?: string) => ({ key, state, ...(threadId ? { threadId } : {}) });
   const r = prsByThread([
     c('a#1', 'editing', 't1'),
@@ -74,7 +74,8 @@ test('prsByThread: editing, reviewing and ready PRs per thread; no thread means 
     r.t1!.editing.map((x) => x.key),
     ['a#1', 'a#6'],
   );
-  assert.deepEqual([r.t1!.ready.length, r.t1!.reviewing.length], [1, 0]);
+  assert.deepEqual([r.t1!.ready.length, r.t1!.reviewing.length, r.t1!.pending.map((x) => x.key)], [1, 0, ['a#4']]);
+  assert.equal(r.t2, undefined, 'a dismissed PR makes no entry');
   assert.deepEqual(
     r.main!.reviewing.map((x) => x.key),
     ['a#3'],
