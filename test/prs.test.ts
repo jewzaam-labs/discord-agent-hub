@@ -416,7 +416,7 @@ function gql(over: Record<string, unknown> = {}) {
 test('toRawPr: maps checks, requests and the latest automated review', () => {
   const r = toRawPr(gql() as never);
   assert.deepEqual(r.reviewRequestedFrom, ['jewzaam', 'core']);
-  assert.deepEqual(r.agentReview, { sha: SHA, findings: 3 }); // 2 body headers + 1 open inline finding
+  assert.deepEqual(r.agentReview, { sha: SHA, findings: 3, at: '2026-12-12T11:45:00Z' }); // 2 body headers + 1 open inline finding
   assert.deepEqual(
     r.checks.map((c) => [c.name, c.status, c.conclusion]),
     [
@@ -674,6 +674,32 @@ test('forced review (owner Queue / Start now): queued by you, a forced re-review
   const f = classifyPr({ ...failed, agentReview: null, approvals: [] }, NOW, O);
   assert.deepEqual([f?.state, f?.tag, f?.tone], ['pending', 'review failed', 'r']);
   assert.match(f!.detail, /recipe stalled/);
+});
+
+test('review failure vs an existing review: shown only when newer than the review at this head', () => {
+  const base = withStatusFor('ERROR', 'recipe stalled');
+  const rev = (min: number, sha = base.headSha) => ({ sha, findings: 0, at: iso(min * MIN) });
+  const failedAt = (min: number) => ({
+    ...base,
+    reviewFailed: { why: 'recipe stalled', at: iso(min * MIN) },
+    approvals: [],
+  });
+  const newer = classifyPr({ ...failedAt(5), agentReview: rev(30) }, NOW, O);
+  assert.deepEqual([newer?.state, newer?.tag], ['pending', 'review failed']);
+  assert.match(newer!.detail, /recipe stalled/);
+  const older = classifyPr({ ...failedAt(30), agentReview: rev(5) }, NOW, O);
+  assert.notEqual(older?.tag, 'review failed');
+  // a new head carries no status of the old one (statuses are per commit)
+  const newHead = classifyPr(
+    { ...failedAt(30), reviewFailed: undefined, agentReview: rev(40, 'd'.repeat(40)) },
+    NOW,
+    O,
+  );
+  assert.deepEqual([newHead?.state, newHead?.tag], ['pending', 'queued']);
+  assert.equal(classifyPr({ ...failedAt(5), agentReview: null }, NOW, O)?.tag, 'review failed');
+  const queued = { ...base, reviewFailed: undefined, reviewQueuedSince: iso(2 * MIN), approvals: [] };
+  assert.equal(classifyPr({ ...queued, agentReview: rev(30) }, NOW, O)?.tag, 'queued by you');
+  assert.notEqual(classifyPr({ ...queued, agentReview: rev(1) }, NOW, O)?.tag, 'queued by you');
 });
 
 test('classifyPr: no workflow and no label = manual-review, in Ready for the owner; the label or the workflow makes it automatic', () => {

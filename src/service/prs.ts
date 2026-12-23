@@ -45,7 +45,7 @@ export interface RawPr {
     conclusion: string | null;
     startedAt?: string | null;
   }[];
-  agentReview?: { sha: string; findings: number } | null;
+  agentReview?: { sha: string; findings: number; at?: string } | null; // at: when the review was submitted
   // each reviewer's latest APPROVED review: who and on which commit
   approvals?: { login: string; sha: string }[];
   sentBackAt?: string | null;
@@ -149,19 +149,21 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // A conflict needs the author whatever the review says: a stacked PR's base can move after its head was reviewed (owner 2026-12-20, skyfolio#86).
   if (hasReview && (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY'))
     return { state: 'editing', tag: 'conflict', tone: 'y', detail: `updated ${ago(now - updated)}` };
+  // A forced re-review's status (queued / running / failed) beats the old review only while it is newer than that review.
+  const newer = (t: number) => !hasReview || t > ms(p.agentReview?.at);
   const runStart = ms(p.reviewRunningSince);
   // A pending status beside a review at this head is a leftover, except a forced re-review ("forced ..." description): that one really runs
-  if (runStart && (!hasReview || p.reviewRunningForced) && now - runStart < RUNNING_MAX_MS)
+  if (runStart && (!hasReview || (p.reviewRunningForced && newer(runStart))) && now - runStart < RUNNING_MAX_MS)
     return { state: 'reviewing', tag: `running ${mins(now - runStart)}m`, tone: 'b', detail: `sha ${sha7}` };
   if (rc?.status === 'in_progress') {
     const started = ms(rc.startedAt) || ms(p.pushedAt) || updated;
     return { state: 'reviewing', tag: `running ${mins(now - started)}m`, tone: 'b', detail: `sha ${sha7}` };
   }
   const forced = ms(p.reviewQueuedSince);
-  if (forced && now - forced < QUEUED_MAX_MS)
+  if (forced && now - forced < QUEUED_MAX_MS && newer(forced))
     return { state: 'pending', tag: 'queued by you', tone: 'b', detail: `sha ${sha7}, waiting for a review slot` };
   const failedAt = ms(p.reviewFailed?.at);
-  if (p.reviewFailed && !hasReview)
+  if (p.reviewFailed && newer(failedAt))
     return {
       state: 'pending',
       tag: 'review failed',
@@ -385,7 +387,7 @@ export function toRawPr(g: GqlPr): RawPr {
     const open = g.reviewThreads.nodes.filter(
       (t) => t && !t.isResolved && FINDING.test(t.comments.nodes[0]?.body ?? ''),
     ).length;
-    agentReview = { sha: last.commit.oid, findings: inBody + open };
+    agentReview = { sha: last.commit.oid, findings: inBody + open, at: last.submittedAt ?? undefined };
   }
   // Latest decisive review per author (comments do not change a verdict); keep the approving ones.
   const latest = new Map<string, NonNullable<(typeof g.reviews.nodes)[number]>>();
