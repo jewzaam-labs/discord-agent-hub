@@ -246,6 +246,24 @@ test('!prs reports cards grouped by state with links; not configured; stale note
   assert.equal(txt(await say(h, 'main', '!prs')), 'No pull requests need attention.');
 });
 
+test('!prs refresh polls the feed first, then reports', async (t) => {
+  const cards: unknown[] = [];
+  let refreshed = 0;
+  const feed = {
+    cards: () => cards,
+    lastError: null,
+    announced: () => [],
+    poll: async () => {},
+    refresh: async () => (refreshed++, { throttled: false, updatedAt: 1, error: null }),
+  };
+  const h = makeHub({ hub: { prFeed: feed as never } });
+  t.after(h.cleanup);
+  await say(h, 'main', '!prs');
+  assert.equal(refreshed, 0);
+  assert.equal(txt(await say(h, 'main', '!prs refresh')), 'No pull requests need attention.');
+  assert.equal(refreshed, 1);
+});
+
 test('!stop: Stopped, Nothing running (409 and no session)', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);

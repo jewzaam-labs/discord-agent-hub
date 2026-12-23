@@ -765,6 +765,30 @@ button:disabled {
 .ib:hover {
   background: #232a38;
 }
+/* top-bar refresh pull requests: a bubble like the chips beside it; spins while the hub re-polls GitHub */
+#top .rfb {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--mut);
+}
+#top .rfb:hover:not(:disabled) {
+  border-color: #3a4254;
+  color: inherit;
+}
+#top .rfb:disabled {
+  cursor: default;
+}
+#top .rfb.spin svg {
+  animation: rfspin 0.9s linear infinite;
+}
+@keyframes rfspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .mic {
   width: 40px;
   height: 40px;
@@ -1423,6 +1447,7 @@ button:disabled {
     overflow-x: auto;
   }
   #top .sp,
+  #top .rfb, /* no room: the four PR chips already overflow a 390px bar; Refresh is in the Owner menu */
   #top .sep,
   #top .use,
   #top .sg,

@@ -156,6 +156,8 @@ export interface BoardState {
   schedules: ScheduleItem[]; // open, plus fired/cancelled from the last hour
   todos: TodoItem[]; // open, plus done from the last hour
   prs: PrCard[];
+  prsUpdatedAt?: number | null; // when the PR feed last polled successfully (ms); the refresh button's tooltip
+  prsError?: string | null; // why the last poll failed (the chips then show the last good data); null/absent = fine
   quota: Quota | null; // null = hide
   health: { runner: boolean; discord: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
@@ -268,6 +270,8 @@ export interface HubApi {
   dismissReview(url: string): Promise<{ ok: boolean; text: string }>;
   queueReview(url: string): Promise<{ ok: boolean; text: string }>;
   restoreReview(url: string): Promise<{ ok: boolean; text: string }>;
+  /** The board's refresh button / !prs refresh: re-polls the PR feed now (throttled, one in flight) and returns when it is done. */
+  refreshPrs(): Promise<{ ok: boolean; throttled: boolean; updatedAt: number | null; error: string | null }>;
   subscribe(fn: (e: HubEvent) => void): () => void;
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;

@@ -70,6 +70,7 @@ const hub: HubApi = {
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
   startReview: async (u) => (calls.push('start:' + u), { ok: true, text: 'Review starting.' }),
+  refreshPrs: async () => (calls.push('refresh'), { ok: true, throttled: false, updatedAt: 5, error: null }),
   dismissReview: async (u) => (calls.push('dismiss:' + u), { ok: true, text: 'Dismissed.' }),
   queueReview: async (u) => (calls.push('queue:' + u), { ok: true, text: 'Queued for review.' }),
   restoreReview: async (u) => (calls.push('restore:' + u), { ok: true, text: 'Restored.' }),
@@ -822,6 +823,12 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.deepEqual(calls.at(-1), 'queue:' + url);
   assert.equal((await post('/api/review/restore', { url }, session)).json.text, 'Restored.');
   assert.deepEqual(calls.at(-1), 'restore:' + url);
+  // manual PR refresh: needs the session; the hub's result goes back as is
+  assert.equal((await post('/api/prs/refresh', {})).status, 401);
+  const rf = await post('/api/prs/refresh', {}, session);
+  assert.equal(rf.status, 200);
+  assert.deepEqual(rf.json, { ok: true, throttled: false, updatedAt: 5, error: null });
+  assert.equal(calls.at(-1), 'refresh');
 });
 
 test('events: prefs are sent on connect and pushed when they change', async () => {

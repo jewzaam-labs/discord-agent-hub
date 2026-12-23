@@ -695,3 +695,76 @@ test('queued to merge: toRawPr reads mergeQueueEntry and autoMergeRequest; the c
     ],
   );
 });
+
+test('refresh: concurrent callers share one poll; a second poll within 5 s is throttled; merged PRs vanish at once', async () => {
+  let t = NOW;
+  let calls = 0;
+  let cur: RawPr[] = [pr({ number: 1 }), pr({ number: 2 })];
+  let release: () => void = () => {};
+  let hold: Promise<void> | null = new Promise<void>((r) => (release = r));
+  const f = new PrFeed({
+    ...O,
+    now: () => t,
+    fetch: async () => (calls++, await hold, cur),
+  });
+  const [a, b] = [f.refresh(), f.refresh()];
+  assert.equal(a, b, 'one refresh in flight');
+  release();
+  const r = await a;
+  assert.equal(calls, 1);
+  assert.deepEqual([r.throttled, r.updatedAt, r.error], [false, NOW, null]);
+  assert.equal(f.cards().length, 2);
+
+  t += 4000;
+  cur = [pr({ number: 1 })]; // #2 merged
+  hold = null;
+  assert.equal((await f.refresh()).throttled, true);
+  assert.equal(calls, 1, 'no poll within the gap');
+  assert.equal(f.cards().length, 2);
+
+  t += 1000;
+  const r2 = await f.refresh();
+  assert.equal(r2.throttled, false);
+  assert.equal(calls, 2);
+  assert.deepEqual(
+    f.cards().map((c) => c.number),
+    [1],
+    'the merged PR left the chips on the very next poll',
+  );
+  assert.equal(r2.updatedAt, t);
+});
+
+test('refresh during a running timer poll waits for it instead of starting another', async () => {
+  let calls = 0;
+  let release: () => void = () => {};
+  const f = new PrFeed({
+    ...O,
+    now: () => NOW,
+    fetch: async () => (calls++, await new Promise<void>((r) => (release = r)), [pr({})]),
+  });
+  const timer = f.poll();
+  const r = f.refresh();
+  release();
+  await timer;
+  assert.equal((await r).throttled, true);
+  assert.equal(calls, 1);
+});
+
+test('a failed poll keeps the last good cards and updatedAt, and reports the error', async () => {
+  let fail = false;
+  let t = NOW;
+  const f = new PrFeed({
+    ...O,
+    now: () => t,
+    fetch: async () => {
+      if (fail) throw new Error('gh failed: rate limited');
+      return [pr({})];
+    },
+  });
+  await f.poll();
+  fail = true;
+  t += 60_000;
+  const r = await f.refresh();
+  assert.equal(f.cards().length, 1);
+  assert.deepEqual([r.updatedAt, r.error], [NOW, 'gh failed: rate limited']);
+});

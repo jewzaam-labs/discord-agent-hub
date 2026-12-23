@@ -78,6 +78,14 @@ Schedules and TODOs are reached from the Owner popup (profile bar at the bottom 
 
 Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-lists-check.mjs [shotDir]` seeds throwaway hubs on port 18461 (this checkout) and 18462 (the main checkout, `MAIN_DIR`, default the repo root above `.worktrees`), fails if the phone top bar differs from main (height, chips, Dismissed/Schedules/TODOs/CPU/MEM visible), then at 390x844 and 360x800 with touch emulation opens the Owner popup, taps both entries and fails if a sheet is missing, off-screen, wider than the viewport, has a touch target under 44px or no working close button (X and tap outside), or if completing/reopening a todo and cancelling/restoring a schedule by tap fails.
 
+## Refresh pull requests
+
+A small circular icon-only button (the recycle arrow, `ib rfb`: 34px, chip border and background) sits in the top bar right after the PR chips. Tooltip: "Refresh pull requests" and, on the next line, "Updated hh:mm:ss" (last successful poll; a failed poll adds a warning line). A click calls `POST /api/prs/refresh`; while it runs the arrow spins and the button is disabled, then the chips are fresh (the hub pushes the new state) and it re-enables. The result is not a message: the chips and the tooltip are the result; a failed request shows in the tooltip.
+
+On a phone the button is hidden: the four PR chips already overflow a 390px bar, and the top bar stays as it is (same height, no new row). The Owner menu has "Refresh pull requests" as its first entry instead (above Schedules and TODOs); tapping it closes the menu and starts the refresh.
+
+Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/pr-refresh-check.mjs [shotDir]` (throwaway dev hub with a stub feed on port 18480; not part of `make check`) seeds stale PRs, merges one in the stub, clicks the button and fails unless it spins and is disabled in flight, the Ready count drops, a click within 5 s starts no new poll, the desktop top bar height is unchanged, and the phone top bar is unchanged (or the Owner entry exists).
+
 ## Tab icon dot
 
 While at least one thread has unread messages (any thread the hub counts, closed-looking ones included; the open thread only while it is not being read) the browser tab icon gets a red dot in its upper right corner, 40% of the icon wide with a thin dark ring. It clears when nothing is unread. `tabdot.js` draws `/favicon.svg` on a canvas and sets the result as a data URL on `link[rel=icon]`; the pure decision is `anyUnread` in `unread.js`. `renderSide` drives it and the icon is redrawn only when the yes/no changes. The document title is not changed and nothing is notified.

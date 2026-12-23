@@ -8,20 +8,11 @@ export type Parsed =
   | { name: 'todo'; text?: string; done?: boolean }
   | { name: 'model'; model: string }
   | { name: 'pr-owner'; pr: string; target?: string }
+  | { name: 'prs'; refresh?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
   | {
       name:
-        | 'stop'
-        | 'help'
-        | 'sessions'
-        | 'prs'
-        | 'close'
-        | 'dump'
-        | 'schedules'
-        | 'pause'
-        | 'resume'
-        | 'signin'
-        | 'signout-all';
+        'stop' | 'help' | 'sessions' | 'close' | 'dump' | 'schedules' | 'pause' | 'resume' | 'signin' | 'signout-all';
     }
   | { name: 'error'; message: string };
 
@@ -44,7 +35,11 @@ export const COMMANDS: [string, string, string][] = [
     ' <PR url or repo#n> [here|main|thread id]',
     'move a PR to a thread (default: this one) or back to the hub (main); the board then lists it under that thread. Anywhere',
   ],
-  ['prs', '', 'PRs awaiting your review, plus all open agent PRs by state'],
+  [
+    'prs',
+    ' [refresh]',
+    'PRs awaiting your review, plus all open agent PRs by state; refresh polls GitHub first (at most every 5 s)',
+  ],
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
   [
@@ -112,13 +107,14 @@ export function parse(text: string): Parsed | null {
     case 'stop':
     case 'help':
     case 'sessions':
-    case 'prs':
     case 'close':
     case 'dump':
     case 'schedules':
     case 'pause':
     case 'signin':
       return { name };
+    case 'prs':
+      return /^refresh$/i.test(arg) ? { name, refresh: true } : { name };
     case 'signout-all':
     case 'signoutall':
       return { name: 'signout-all' };
