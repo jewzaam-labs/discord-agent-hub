@@ -12,6 +12,7 @@ export function quotaBar(
 export function prsByThread<T extends { state: string; threadId?: string }>(
   cards: T[],
 ): Record<string, { editing: T[]; reviewing: T[]; ready: T[] }>;
+export function ofThread<T extends { threadId?: string }>(items: T[], id?: string): T[];
 export function foldApproved<T extends { state: string; tag: string; tone: string }>(cards: T[]): T[];
 export function fmtMb(bytes: number): string;
 export function recExt(mime: string): string;

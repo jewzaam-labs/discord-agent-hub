@@ -4,6 +4,7 @@ import {
   fmtCountdown,
   fmtAgo,
   prsByThread,
+  ofThread,
   foldApproved,
   quotaBar,
   splitAnswer,
@@ -103,4 +104,12 @@ test('voice recording helpers', () => {
   assert.equal(recExt('audio/webm;codecs=opus'), '.webm');
   assert.equal(recExt(''), '.webm');
   assert.equal(fmtMb(1572864), '1.5 MB');
+});
+
+test('ofThread: one thread, no id = all, missing thread = main', () => {
+  const items = [{ threadId: 'a' }, { threadId: 'b' }, {}, { threadId: 'a' }];
+  assert.equal(ofThread(items, 'a').length, 2);
+  assert.equal(ofThread(items, 'main').length, 1);
+  assert.equal(ofThread(items, 'zzz').length, 0);
+  assert.equal(ofThread(items), items);
 });
