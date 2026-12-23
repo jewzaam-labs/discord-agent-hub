@@ -323,3 +323,56 @@ test('every compaction path hands the session prompt file again, equal to the ne
   assert.match(sentTexts(h).at(-1)!, /^The compaction removed your original session instructions/);
   assert.doesNotMatch(first, /token|password|secret/i);
 });
+
+const meta = (h: Harness, id: string) =>
+  (h.hub as unknown as { store: { state: { threads: Record<string, { rulesHash?: string; review?: string }> } } }).store
+    .state.threads[id]!;
+const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+
+test('rulesHash moves only when the resume message is sent; an abandoned sequence keeps the pending notice', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  const before = meta(h, id).rulesHash;
+  fs.writeFileSync(bootFile(h), 'BOOT RULE ONE: be brief.\nNEW RULE TWO: always test.');
+  await say(h, id, '!compact');
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  assert.equal(meta(h, id).rulesHash, before); // dump and compact steps sent
+  await finish(h, id, null, 'error'); // abandoned after the compact step
+  assert.equal(meta(h, id).rulesHash, before);
+  await say(h, id, 'next');
+  assert.match(h.runner.sent.at(-1)!.text, /^\[Hub notice[^]*NEW RULE TWO[^]*\]\nnext$/);
+  assert.notEqual(meta(h, id).rulesHash, before);
+
+  const h2 = makeHub();
+  t.after(h2.cleanup);
+  const id2 = await started(h2);
+  const b2 = meta(h2, id2).rulesHash;
+  fs.writeFileSync(bootFile(h2), 'BOOT RULE ONE: be brief.\nNEW RULE TWO: always test.');
+  await say(h2, id2, '!compact');
+  await finish(h2, id2, `HANDOFF: ${HANDOFF}`);
+  await finish(h2, id2, null); // resume message sent
+  assert.match(h2.runner.sent.at(-1)!.text, /Then read \/work\/handoff\/2026-12-15-x\.md/);
+  assert.notEqual(meta(h2, id2).rulesHash, b2);
+});
+
+test('PR relay: a review thread relays and records nothing; ownership by another thread is not relayed', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  const url = 'https://github.com/o/r/pull/9';
+  meta(h, id).review = 'x';
+  await say(h, id, '!compact');
+  await finish(h, id, `HANDOFF: ${HANDOFF}\nPRS:\n${url}`);
+  assert.equal(h.chat.texts(id).filter((x) => x.includes(url)).length, 0);
+  assert.equal(store(h).state.prOrigin['o/r#9'], undefined);
+
+  const h2 = makeHub();
+  t.after(h2.cleanup);
+  const id2 = await started(h2);
+  store(h2).state.prOrigin['o/r#9'] = 'other-thread';
+  await say(h2, id2, '!compact');
+  await finish(h2, id2, `HANDOFF: ${HANDOFF}\nPRS:\n${url}`);
+  assert.equal(h2.chat.texts(id2).filter((x) => x.includes(url)).length, 0);
+  assert.equal(store(h2).state.prOrigin['o/r#9'], 'other-thread');
+});
