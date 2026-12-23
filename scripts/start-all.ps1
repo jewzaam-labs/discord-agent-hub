@@ -11,9 +11,9 @@ function Test-Running($pattern) {
 }
 
 if (-not (Test-Running '*discord-agent-runner*host.ts*')) {
-    Start-Process $node -ArgumentList 'src/main.ts' -WorkingDirectory "$src\discord-agent-runner" -WindowStyle Hidden
+    Start-Process conhost.exe -ArgumentList '--headless', "`"$node`"", 'src/main.ts' -WorkingDirectory "$src\discord-agent-runner" -WindowStyle Hidden
     Start-Sleep -Seconds 5
 }
 if (-not (Test-Running '*--log-file*hub.log*')) {
-    Start-Process $node -ArgumentList 'src/main.ts', '--log-file', "`"$log`"" -WorkingDirectory "$src\discord-agent-hub" -WindowStyle Hidden
+    Start-Process conhost.exe -ArgumentList '--headless', "`"$node`"", 'src/main.ts', '--log-file', "`"$log`"" -WorkingDirectory "$src\discord-agent-hub" -WindowStyle Hidden
 }
