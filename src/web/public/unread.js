@@ -23,3 +23,8 @@ export function unreadFrom(list, marker) {
   }
   return { index, count };
 }
+
+/** True when any thread has unread messages; the open thread counts as read while it is being read. */
+export function anyUnread(unread, openId, reading) {
+  return Object.entries(unread || {}).some(([id, n]) => n > 0 && !(id === openId && reading));
+}

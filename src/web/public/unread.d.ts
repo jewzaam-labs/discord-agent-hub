@@ -8,3 +8,4 @@ export function unreadFrom(
   list: { id: string; t: number; role: string }[],
   marker: Marker | null | undefined,
 ): { index: number; count: number };
+export function anyUnread(unread: Record<string, number> | null | undefined, openId: string, reading: boolean): boolean;
