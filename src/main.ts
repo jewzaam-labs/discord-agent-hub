@@ -13,6 +13,7 @@ import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch, ghIsMerged } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
+import { full } from './util/errors.ts';
 import { makeLogGate } from './util/log-dedupe.ts';
 import { createLogger, installCrashHandlers, nullLogger, takeLogFlag } from './util/logger.ts';
 import type { Logger } from './util/logger.ts';
@@ -206,7 +207,7 @@ export async function start(
             await step();
           } catch (e) {
             errs.push(e); // a failing step must not skip the ones after it
-            log.error('shutdown step failed', { detail: (e as Error).message });
+            log.error('shutdown step failed', { detail: full(e) });
           }
         }
         if (errs.length) throw errs[0];
@@ -217,7 +218,7 @@ export async function start(
       try {
         await u();
       } catch (e2) {
-        log.error('startup cleanup failed', { detail: (e2 as Error).message });
+        log.error('startup cleanup failed', { detail: full(e2) });
       }
     }
     throw e;
@@ -244,7 +245,7 @@ async function cli(): Promise<void> {
     if (args.dryrun) return dryRun(args);
     svc = await start(args, { log });
   } catch (e) {
-    log.error(`Error: ${(e as Error).message}`);
+    log.error(`Error: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
   installCrashHandlers(log, () => svc.stop());
@@ -257,7 +258,7 @@ async function cli(): Promise<void> {
     svc.stop().then(
       () => process.exit(0),
       (e) => {
-        log.error('shutdown error', { detail: (e as Error).message });
+        log.error('shutdown error', { detail: full(e) });
         process.exit(1);
       },
     );

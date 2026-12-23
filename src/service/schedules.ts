@@ -181,6 +181,7 @@ export class Schedules {
           it.closedAt = this.clock.now();
         } else if (r === 'drop') {
           this.items = this.items.filter((i) => i !== it);
+          this.o.log?.info('schedule dropped', { id: it.id, kind: it.kind, thread: it.threadId });
         } else if (this.items.includes(it) && it.status === 'open') {
           it.status = 'fired';
           it.closedAt = this.clock.now();

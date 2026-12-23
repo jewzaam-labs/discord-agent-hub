@@ -674,6 +674,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     // keep the question until the hub accepts the answer
     try {
       const ok = await this.hub.answer(tid, pq.requestId, pq.answers);
+      if (!ok) this.log.warn('answer refused by hub', { id: tid, requestId: pq.requestId });
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       return ok;
     } catch (e) {
