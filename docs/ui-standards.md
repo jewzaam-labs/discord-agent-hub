@@ -56,6 +56,16 @@ The page must never scroll sideways. A wide child (file chip, code, table, long 
 
 Check after any change to message, chip or composer CSS: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-width-check.mjs [shotDir] [tag]`. It starts a throwaway dev hub on port 18460 (`PORT` overrides), seeds a thread with a long URL, a long unbroken string, a code block, a table and long file chips, opens it in headless Chrome at 360x800, 412x915, two keyboard-height viewports and desktop, and exits 1 if `scrollWidth` exceeds the viewport or any element extends past it. It needs Chrome and playwright-core, so it is not part of `make check`.
 
+## Chat scroll and images
+
+An image arriving after a thread is opened must not push the end of the chat out of view, and must never move a chat the owner has scrolled up.
+
+- **Reserve the space.** The hub reads an image's pixel size (`w`, `h` on the chat file record, `imageSize` in `src/service/media.ts`) when the message is recorded. The board sets the thumbnail's `width` (already scaled to the 260x180 box) and `aspect-ratio` from it, so the layout is final before the first byte arrives. Records from before this change have no size; the next rule covers them.
+- **Stay anchored.** A `ResizeObserver` watches every message element. While the chat is stuck to the bottom (within 80 px) any growth re-applies `scrollTop = scrollHeight`; a chat scrolled up further is left alone. When a thread opens on its "New" line, growth re-aligns that line until the owner scrolls, touches or presses a key in the chat. `overflow-anchor` alone is not enough: it does not act on the first programmatic scroll.
+- New content that shifts layout (late fonts, embeds) follows the same rule; do not add per-element scroll fixes.
+
+Check after any change to chat scrolling or message CSS: `PW_DIR=<dir with node_modules/playwright-core> node scripts/image-scroll-check.mjs [shotDir] [tag]`. It starts a throwaway dev hub on port 18470 (`PORT` overrides), seeds threads with six images of different sizes served 0.5 to 1.5 s late, and exits 1 if the last message is not fully visible after the images load, the view moves when scrolled up, the "New" line leaves the view, or a window resize loses the bottom. Not part of `make check`.
+
 ## Thread-list chips
 
 Every chip in a thread row (model, alarm/todo count, bg, edit/review/ready, unread) is one `.tag` or `.ub` box: same font size, padding and height, never a class name that another rule also uses (the group box was `.g`, which is also the green `.tag.g`, and its margin stretched the neighbours). Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/chip-height-check.mjs [shotDir] [tag]` seeds a dev hub on port 18463 with the row variants (model only, + ready, + bg + review, + alarm/todo/edit/ready/unread, grouped, selected, Hub row), opens the list on desktop and at 390 px and exits 1 if a chip is more than 1px taller or shorter than the first chip of its row or not vertically centred on it. Not part of `make check`.

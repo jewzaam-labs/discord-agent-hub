@@ -188,7 +188,7 @@ export interface ChatMessage {
   origin?: 'web' | 'discord';
   pending?: boolean; // voice bubble waiting for its transcript
   rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download
-  files?: { name: string; path: string; size?: number; sha256?: string }[];
+  files?: { name: string; path: string; size?: number; sha256?: string; w?: number; h?: number }[]; // w, h: pixels of an image
   question?: Question; // role 'question'
   answers?: Record<string, string>; // role 'question': what was answered from the board (question text -> chosen labels, joined)
   closed?: boolean; // role 'question': no longer open (answered elsewhere, cancelled or the turn ended); the card stays but is read-only

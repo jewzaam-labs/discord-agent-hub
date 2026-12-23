@@ -9,6 +9,7 @@ import {
   MAX_AUDIO_BYTES,
   RateLimit,
   download,
+  imageSize,
   isAudio,
   quarantineDir,
   safeFileName,
@@ -249,4 +250,42 @@ test('quarantineDir: the ACL step runs once for the root, not once per message d
     process.env['HUB_SKIP_ACL'] = skip;
     setAclRunner(execFileSync);
   }
+});
+
+test('imageSize reads PNG, GIF, WebP (all three kinds) and JPEG headers, null for anything else', () => {
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47]).copy(png);
+  png.writeUInt32BE(640, 16);
+  png.writeUInt32BE(480, 20);
+  assert.deepEqual(imageSize(png), { w: 640, h: 480 });
+  const gif = Buffer.alloc(10);
+  gif.write('GIF89a');
+  gif.writeUInt16LE(30, 6);
+  gif.writeUInt16LE(20, 8);
+  assert.deepEqual(imageSize(gif), { w: 30, h: 20 });
+  const riff = (kind: string) => {
+    const b = Buffer.alloc(32);
+    b.write('RIFF');
+    b.write('WEBP', 8);
+    b.write(kind, 12);
+    return b;
+  };
+  const x = riff('VP8X');
+  x.writeUIntLE(799, 24, 3);
+  x.writeUIntLE(599, 27, 3);
+  assert.deepEqual(imageSize(x), { w: 800, h: 600 });
+  const l = riff('VP8L');
+  l.writeUInt32LE(99 | (49 << 14), 21);
+  assert.deepEqual(imageSize(l), { w: 100, h: 50 });
+  const v = riff('VP8 ');
+  v.writeUInt16LE(321, 26);
+  v.writeUInt16LE(123, 28);
+  assert.deepEqual(imageSize(v), { w: 321, h: 123 });
+  // JPEG: skips an APP0 segment, then reads the SOF0 height and width
+  const jpg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0, 6, 0, 0, 0, 0, 0xff, 0xc0, 0, 11, 8, 0x01, 0x2c, 0x02, 0x58, 3, 0, 0,
+  ]);
+  assert.deepEqual(imageSize(jpg), { w: 600, h: 300 });
+  assert.equal(imageSize(Buffer.from('not an image at all, just text')), null);
+  assert.equal(imageSize(Buffer.alloc(0)), null);
 });

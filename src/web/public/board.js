@@ -1169,19 +1169,22 @@ function buildChat() {
   const act = h('div', 'act');
   comp.append(act, recSlot, box);
   const jump = on(h('button', 'jump hidden', '↓ Jump to latest'), 'click', () => {
+    stick = true;
+    divPin = false;
     msgs.scrollTop = msgs.scrollHeight;
     updateJump();
   });
   chat.append(ch, msgs, comp, jump);
   on(msgs, 'scroll', () => {
-    stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 24;
+    stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < STICK;
+    markAnchor();
     updateJump();
   });
   // the pane shrinks or grows after a scroll (the "is working" line appears, the composer returns to one line): stay at the bottom
-  new ResizeObserver(() => {
-    if (stick) msgs.scrollTop = msgs.scrollHeight;
-    updateJump();
-  }).observe(msgs);
+  new ResizeObserver(settle).observe(msgs);
+  // the owner takes over the scroll: the "New" line is no longer re-aligned when something above it grows
+  for (const ev of ['wheel', 'touchstart', 'pointerdown'])
+    msgs.addEventListener(ev, () => (divPin = false), { passive: true });
   ui = { jump, comp, title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
   renderChips();
 }
@@ -1271,9 +1274,12 @@ function renderMsgs() {
     divider = u.index >= 0 ? list[u.index].id : '';
   }
   msgEls.clear();
+  grow.disconnect();
   ui.msgs.replaceChildren();
   divEl = null;
   for (const m of list) paintMsg(m, true);
+  divPin = !!divEl;
+  stick = !divEl;
   if (divEl) scrollToDivider();
   else ui.msgs.scrollTop = ui.msgs.scrollHeight;
   updateJump();
@@ -1338,6 +1344,7 @@ on(document, 'visibilitychange', () => {
     const u = unreadFrom(list, prefs.read[sel]);
     if (u.index >= 0) {
       placeDivider(list[u.index].id);
+      divPin = true;
       scrollToDivider();
     }
     markRead();
@@ -1349,17 +1356,44 @@ function paintMsg(m, bulk) {
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const el = msgEl(m);
   const old = msgEls.get(m.id);
+  if (old) grow.unobserve(old);
   if (old && old.isConnected) old.replaceWith(el);
   else {
     if (m.id === divider && !(divEl && divEl.isConnected)) box.append((divEl = newLine()));
     box.append(el);
   }
   msgEls.set(m.id, el);
+  grow.observe(el);
   // follow new messages when already at the bottom, and always for what the owner just sent
-  if (!bulk && (near || m.role === 'user' || m.role === 'voice')) box.scrollTop = box.scrollHeight;
+  if (!bulk && (near || m.role === 'user' || m.role === 'voice')) {
+    divPin = false;
+    box.scrollTop = box.scrollHeight;
+  }
   updateJump();
 }
+const STICK = 80; // px from the bottom that still counts as "at the bottom"
 let stick = true; // the chat is at the bottom: it follows size changes (a late "is working" line, a growing image)
+let divPin = false; // the thread opened on its "New" line: that line stays put while images above it load
+// Anything in the chat changes size (an image arrives, a font loads, the pane resizes): keep the owner's place. Never moves a chat scrolled up.
+function settle() {
+  if (!ui) return;
+  if (divPin && divEl && divEl.isConnected) scrollToDivider();
+  else if (stick) ui.msgs.scrollTop = ui.msgs.scrollHeight;
+  else if (anchor && anchor.isConnected) {
+    // scrolled up: what grew above the first message in view pushes it down; scroll by the same amount (browser scroll anchoring does not do this reliably)
+    const d = anchor.getBoundingClientRect().top - ui.msgs.getBoundingClientRect().top - anchorOff;
+    if (Math.abs(d) > 0.5) ui.msgs.scrollTop += d;
+  }
+  updateJump();
+}
+let anchor = null; // the first message in view and its offset from the top of the chat, kept up to date while the owner scrolls
+let anchorOff = 0;
+function markAnchor() {
+  const bt = ui.msgs.getBoundingClientRect().top;
+  anchor = [...ui.msgs.children].find((e) => e.getBoundingClientRect().top >= bt) || null;
+  anchorOff = anchor ? anchor.getBoundingClientRect().top - bt : 0;
+}
+const grow = new ResizeObserver(settle); // one per message element
 // "jump to latest" overlay: shown while the chat is scrolled up
 function updateJump() {
   if (!ui) return;
@@ -1517,6 +1551,11 @@ function bodyEl(m) {
       img.alt = x.name;
       img.title = x.name;
       img.loading = 'lazy';
+      if (x.w && x.h) {
+        // the hub knows the size: reserve the final box (scaled into 260 x 180) so nothing moves when the bytes arrive
+        img.style.width = Math.round(Math.min(x.w, 260, (180 * x.w) / x.h)) + 'px';
+        img.style.aspectRatio = x.w + ' / ' + x.h;
+      }
       on(img, 'load', () => updateJump());
       a.append(img);
       f.append(a);
@@ -1760,6 +1799,7 @@ async function doSend() {
   if (sel === tid) {
     ui.ta.value = '';
     stick = true;
+    divPin = false;
     ui.msgs.scrollTop = ui.msgs.scrollHeight; // your own message: show the bottom now, the echo keeps it there
   }
   renderChips();
