@@ -820,26 +820,64 @@ test('cancelReview: runs the cancel script and maps its output', async (t) => {
     settings: { reviewCancelScript: script },
     hub: {
       deps: {
+        gh: async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }),
         run: async (cmd, args, o) => (seen.push({ cmd, args, ms: o?.timeoutMs }), res),
       },
     },
   });
   t.after(h.cleanup);
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'Review cancelled.' });
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'Review cancelled and PR dismissed.' });
   assert.equal(seen[0]!.cmd, 'powershell');
   assert.deepEqual(seen[0]!.args.slice(-3), ['-File', script, url]);
   assert.equal(seen[0]!.ms, 60_000);
   res = { ...res, stdout: 'not-running\n' };
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'No running review for that PR.' });
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'PR dismissed; no running review for that PR.' });
   res = { code: 1, stdout: '', stderr: 'boom\nmore', timedOut: false };
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: false, text: 'Cancel failed: boom' });
+  assert.deepEqual(await h.hub.cancelReview(url), { ok: false, text: 'PR dismissed, but cancel failed: boom' });
   res = { code: 0, stdout: 'huh', stderr: '', timedOut: false };
   assert.equal((await h.hub.cancelReview(url)).ok, false);
-  const missing = makeHub({ settings: { reviewCancelScript: '/nope/c.ps1' }, hub: { deps: { run: async () => res } } });
+  const missing = makeHub({
+    settings: { reviewCancelScript: '/nope/c.ps1' },
+    hub: { deps: { gh: async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }), run: async () => res } },
+  });
   t.after(missing.cleanup);
   const m = await missing.hub.cancelReview(url);
   assert.equal(m.ok, false);
   assert.match(m.text, /not found at \/nope\/c\.ps1, set reviewCancelScript/);
+});
+
+test('cancelReview: labels review-dismissed before the script runs; a failed label returns the error and never runs the script', async (t) => {
+  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cancel-')), 'c.ps1');
+  fs.writeFileSync(script, '');
+  const url = 'https://github.com/o/r/pull/3';
+  const mk = (labelCode: number) => {
+    const order: string[] = [];
+    const h = makeHub({
+      settings: { reviewCancelScript: script },
+      hub: {
+        deps: {
+          gh: async (_c, args) => {
+            order.push('gh:' + args.slice(0, 2).join(' '));
+            const code = args[0] === 'api' ? labelCode : 0;
+            return { code, stdout: '', stderr: code ? 'boom\nmore' : '', timedOut: false };
+          },
+          run: async () => (order.push('script'), { code: 0, stdout: 'stopped\n', stderr: '', timedOut: false }),
+        },
+      },
+    });
+    t.after(h.cleanup);
+    return { h, order };
+  };
+  const ok = mk(0);
+  assert.deepEqual(await ok.h.hub.cancelReview(url), { ok: true, text: 'Review cancelled and PR dismissed.' });
+  assert.deepEqual(ok.order.slice(0, 3), ['gh:label create', 'gh:api -X', 'script']);
+  const bad = mk(1);
+  assert.deepEqual(await bad.h.hub.cancelReview(url), {
+    ok: false,
+    text: 'Cancel failed: could not dismiss the PR: boom',
+  });
+  assert.ok(!bad.order.includes('script'));
+  assert.equal((await bad.h.hub.cancelReview('https://github.com/o/r/issues/3')).ok, false);
 });
 
 test('startReview: starts the review script detached with -Pr <url>', async (t) => {
