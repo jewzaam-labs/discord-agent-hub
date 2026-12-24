@@ -6,6 +6,7 @@ import {
   prsByThread,
   ofThread,
   foldApproved,
+  hideQueuedReady,
   quotaBar,
   splitAnswer,
   stripIcons,
@@ -113,4 +114,16 @@ test('ofThread: one thread, no id = all, missing thread = main', () => {
   assert.equal(ofThread(items, 'main').length, 1);
   assert.equal(ofThread(items, 'zzz').length, 0);
   assert.equal(ofThread(items), items);
+});
+
+test('hideQueuedReady: a queued Ready PR is dropped, other states and unqueued Ready PRs stay', () => {
+  const out = hideQueuedReady([
+    { key: 'a#1', state: 'ready', queued: true },
+    { key: 'a#2', state: 'ready' },
+    { key: 'a#3', state: 'editing', queued: true },
+  ]);
+  assert.deepEqual(
+    out.map((x) => x.key),
+    ['a#2', 'a#3'],
+  );
 });
