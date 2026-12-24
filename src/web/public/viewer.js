@@ -62,7 +62,9 @@ export function openViewer({ items, index, mode, last, onScale }) {
   const img = el('img', 'ivimg');
   img.draggable = false;
   img.alt = '';
-  stage.append(img);
+  const fail = el('div', 'ivfail'); // a failed fetch must not leave a blank dialog
+  fail.setAttribute('role', 'status');
+  stage.append(img, fail);
   bg.append(bar, stage);
 
   let i = index;
@@ -133,6 +135,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
     dl.setAttribute('download', it.name);
     img.alt = it.name;
     img.classList.remove('ready');
+    fail.textContent = '';
     img.src = it.src;
     vw = stage.clientWidth || 1;
     vh = stage.clientHeight || 1;
@@ -143,6 +146,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
   }
   const sized = () => {
     // the real size wins over the stored one (old records have none; an EXIF-rotated photo may differ)
+    fail.textContent = '';
     img.classList.add('ready');
     if (img.naturalWidth && (img.naturalWidth !== nat.w || img.naturalHeight !== nat.h)) {
       nat = { w: img.naturalWidth, h: img.naturalHeight };
@@ -153,6 +157,10 @@ export function openViewer({ items, index, mode, last, onScale }) {
     }
   };
   img.addEventListener('load', sized);
+  img.addEventListener('error', () => {
+    img.classList.remove('ready');
+    fail.textContent = 'Image could not be loaded';
+  });
   function go(d) {
     const n = i + d;
     if (n < 0 || n >= items.length) return;
@@ -183,7 +191,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
     stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     g = { x0: e.clientX, y0: e.clientY, t0: Date.now(), moved: ptrs.size > 1 || (g && g.moved) };
-    if (ptrs.size === 2) g.pm = mid();
+    if (ptrs.size >= 2) g.pm = mid(); // mid() uses the first two pointers
   });
   stage.addEventListener('pointermove', (e) => {
     const p = ptrs.get(e.pointerId);
@@ -195,6 +203,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
     if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > SLOP) g.moved = true;
     if (ptrs.size === 2) {
       const m = mid();
+      g.pm ??= m;
       const r = stage.getBoundingClientRect();
       const z = zoomAt(view, (view.s * m.d) / g.pm.d, m.x - r.left, m.y - r.top, nat.w, nat.h, vw, vh, dpr());
       const zz = cssSize(nat.w, nat.h, z.s, dpr());
@@ -211,6 +220,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
   const up = (e) => {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.delete(e.pointerId);
+    if (g && ptrs.size === 2) g.pm = mid(); // pinch resumes from the two remaining pointers, no jump
     if (ptrs.size > 0 || !g) return;
     const tap = !g.moved && e.type === 'pointerup' && Date.now() - g.t0 < TAP_MS;
     g = null;

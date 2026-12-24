@@ -1891,6 +1891,16 @@ button:disabled {
   background: #1a1e27;
   -webkit-user-drag: none;
 }
+.ivfail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--tx);
+  font-size: 14px;
+}
 .ivimg.ready {
   background: none;
 }

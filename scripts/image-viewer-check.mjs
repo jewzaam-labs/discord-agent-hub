@@ -12,6 +12,7 @@
 //   K  keys (+ - 0 1, arrows, Tab trap), wheel and Ctrl+wheel zoom around the cursor, double click toggles Fit/100%, drag pans
 //   T  the labelled "Open in new tab" button (>= 100 px wide, in the toolbar) opens the raw image in a new tab, Download link
 //   P  Settings (Owner popup) "Image scale" Fit / 100% / Last used decides what the viewer opens at
+//   E  a failed image shows "Image could not be loaded" (cleared by the next load, links still work); three fingers down then one up keeps pinching
 //   M  390 px phone with touch: tap opens, pinch (two CDP touches) zooms, drag pans, double tap toggles, tap outside closes,
 //      toolbar buttons >= 44 px, no sideways page scroll
 // Needs playwright-core and Chrome (not part of make check). Usage:
@@ -611,6 +612,73 @@ for (const z of [1, 1.5, 2]) {
   await tapAt(v.stage.l + 12, v.stage.b - 12);
   await page.waitForSelector('.iv', { state: 'detached', timeout: 3000 });
   pass('M tap outside the image closes');
+  check(errors.length === 0, `no page errors ${errors.join(' | ')}`);
+  await ctx.close();
+}
+
+// ================= E: a failed image shows a message; touch gestures survive a changing pointer set =================
+{
+  const { ctx, page, errors } = await open({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: true,
+  });
+  readAll();
+  const bad1 = await thumb(page, 1).getAttribute('href');
+  let broken = true;
+  await page.route(
+    (u) => u.pathname + u.search === new URL(bad1, u).pathname + new URL(bad1, u).search,
+    (r) => (broken ? r.abort() : r.continue()),
+  );
+  await thumb(page, 1).scrollIntoViewIfNeeded();
+  await thumb(page, 1).tap();
+  await page.waitForSelector('.iv .ivfail:not(:empty)', { timeout: 15000 });
+  check(
+    (await page.locator('.iv .ivfail').textContent()) === 'Image could not be loaded',
+    'E a failed image shows "Image could not be loaded"',
+  );
+  check(
+    (await page.locator('.ivbar a', { hasText: 'Open in new tab' }).getAttribute('href')) === bad1 &&
+      (await page.locator('.ivbar a', { hasText: 'Download' }).getAttribute('href')) !== null,
+    'E Open in new tab and Download links still point at the image',
+  );
+  await page.keyboard.press('ArrowRight'); // the next image loads: the message goes
+  await page.waitForSelector('.iv .ivimg.ready', { timeout: 15000 });
+  check((await page.locator('.iv .ivfail').textContent()) === '', 'E a following successful load clears the message');
+  await page.keyboard.press('ArrowLeft'); // back to the broken one: the message returns
+  await page.waitForSelector('.iv .ivfail:not(:empty)', { timeout: 15000 });
+  broken = false;
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForSelector('.iv .ivimg.ready', { timeout: 15000 });
+  check((await page.locator('.iv .ivfail').textContent()) === '', 'E a retry that loads clears the message');
+  // three fingers down, one lifts, the other two keep pinching (g.pm must exist)
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type, pts) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+  let v = await info(page);
+  const cx = (v.stage.l + v.stage.r) / 2;
+  const cy = (v.stage.t + v.stage.b) / 2;
+  const f0 = pct(v.read);
+  await touch('touchStart', [
+    [cx - 40, cy, 0],
+    [cx + 40, cy, 1],
+    [cx, cy + 60, 2],
+  ]);
+  await touch('touchEnd', [[cx, cy + 60, 2]]); // finger 2 lifts
+  for (let i = 1; i <= 10; i++)
+    await touch('touchMove', [
+      [cx - 40 - i * 6, cy, 0],
+      [cx + 40 + i * 6, cy, 1],
+    ]);
+  await touch('touchEnd', []);
+  await page.waitForTimeout(150);
+  v = await info(page);
+  check(
+    pct(v.read) > f0 * 1.5,
+    `E three fingers down, one up: the two left still pinch (${Math.round(f0 * 100)}% -> ${v.read})`,
+  );
   check(errors.length === 0, `no page errors ${errors.join(' | ')}`);
   await ctx.close();
 }
