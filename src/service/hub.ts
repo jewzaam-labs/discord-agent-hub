@@ -2699,8 +2699,31 @@ export class Hub implements HubApi {
 
   private afterPoll(): void {
     this.store.state.announcedPrs = this.prFeed!.announced();
+    this.track(this.safe('findings notice', () => this.findingsNotices()));
     this.store.save();
     this.publish();
+  }
+
+  /** Tells the owning thread (Main when none) once per (PR, head) that the automated review found issues. The first poll with no record only records. */
+  private async findingsNotices(): Promise<void> {
+    const feed = this.prFeed;
+    if (!feed?.findings || feed.updatedAt === null) return; // no successful poll yet: nothing is known
+    const st = this.store.state;
+    const first = st.findingsNotified === undefined;
+    const done = new Set(st.findingsNotified ?? []);
+    const fresh = feed.findings().filter((f) => !done.has(`${f.key}@${f.sha}`));
+    st.findingsNotified = [...done, ...fresh.map((f) => `${f.key}@${f.sha}`)].slice(-500);
+    this.store.save();
+    if (first) return;
+    for (const f of fresh) {
+      const text = `[${f.key}](${f.url}): automated review found issues at ${f.sha.slice(0, 7)}.`;
+      const owner = this.live(st.prOrigin[f.key] ?? '');
+      await this.notify(owner ? owner.id : 'main', text, true);
+      if (owner)
+        await this.safe('findings notice', () =>
+          this.toSession(owner, `[automated, review] ${text}`, { raw: true, typing: true }),
+        );
+    }
   }
 
   /** Manual refresh (board button, !prs refresh): one real poll for concurrent callers, at least 5 s apart (see PrFeed.refresh). */
