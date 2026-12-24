@@ -69,6 +69,9 @@ export function prsByThread(cards) {
   return out;
 }
 
+// A PR queued to merge (merge queue or auto-merge) is not listed under Ready, chip or thread label (owner 2026-12-24: distracting; GitHub drops it from the queue when it cannot merge). Other states keep it.
+export const hideQueuedReady = (cards) => cards.filter((c) => !(c.state === 'ready' && c.queued));
+
 // The items (schedules, todos) of one thread; no id = all of them. One without a thread belongs to Main, as for PRs.
 export const ofThread = (items, id) => (id === undefined ? items : items.filter((x) => (x.threadId || 'main') === id));
 
