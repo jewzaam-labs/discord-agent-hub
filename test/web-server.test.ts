@@ -824,6 +824,8 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.equal((await post('/api/rename', { threadId: 'main', name: 'a' }, session)).status, 400);
   assert.equal((await post('/api/prefs', { unreadOnly: true }, session)).status, 200);
   assert.equal((await post('/api/prefs', { unreadOnly: 'yes' }, session)).status, 400);
+  assert.equal((await post('/api/prefs', { imageScale: 'actual' }, session)).status, 200);
+  assert.equal((await post('/api/prefs', { imageScale: 'x' }, session)).status, 400);
   calls.length = 0;
   const url = 'https://github.com/o/r.x/pull/12';
   const rc = await post('/api/review/cancel', { url }, session);

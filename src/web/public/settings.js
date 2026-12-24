@@ -4,6 +4,9 @@ export const DEFAULT_COLORS = { fable: '#ff6b6b', opus: '#e879f9', sonnet: '#58a
 /** Chat column width as a share of the chat pane; the rest is split between the two sides. */
 export const WIDTHS = { narrow: 50, medium: 60, wide: 80, full: 100 };
 export const DEFAULT_WIDTH = 'medium';
+/** What the image viewer opens at: the whole image (never enlarged past true size), true size, or the scale last used. */
+export const IMAGE_SCALES = { fit: 'Fit', actual: '100%', last: 'Last used' };
+export const DEFAULT_IMAGE_SCALE = 'fit';
 
 export function parseSettings(raw) {
   let o = null;
@@ -20,6 +23,10 @@ export function parseSettings(raw) {
     width: typeof o.width === 'string' && Object.hasOwn(WIDTHS, o.width) ? o.width : DEFAULT_WIDTH,
     colors,
     unreadOnly: o.unreadOnly === true,
+    imageScale:
+      typeof o.imageScale === 'string' && Object.hasOwn(IMAGE_SCALES, o.imageScale)
+        ? o.imageScale
+        : DEFAULT_IMAGE_SCALE,
   };
 }
 
@@ -29,6 +36,8 @@ export function validateSettings(o) {
   const out = {};
   for (const k of Object.keys(o)) {
     if (k === 'width' && typeof o.width === 'string' && Object.hasOwn(WIDTHS, o.width)) out.width = o.width;
+    else if (k === 'imageScale' && typeof o.imageScale === 'string' && Object.hasOwn(IMAGE_SCALES, o.imageScale))
+      out.imageScale = o.imageScale;
     else if (k === 'unreadOnly' && typeof o.unreadOnly === 'boolean') out.unreadOnly = o.unreadOnly;
     else if (k === 'colors' && o.colors && typeof o.colors === 'object' && !Array.isArray(o.colors)) {
       out.colors = {};

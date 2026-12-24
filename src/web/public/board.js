@@ -32,7 +32,9 @@ import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
 import { RETRY_MS, makeCutter, retryable, rowState, voiceChipLabel, voiceDownload, voiceUrl } from './voice.js';
 import { hostRows, hostUpdate, openTarget } from './host.js';
-import { DEFAULT_COLORS, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
+import { DEFAULT_COLORS, IMAGE_SCALES, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
+import { parseLast } from './imageview.js';
+import { openViewer } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -1686,11 +1688,21 @@ function bodyEl(m) {
         chip.append(open, dl);
         return f.append(chip);
       }
-      // a thumbnail that opens the full image in a new tab
+      // a thumbnail: a plain click opens the in-app viewer; a middle or modified click is still a link that opens a new tab
       const a = h('a', 'thumb');
       a.href = src;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
+      a.setAttribute('aria-label', 'View image ' + x.name);
+      if (x.w && x.h) {
+        a.dataset.w = x.w;
+        a.dataset.h = x.h;
+      }
+      on(a, 'click', (e) => {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        viewImage(a);
+      });
       const img = h('img');
       img.src = src;
       img.alt = x.name;
@@ -1708,6 +1720,42 @@ function bodyEl(m) {
     el.append(f);
   }
   return el;
+}
+
+// ---------- image viewer (the scale it opens at is a board setting; the last scale used stays on this device) ----------
+const LAST_KEY = 'board.imageLast';
+function viewImage(a) {
+  let last = null;
+  try {
+    last = parseLast(localStorage.getItem(LAST_KEY));
+  } catch {
+    /* storage blocked */
+  }
+  const thumbs = [...$('msgs').querySelectorAll('a.thumb')];
+  const items = thumbs.map((t) => {
+    const src = t.getAttribute('href');
+    return {
+      src,
+      dl: src + '?dl=1',
+      name: t.querySelector('img')?.alt || 'image',
+      w: +t.dataset.w || 0,
+      h: +t.dataset.h || 0,
+      el: t,
+    };
+  });
+  openViewer({
+    items,
+    index: Math.max(0, thumbs.indexOf(a)),
+    mode: cfg.imageScale,
+    last,
+    onScale: (v) => {
+      try {
+        localStorage.setItem(LAST_KEY, String(v));
+      } catch {
+        /* storage blocked */
+      }
+    },
+  });
 }
 
 function qCard(m) {
@@ -2525,7 +2573,19 @@ function profileMenu() {
     });
     wr.append(b);
   }
-  menu.append(wr, h('div', 'mh', 'Model colours'));
+  menu.append(wr, h('div', 'mh', 'Image scale'));
+  const ir = h('div', 'seg');
+  ir.title =
+    'What the image viewer opens at. "Fit" never enlarges a small image; "100%" is one image pixel per screen pixel';
+  for (const [k, label] of Object.entries(IMAGE_SCALES)) {
+    const b = on(h('button', k === cfg.imageScale ? 'on' : '', label), 'click', () => {
+      cfg.imageScale = k;
+      saveCfg();
+      ir.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+    ir.append(b);
+  }
+  menu.append(ir, h('div', 'mh', 'Model colours'));
   for (const k of MODELS) {
     const row = h('label', 'crow');
     const inp = h('input');

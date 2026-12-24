@@ -1771,3 +1771,117 @@ button:disabled {
   margin: 0 -3px 0 auto;
   align-self: center;
 }
+
+/* ---------- image viewer ---------- */
+.iv {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  background: rgba(6, 8, 12, 0.98);
+}
+.ivbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--side);
+  border-bottom: 1px solid var(--line);
+}
+.ivname {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ivcount,
+.ivread {
+  color: var(--mut);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ivread {
+  min-width: 4ch;
+  text-align: center;
+  color: var(--tx);
+}
+.ivb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--tx);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ivb:hover:not(:disabled) {
+  border-color: #35507d;
+}
+.ivb:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ivb.on {
+  background: #1c2535;
+  border-color: #35507d;
+}
+.ivb:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+.ivtab {
+  color: var(--acc);
+  border-color: #35507d;
+  font-weight: 600;
+}
+.ivstage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.ivstage.big {
+  cursor: grab;
+}
+.ivstage.big:active {
+  cursor: grabbing;
+}
+.ivimg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  max-height: none;
+  background: #1a1e27;
+  -webkit-user-drag: none;
+}
+.ivimg.ready {
+  background: none;
+}
+.ivimg.pix {
+  image-rendering: pixelated;
+}
+@media (max-width: 760px) {
+  .ivb {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .ivname {
+    flex-basis: 100%;
+  }
+}
+.thumb {
+  cursor: zoom-in;
+}
