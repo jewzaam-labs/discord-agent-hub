@@ -1,7 +1,7 @@
 import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyPr, PrFeed, ghFetch, toRawPr } from '../src/service/prs.ts';
+import { classifyPr, PrFeed, ghFetch, toRawPr, newPrCache, ghGraphql, GhError } from '../src/service/prs.ts';
 import type { RawPr, PrOptions } from '../src/service/prs.ts';
 import type { Run } from '../src/service/review.ts';
 
@@ -446,74 +446,199 @@ test('toRawPr: no marked review gives agentReview null; empty rollup gives no ch
   assert.equal(r.author, '');
 });
 
-test('ghFetch: one gh api graphql call, dedups, validates logins, surfaces errors', async () => {
-  const calls: { cmd: string; args: string[] }[] = [];
-  const dup = gql();
-  const other = gql({ number: 9, repository: { nameWithOwner: 'thelenorith/x' } });
-  const run: Run = async (cmd, args) => {
-    calls.push({ cmd, args });
-    return {
+// ---------- the lean feed: tiers, cache, retry ----------
+type Fx = ReturnType<typeof gql>;
+/** A fake `gh api graphql` that answers the feed's four request shapes from full PR fixtures (the old single-query shape). */
+function fakeGh(
+  prs: () => Fx[],
+  opt: { fail?: (q: string, n: number) => Partial<Awaited<ReturnType<Run>>> | null } = {},
+) {
+  const calls: string[] = [];
+  const run: Run = async (_c, args) => {
+    const q = args.at(-1) ?? '';
+    calls.push(q);
+    const bad = opt.fail?.(q, calls.length);
+    if (bad) return { code: 0, stdout: '', stderr: '', timedOut: false, ...bad };
+    const all = prs().map((p) => ({ id: `ID${p.number}`, ...p }));
+    const ids = [...q.matchAll(/"(ID\d+)"/g)].map((m) => m[1]);
+    let data: unknown;
+    if (q.includes('search(')) {
+      const mine = q.includes('review-requested:') ? all.filter((p) => p.number % 2 === 1) : all;
+      const nodes = mine.map(({ reviews: _r, reviewThreads: _t, mergeable: _m, mergeStateStatus: _s, ...t }) => t);
+      data = { s: { pageInfo: { hasNextPage: false }, nodes } };
+    } else if (q.includes('mergeStateStatus'))
+      data = {
+        nodes: all
+          .filter((p) => ids.includes(p.id))
+          .map((p) => ({ id: p.id, mergeable: p.mergeable, mergeStateStatus: p.mergeStateStatus })),
+      };
+    else if (q.includes('reviews(last'))
+      data = {
+        nodes: all
+          .filter((p) => ids.includes(p.id))
+          .map((p) => ({
+            id: p.id,
+            reviews: p.reviews,
+            reviewThreads: p.reviewThreads,
+            timelineItems: { nodes: [{ requestedReviewer: { login: 'jewzaam' } }] },
+          })),
+      };
+    else
+      data = Object.fromEntries(
+        [...q.matchAll(/(w\d+): repository/g)].map((m) => [m[1]!, { object: { __typename: 'Blob' } }]),
+      );
+    return { code: 0, stdout: JSON.stringify({ data }), stderr: '', timedOut: false };
+  };
+  return { run, calls };
+}
+const fast = { sleep: async () => {}, random: () => 0.5 };
+const U = { githubUser: 'jewzaam', agentUser: 'thelenorith', owners: ['jewzaam', 'thelenorith'] };
+
+test('ghFetch: tiers, caching (detail refetched only when head or updatedAt moves), dedup, merged PRs drop out', async () => {
+  let prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:00:00Z' })];
+  const gh = fakeGh(() => prs);
+  const cache = newPrCache();
+  const go = () => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
+  const first = await go();
+  assert.deepEqual(first.map((p) => p.number).sort(), [7, 8]);
+  assert.equal(first.errors, undefined);
+  const kinds = (n: number) =>
+    gh.calls
+      .slice(n)
+      .map((q) =>
+        q.includes('search(')
+          ? 'search'
+          : q.includes('mergeStateStatus')
+            ? 'merge'
+            : q.includes('reviews(last')
+              ? 'detail'
+              : 'workflow',
+      );
+  assert.deepEqual(kinds(0), ['search', 'search', 'workflow', 'merge', 'detail']);
+  // no search query asks for a heavy field; searches are separate requests of at most 20
+  for (const q of gh.calls.filter((c) => c.includes('search(')))
+    for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable', 'autoReviewWorkflow'])
+      assert.ok(!q.includes(heavy), heavy);
+  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 20')));
+  // second poll, nothing moved: only the two searches
+  gh.calls.length = 0;
+  await go();
+  assert.deepEqual(kinds(0), ['search', 'search']);
+  // PR 8 gets a new head: only its detail and merge state are read again
+  prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:30:00Z', headRefOid: 'b'.repeat(40) })];
+  gh.calls.length = 0;
+  await go();
+  assert.deepEqual(kinds(0), ['search', 'search', 'merge', 'detail']);
+  assert.ok(gh.calls.at(-1)!.includes('"ID8"') && !gh.calls.at(-1)!.includes('"ID7"'));
+  // after the detail's age limit everything is read again; a merged PR leaves the caches
+  prs = [gql({ number: 7 })];
+  gh.calls.length = 0;
+  const out = await ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW + 16 * MIN });
+  assert.deepEqual(
+    out.map((p) => p.number),
+    [7],
+  );
+  assert.deepEqual([...cache.details.keys()], ['ID7']);
+  assert.ok(kinds(0).includes('detail') && kinds(0).includes('merge'));
+});
+
+test('ghFetch: tiered result classifies exactly like the one-query shape (toRawPr on the full PR)', async () => {
+  const variants = [
+    gql(),
+    gql({ number: 9, reviewDecision: null, isDraft: true }),
+    gql({ number: 11, mergeStateStatus: 'BEHIND', labels: { nodes: [{ name: 'automated-review/ready' }] } }),
+  ];
+  const out = await ghFetch({ ...U, run: fakeGh(() => variants).run, ...fast, now: () => NOW });
+  for (const v of variants) {
+    const want = toRawPr({
+      ...v,
+      repository: { nameWithOwner: 'jewzaam-labs/hub', autoReviewWorkflow: { __typename: 'Blob' } },
+    } as never);
+    const got = out.find((p) => p.number === v.number)!;
+    // everRequestedFrom comes from the timeline, which the fake serves apart: compare it separately
+    const { everRequestedFrom: _a, ...w } = want;
+    const { everRequestedFrom: _b, ...g } = got;
+    assert.deepEqual(g, w);
+    assert.deepEqual(classifyPr(got, NOW, O), classifyPr({ ...want, everRequestedFrom: ['jewzaam'] }, NOW, O));
+  }
+});
+
+test('ghFetch: a failed part keeps the rest; both searches failing throws; logins are validated', async () => {
+  const prs = [gql({ number: 7 }), gql({ number: 8 })];
+  const cache = newPrCache();
+  const ok = fakeGh(() => prs);
+  await ghFetch({ ...U, cache, run: ok.run, ...fast, now: () => NOW });
+  // the authored search and every later request fail (HTTP 502 every time): the old list stands, errors say which part
+  const down = fakeGh(() => prs, { fail: (q) => (q.includes('author:') ? { code: 1, stderr: 'gh: HTTP 502' } : null) });
+  const out = await ghFetch({ ...U, cache, run: down.run, ...fast, now: () => NOW + MIN });
+  assert.deepEqual(out.map((p) => p.number).sort(), [7, 8]);
+  assert.match(out.errors?.[0] ?? '', /authored search: gh failed: gh: HTTP 502/);
+  const dead = fakeGh(() => prs, { fail: () => ({ code: 1, stderr: 'gh: HTTP 502' }) });
+  await assert.rejects(ghFetch({ ...U, run: dead.run, ...fast }), /HTTP 502/);
+  await assert.rejects(ghFetch({ githubUser: 'x" OR', agentUser: 'a', run: dead.run }), /invalid login/);
+  // a PR whose detail never arrived is left out rather than shown half-classified
+  const nodetail = fakeGh(() => prs, {
+    fail: (q) => (q.includes('reviews(last') ? { code: 1, stderr: 'gh: HTTP 400' } : null),
+  });
+  const part = await ghFetch({ ...U, run: nodetail.run, ...fast });
+  assert.equal(part.length, 0);
+  assert.match(part.errors?.[0] ?? '', /review detail/);
+});
+
+test('ghGraphql: retries 502/503/504, truncated JSON, resets and timeouts twice (1 s, 3 s jittered); rate limits and auth are not retried', async () => {
+  const waits: number[] = [];
+  const o = { sleep: async (ms: number) => void waits.push(ms), random: () => 0 };
+  const seq = (...r: Partial<Awaited<ReturnType<Run>>>[]): Run => {
+    let i = 0;
+    return async () => ({
       code: 0,
-      stdout: JSON.stringify({ data: { r0: { nodes: [dup, null, {}] }, a0: { nodes: [dup, other] } } }),
+      stdout: '',
       stderr: '',
       timedOut: false,
-    };
+      ...r[Math.min(i++, r.length - 1)],
+    });
   };
-  const out = await ghFetch({
-    githubUser: 'jewzaam',
-    agentUser: 'thelenorith',
-    owners: ['jewzaam', 'jewzaam-labs', 'thelenorith'],
-    run,
-  });
-  assert.deepEqual(out.map((p) => `${p.repo}#${p.number}`).sort(), ['jewzaam-labs/hub#7', 'thelenorith/x#9']);
-  assert.equal(calls.length, 1);
-  // without owners only the two identities are searched
-  calls.length = 0;
-  await ghFetch({ githubUser: 'u', agentUser: 'a', run });
-  assert.ok(!(calls[0]?.args.at(-1) ?? '').includes('user:jewzaam'));
-  assert.ok((calls[0]?.args.at(-1) ?? '').includes('user:u ') && (calls[0]?.args.at(-1) ?? '').includes('user:a '));
-  calls.length = 0;
-  await ghFetch({
-    githubUser: 'jewzaam',
-    agentUser: 'thelenorith',
-    owners: ['jewzaam', 'jewzaam-labs', 'thelenorith'],
-    run,
-  });
-  assert.equal(calls[0]?.cmd, 'gh');
-  const q = calls[0]?.args.at(-1) ?? '';
-  assert.deepEqual(calls[0]?.args.slice(0, 3), ['api', 'graphql', '-f']);
-  // GraphQL cost: two searches whatever the number of owners, all owners OR'ed in each
-  assert.equal(q.split('search(').length - 1, 2);
-  assert.ok(q.includes('is:pr is:open user:jewzaam user:jewzaam-labs user:thelenorith review-requested:jewzaam'));
-  for (const frag of [
-    'review-requested:jewzaam',
-    'author:thelenorith',
-    'user:jewzaam-labs',
-    'reviewDecision',
-    'mergeStateStatus',
-    'statusCheckRollup',
-    'headRefOid',
-    'reviewRequests',
-    'committedDate',
-  ])
-    assert.ok(q.includes(frag), frag);
-
-  await assert.rejects(ghFetch({ githubUser: 'x" OR', agentUser: 'a', run }), /invalid login/);
-  const bad =
-    (over: Partial<Awaited<ReturnType<Run>>>): Run =>
-    async () => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...over });
-  await assert.rejects(
-    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ code: 1, stderr: 'auth required\nmore' }) }),
-    /gh failed: auth required/,
-  );
-  await assert.rejects(
-    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ timedOut: true, code: -1 }) }),
-    /timed out/,
-  );
-  await assert.rejects(ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ stdout: 'not json' }) }), /unreadable/);
-  await assert.rejects(
-    ghFetch({ githubUser: 'a', agentUser: 'b', run: bad({ stdout: '{"data":null,"errors":[]}' }) }),
-    /no data/,
+  const good = { stdout: JSON.stringify({ data: { x: 1 } }) };
+  for (const bad of [
+    { code: 1, stderr: 'gh: HTTP 502' },
+    { code: 1, stderr: 'gh: HTTP 503' },
+    { code: 1, stderr: 'gh: HTTP 504' },
+    { code: 1, stderr: 'read tcp: ECONNRESET' },
+    { stdout: '{"data":{"s":{"nodes":[' }, // truncated
+    { stdout: '' },
+    { code: -1, timedOut: true },
+  ]) {
+    waits.length = 0;
+    assert.deepEqual(await ghGraphql('q', { ...o, run: seq(bad, bad, good) }), { x: 1 });
+    assert.deepEqual(waits, [750, 2250]); // 1 s and 3 s, jitter -25% at random 0
+  }
+  waits.length = 0;
+  await assert.rejects(ghGraphql('q', { ...o, run: seq({ code: 1, stderr: 'gh: HTTP 502' }) }), /HTTP 502/);
+  assert.equal(waits.length, 2); // three tries, then it gives up
+  waits.length = 0;
+  await assert.rejects(ghGraphql('q', { ...o, run: seq({ code: 1, stderr: 'gh: HTTP 401' }) }), /HTTP 401/);
+  assert.equal(waits.length, 0);
+  // rate limits: secondary (403 + retry-after) and primary (GraphQL error); never retried, they say how long to wait
+  const headers =
+    'HTTP/2.0 403 Forbidden\r\nRetry-After: 42\r\nContent-Type: application/json\r\n\r\n{"message":"secondary rate limit"}';
+  const e1 = await ghGraphql('q', {
+    ...o,
+    run: seq({ code: 1, stdout: headers, stderr: 'gh: You have exceeded a secondary rate limit (HTTP 403)' }),
+  }).catch((e) => e);
+  assert.ok(e1 instanceof GhError);
+  assert.equal(e1.retryAfterMs, 42_000);
+  const limited = JSON.stringify({ errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] });
+  const e2 = await ghGraphql('q', {
+    ...o,
+    now: () => 1_000_000,
+    run: seq({ stdout: `HTTP/2.0 200 OK\r\nX-Ratelimit-Reset: 1060\r\n\r\n${limited}` }),
+  }).catch((e) => e);
+  assert.equal(e2.retryAfterMs, 60_000);
+  assert.equal(waits.length, 0);
+  // headers (gh api -i) are stripped before the JSON is read
+  assert.deepEqual(
+    await ghGraphql('q', { ...o, run: seq({ stdout: `HTTP/2.0 200 OK\r\nX-A: b\r\n\r\n${good.stdout}` }) }),
+    { x: 1 },
   );
 });
 
@@ -548,30 +673,70 @@ test('toRawPr: approvals keep each author latest APPROVED review with its commit
   assert.deepEqual(r.approvals, [{ login: 'jewzaam', sha: 'f'.repeat(40) }]);
 });
 
-test('PrFeed logs when the error changes and when it recovers', async () => {
+test('PrFeed failures: throttled warn with the repetition count, backoff 2/4/8 min up to 10, retry-after, recovery', async () => {
   const rec: unknown[][] = [];
-  let mode: 'a' | 'b' | 'ok' = 'a';
+  let t = NOW;
+  let mode: 'a' | 'b' | 'ok' | 'partial' | 'limit' = 'a';
   const feed = new PrFeed({
     githubUser: 'u',
     agentUser: 'a',
+    now: () => t,
     fetch: async () => {
       if (mode === 'ok') return [];
-      throw new Error(mode === 'a' ? 'boom a' : 'boom b');
+      if (mode === 'partial') return Object.assign([], { errors: ['authored search: gh failed: gh: HTTP 502'] });
+      if (mode === 'limit') throw Object.assign(new Error('GitHub rate limit'), { retryAfterMs: 20 * MIN });
+      throw new Error(mode === 'a' ? 'gh failed: gh: HTTP 502' : 'boom b');
     },
     log: recordingLogger(rec),
   });
+  assert.equal(feed.failures, 0);
   await feed.poll();
-  await feed.poll(); // same error: not logged again
+  assert.equal(feed.failures, 1);
+  assert.equal(feed.lastError, 'gh failed: gh: HTTP 502');
+  assert.equal(feed.nextTryAt, NOW + 2 * MIN);
+  assert.equal(feed.failingSince, NOW);
+  // the timer's poll waits for the backoff; a manual one does not
+  t += MIN;
+  await feed.poll(true);
+  assert.equal(feed.failures, 1);
+  await feed.poll();
+  assert.equal(feed.failures, 2);
+  assert.equal(feed.nextTryAt, t + 4 * MIN);
+  t += 5 * MIN;
+  await feed.poll(true);
+  assert.equal(feed.failures, 3);
+  assert.equal(feed.nextTryAt, t + 8 * MIN);
+  t += 9 * MIN;
   mode = 'b';
+  await feed.poll(true);
   await feed.poll();
+  assert.equal(feed.failures, 5);
+  assert.equal(feed.nextTryAt, t + 10 * MIN); // capped
+  // every failure over a minute apart is logged, with the run length; two within a minute are one line
+  const logs = rec.map((a) => a.join(': '));
+  assert.match(logs[0]!, /failed 1x in a row since \d\d:\d\d: gh failed: gh: HTTP 502; next try/);
+  assert.equal(logs.length, 4); // polls 1, 2 (a minute later), 3, 4 (poll 5 is within a minute of 4)
+  assert.match(logs[3]!, /failed 4x in a row .*boom b/);
+  // a rate limit holds the timer off for as long as GitHub says
+  mode = 'limit';
+  await feed.poll();
+  assert.equal(feed.nextTryAt, t + 20 * MIN);
+  // a poll that got only part of the data counts as failed but keeps what it got
+  mode = 'partial';
+  await feed.poll();
+  assert.match(feed.lastError ?? '', /authored search/);
+  assert.equal(feed.updatedAt, null);
   mode = 'ok';
   await feed.poll();
-  await feed.poll();
-  const logs = rec.map((a) => a.join(': '));
-  assert.equal(logs.length, 3);
-  assert.match(logs[0]!, /boom a/);
-  assert.match(logs[1]!, /boom b/);
-  assert.match(logs[2]!, /recovered/);
+  assert.equal(feed.failures, 0);
+  assert.equal(feed.lastError, null);
+  assert.equal(feed.nextTryAt, null);
+  assert.equal(feed.failingSince, null);
+  assert.equal(feed.updatedAt, t);
+  assert.match(rec.map((a) => a.join(': ')).at(-1)!, /recovered after 7 failed poll/);
+  const n = rec.length;
+  await feed.poll(true);
+  assert.equal(rec.length, n); // no further noise while fine
 });
 
 test('classifyPr: a PR labelled review-dismissed is only in Dismissed, approved or not', () => {

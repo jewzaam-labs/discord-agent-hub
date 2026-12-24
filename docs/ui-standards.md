@@ -80,11 +80,13 @@ Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-lists
 
 ## Refresh pull requests
 
-A small circular icon-only button (the recycle arrow, `ib rfb`: 34px, chip border and background) sits in the top bar right after the PR chips. Tooltip: "Refresh pull requests" and, on the next line, "Updated hh:mm:ss" (last successful poll; a failed poll adds a warning line). A click calls `POST /api/prs/refresh`; while it runs the arrow spins and the button is disabled, then the chips are fresh (the hub pushes the new state) and it re-enables. The result is not a message: the chips and the tooltip are the result; a failed request shows in the tooltip.
+A small circular icon-only button (the recycle arrow, `ib rfb`: 34px, chip border and background) sits in the top bar right after the PR chips. Tooltip: "Refresh pull requests" and, on the next line, "Updated hh:mm:ss" (last successful poll). When the PR feed is failing or its data is over 3 minutes old the button is tinted muted red (colour #d9726b, border rgba(217,114,107,.35), background rgba(217,114,107,.08) over #181c24; owner choice, variant B) and the tooltip explains what failed, since when, how old the chips are, when the hub retries and that a click refreshes now; the Owner-menu entry on a phone gets the same red and the same text as a second line. A click calls `POST /api/prs/refresh`; while it runs the arrow spins and the button is disabled, then the chips are fresh (the hub pushes the new state) and it re-enables. The result is not a message: the chips and the tooltip are the result; a failed request shows in the tooltip.
 
 On a phone the button is hidden: the four PR chips already overflow a 390px bar, and the top bar stays as it is (same height, no new row). The Owner menu has "Refresh pull requests" as its first entry instead (above Schedules and TODOs); tapping it closes the menu and starts the refresh.
 
 Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/pr-refresh-check.mjs [shotDir]` (throwaway dev hub with a stub feed on port 18480; not part of `make check`) seeds stale PRs, merges one in the stub, clicks the button and fails unless it spins and is disabled in flight, the Ready count drops, a click within 5 s starts no new poll, the desktop top bar height is unchanged, and the phone top bar is unchanged (or the Owner entry exists).
+
+Check of the error state: `node scripts/pr-stale-check.mjs [shotDir]` (same PW_DIR; port 18481).
 
 ## Tab icon dot
 

@@ -10,7 +10,7 @@ import { createClient, detachBootLog } from './discord/client.ts';
 import { loadSecret } from './drop/config.ts';
 import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
-import { PrFeed, ghFetch, ghIsMerged } from './service/prs.ts';
+import { PrFeed, ghFetch, ghIsMerged, newPrCache } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import { full } from './util/errors.ts';
@@ -64,8 +64,10 @@ export function parseArgs(argv: string[]): Args {
 export function makePrFeed(
   settings: ReturnType<typeof loadSettings> & { githubUser: string; agentUser: string },
   hub: () => { onMerged(p: { repo: string; number: number; url: string }): void } | null,
-  fetch: () => Promise<RawPr[]> = () =>
-    ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners }),
+  fetch: () => Promise<RawPr[]> = (
+    (cache) => () =>
+      ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners, cache })
+  )(newPrCache()),
   log: Pick<Logger, 'info' | 'warn'> = nullLogger,
 ): PrFeed {
   return new PrFeed({

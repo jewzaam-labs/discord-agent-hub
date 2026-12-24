@@ -291,11 +291,47 @@ let prRefreshing = false;
 let prRefreshNote = ''; // why the last click failed; shown in the tooltip until the next one
 const REFRESH_SVG =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>';
+// The feed is unhealthy when a poll failed (prsError) or the last good data is older than three poll intervals (the hub polls every minute).
+// Returns the plain-words explanation (what, since when, how old the chips are, when it retries, what a click does), or null while fine.
+function prProblem() {
+  if (!state) return null;
+  const at = (ms) => new Date(ms).toLocaleTimeString('en-GB');
+  const old = state.prsUpdatedAt && Date.now() - state.prsUpdatedAt > 180000;
+  if (!state.prsError && !(state.prsFailures > 0) && !old) return null;
+  const e = state.prsError || '';
+  const http = /HTTP (\d{3})/.exec(e);
+  const what = /rate limit/i.test(e)
+    ? 'GitHub rate limit reached'
+    : http
+      ? 'GitHub returned ' + http[1]
+      : /unreadable|no data/i.test(e)
+        ? 'GitHub sent an incomplete answer'
+        : /timed out/i.test(e)
+          ? 'GitHub did not answer in time'
+          : e || 'no update from GitHub';
+  const n = state.prsFailures || 0;
+  const lines = [what + (e && !http && what !== e ? ' (' + e + ')' : '') + '.'];
+  if (state.prsFailingSince)
+    lines.push('Failing since ' + at(state.prsFailingSince) + ', ' + n + ' failed poll' + (n === 1 ? '' : 's') + '.');
+  lines.push(
+    state.prsUpdatedAt ? 'The chips show data from ' + at(state.prsUpdatedAt) + '.' : 'The chips have no data yet.',
+  );
+  if (state.prsNextTryAt)
+    lines.push(
+      'The hub keeps retrying: next try in ' +
+        Math.max(0, Math.round((state.prsNextTryAt - Date.now()) / 1000)) +
+        ' s.',
+    );
+  lines.push('Click to refresh now.');
+  return lines;
+}
 function prRefreshTitle() {
   const parts = ['Refresh pull requests'];
-  if (state && state.prsUpdatedAt) parts.push('Updated ' + new Date(state.prsUpdatedAt).toLocaleTimeString('en-GB'));
+  const bad = prProblem();
+  if (bad) parts.push(...bad);
+  else if (state && state.prsUpdatedAt)
+    parts.push('Updated ' + new Date(state.prsUpdatedAt).toLocaleTimeString('en-GB'));
   if (prRefreshNote) parts.push('⚠ ' + prRefreshNote);
-  else if (state && state.prsError) parts.push('⚠ last poll failed: ' + state.prsError);
   return parts.join('\n');
 }
 async function refreshPrs() {
@@ -310,7 +346,7 @@ async function refreshPrs() {
   renderTop();
 }
 function prRefreshBtn() {
-  const b = h('button', 'ib rfb' + (prRefreshing ? ' spin' : ''));
+  const b = h('button', 'ib rfb' + (prRefreshing ? ' spin' : '') + (prProblem() ? ' bad' : ''));
   b.id = 'prrefresh';
   b.innerHTML = REFRESH_SVG;
   b.title = prRefreshTitle();
@@ -2506,8 +2542,10 @@ function profileMenu() {
       b.append(h('span', '', label), h('b', '', String(n)));
       return b;
     };
-    const rf = on(h('button', 'pent'), 'click', () => (menu.replaceChildren(), refreshPrs()));
+    const bad = prProblem();
+    const rf = on(h('button', 'pent' + (bad ? ' bad' : '')), 'click', () => (menu.replaceChildren(), refreshPrs()));
     rf.append(h('span', '', '↻ Refresh pull requests'), h('b', '', ''));
+    if (bad) rf.append(h('small', 'why', bad.join(' '))); // a phone has no hover: the explanation is part of the entry
     rf.title = prRefreshTitle();
     menu.append(
       rf,

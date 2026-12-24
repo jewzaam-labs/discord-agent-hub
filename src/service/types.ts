@@ -166,6 +166,9 @@ export interface BoardState {
   prs: PrCard[];
   prsUpdatedAt?: number | null; // when the PR feed last polled successfully (ms); the refresh button's tooltip
   prsError?: string | null; // why the last poll failed (the chips then show the last good data); null/absent = fine
+  prsFailures?: number; // consecutive failed polls; 0/absent = fine (the refresh button turns red)
+  prsFailingSince?: number | null; // ms: when the current run of failures began
+  prsNextTryAt?: number | null; // ms: when the timer polls again while failing (backoff)
   quota: Quota | null; // null = hide
   health: { runner: boolean; discord: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
