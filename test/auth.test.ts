@@ -11,7 +11,7 @@ import type { AuthNotifier, SignInRequest } from '../src/service/types.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-function setup(extra: { store?: string; log?: Logger } = {}) {
+function setup(extra: { store?: string; log?: Logger; random?: (n: number) => Buffer } = {}) {
   const posted: SignInRequest[] = [];
   const deleted: string[] = [];
   const notes: string[] = [];
@@ -298,7 +298,10 @@ test('a malformed sessions store is skipped, not fatal', async () => {
 
 test('sign-in lifecycle is logged without codes, nonces or tokens', async () => {
   const logs: unknown[][] = [];
-  const { auth } = setup({ log: recordingLogger(logs) });
+  // Fixed bytes: the 4-digit code could otherwise collide by chance with a logged random id or hash prefix.
+  let n = 0;
+  const random = (len: number) => Buffer.alloc(len, ++n);
+  const { auth } = setup({ log: recordingLogger(logs), random });
   const r = await req(auth, '10.9.9.9');
   await auth.resolve(r.requestId, { code: r.pairingCode });
   const token = auth.status(r.requestId, r.nonce).token!;
