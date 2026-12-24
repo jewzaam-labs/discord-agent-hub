@@ -1524,12 +1524,13 @@ export class Hub implements HubApi {
     return structuredClone(this.store.state.prefs);
   }
 
-  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void {
+  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean; imageScale?: string }): void {
     const cur = this.store.state.prefs.settings ?? parseSettings(null);
     this.store.state.prefs.settings = {
       width: s.width ?? cur.width,
       colors: { ...cur.colors, ...s.colors },
       unreadOnly: s.unreadOnly ?? cur.unreadOnly,
+      imageScale: s.imageScale ?? cur.imageScale,
     };
     this.store.save();
     this.emit({ type: 'prefs', prefs: this.prefs() });

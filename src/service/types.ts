@@ -188,7 +188,7 @@ export interface ThreadGroup {
 
 /** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
 export interface Prefs {
-  settings: { width: string; colors: Record<string, string>; unreadOnly: boolean } | null; // null = never saved (browsers keep their own)
+  settings: { width: string; colors: Record<string, string>; unreadOnly: boolean; imageScale: string } | null; // null = never saved (browsers keep their own)
   read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
 }
 
@@ -262,7 +262,7 @@ export interface HubApi {
   voiceAudio(threadId: string, rid: string): Promise<VoiceJoin>;
   prefs(): Prefs;
   /** Merges validated board settings into the owner's prefs. */
-  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean }): void;
+  setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean; imageScale?: string }): void;
   /** Sets the list order. Unknown or closed ids are ignored; open threads not listed keep their place below. */
   setOrder(ids: string[]): void;
   /** Replaces the thread groups. Closed or unknown threads and 'main' are dropped; a thread joins at most one group. */

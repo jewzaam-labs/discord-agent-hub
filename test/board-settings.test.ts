@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { modelLine } from '../src/web/public/format.js';
-import { DEFAULT_COLORS, DEFAULT_WIDTH, modelColor, modelKey, parseSettings } from '../src/web/public/settings.js';
+import {
+  DEFAULT_COLORS,
+  DEFAULT_WIDTH,
+  modelColor,
+  modelKey,
+  parseSettings,
+  validateSettings,
+} from '../src/web/public/settings.js';
 
 test('settings: defaults for missing, corrupt or hostile storage', () => {
   for (const raw of [
@@ -41,4 +48,14 @@ test('modelLine shows context only when reported', () => {
   assert.equal(modelLine('sonnet', 41.6), 'sonnet · 42%');
   assert.equal(modelLine('sonnet', 0), 'sonnet · 0%');
   assert.equal(modelLine('sonnet', null), 'sonnet');
+});
+
+test('settings: image scale is fit, actual or last; anything else is fit', () => {
+  assert.equal(parseSettings(null).imageScale, 'fit');
+  assert.equal(parseSettings('{"imageScale":"actual"}').imageScale, 'actual');
+  assert.equal(parseSettings('{"imageScale":"last"}').imageScale, 'last');
+  for (const v of ['100', 'toString', 5, null])
+    assert.equal(parseSettings(JSON.stringify({ imageScale: v })).imageScale, 'fit');
+  assert.deepEqual(validateSettings({ imageScale: 'actual' }), { imageScale: 'actual' });
+  assert.equal(validateSettings({ imageScale: 'huge' }), null);
 });
