@@ -1,4 +1,4 @@
-// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
+// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--discard-corrupt-sessions] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
 import { checkClaudeAuth } from './service/auth-alert.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +28,8 @@ export interface Args {
   port?: number;
   /** Validate the configuration and exit; the daemon listens on nothing and writes nothing. */
   dryrun?: boolean;
+  /** Start with no board sessions when sessions.json cannot be recovered at all (default: fail the start). */
+  discardCorruptSessions?: boolean;
   debug?: boolean;
   quiet?: boolean;
   logFile?: string;
@@ -48,6 +50,7 @@ export function parseArgs(argv: string[]): Args {
     if (takeLogFlag(x, a, value)) continue;
     if (x === '--dev-insecure-loopback') a.devInsecureLoopback = true;
     else if (x === '--dryrun') a.dryrun = true;
+    else if (x === '--discard-corrupt-sessions') a.discardCorruptSessions = true;
     else if (x === '--config-dir') a.configDir = value();
     else if (x === '--port') {
       const v = value();
@@ -147,6 +150,7 @@ export async function start(
     const auth = new Auth({
       notifier: chat,
       store: path.join(settings.stateDir, 'sessions.json'),
+      startEmptyOnUnreadableStore: opts.discardCorruptSessions,
       log: log.child('hub.auth'),
     });
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min

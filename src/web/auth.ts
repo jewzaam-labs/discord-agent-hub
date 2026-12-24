@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { AuthNotifier, AuthPort } from '../service/types.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
-import { readJson, writeJsonAtomic } from '../util/store.ts';
+import { writeJsonAtomic } from '../util/store.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -27,6 +28,8 @@ export interface AuthOptions {
   random?: (n: number) => Buffer;
   store?: string;
   sessionMaxMs?: number;
+  /** Operator opt-in: a session store that cannot be recovered at all gives an empty session set instead of failing the start. */
+  startEmptyOnUnreadableStore?: boolean;
   log?: Logger; // diagnostics sink; never receives codes or tokens
 }
 
@@ -83,19 +86,13 @@ export class Auth implements AuthPort {
     this.log = o.log ?? nullLogger;
     this.refusedGate = makeLogGate(this.now); // unauthenticated callers drive refusals: once a minute per reason and address
     if (this.store) {
-      let d: { sessions?: unknown } | undefined;
-      try {
-        d = readJson<{ sessions?: unknown }>(this.store);
-      } catch (e) {
-        this.log.warn('session store unreadable, starting with no sessions', {
-          detail: (e as NodeJS.ErrnoException).code ?? (e as Error).name,
-        });
-      }
-      const list: unknown[] = Array.isArray(d?.sessions) ? d.sessions : [];
-      for (const e of list) {
-        if (!e || typeof e !== 'object') continue; // a hand-edited or corrupt store must not stop startup
-        const s = e as { h?: unknown; c?: unknown; l?: unknown };
+      const list = this.loadList(this.store, o.startEmptyOnUnreadableStore === true);
+      const skipped: string[] = [];
+      list.forEach((e, i) => {
+        const s = e as { h?: unknown; c?: unknown; l?: unknown } | null;
         if (
+          s &&
+          typeof s === 'object' &&
           typeof s.h === 'string' &&
           typeof s.c === 'number' &&
           typeof s.l === 'number' &&
@@ -103,10 +100,50 @@ export class Auth implements AuthPort {
           Number.isFinite(s.l)
         ) {
           this.sessions.set(s.h, { created: s.c, last: s.l });
-        }
-      }
+        } else skipped.push(`#${i}`);
+      });
+      if (skipped.length)
+        this.log.warn('session store: invalid records skipped, the rest recovered', {
+          file: this.store,
+          skipped: skipped.length,
+          kept: this.sessions.size,
+          records: skipped.slice(0, 20).join(','),
+          reason: 'not an object with string h and finite number c and l',
+        });
       this.sweep();
     }
+  }
+
+  /** The raw session records. A missing file is empty. A file that cannot be read or parsed as a whole fails the start unless the operator opted in; it is never moved, copied or rewritten here. */
+  private loadList(file: string, startEmpty: boolean): unknown[] {
+    let d: unknown;
+    let why: string | undefined;
+    try {
+      d = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      why = (e as NodeJS.ErrnoException).code ?? (e as Error).name; // never the message: it can quote file content
+    }
+    if (why === undefined) {
+      const list = (d as { sessions?: unknown } | null)?.sessions;
+      if (Array.isArray(list)) return list;
+      // valid JSON without a session list holds no records to recover (existing tests tolerate it): say so, keep the file
+      if (list !== undefined || d === null || typeof d !== 'object')
+        this.log.warn('session store has no session list, nothing recovered', { file });
+      return [];
+    }
+    if (!startEmpty)
+      throw new Error(
+        `session store ${file} cannot be read (${why}); the file was left untouched. Repair or remove it, or start with --discard-corrupt-sessions to continue with no sessions (the file is then overwritten at the next save)`,
+      );
+    this.log.warn(
+      'session store unreadable, starting with no sessions (opted in); the file is untouched until the next save',
+      {
+        file,
+        detail: why,
+      },
+    );
+    return [];
   }
 
   private int(max: number): number {
