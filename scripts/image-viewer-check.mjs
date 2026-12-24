@@ -502,6 +502,34 @@ for (const z of [1, 1.5, 2]) {
   await page.locator('#me').click();
   await page.locator('#pmenu .seg').nth(1).locator('button', { hasText: 'Fit' }).click();
   await page.mouse.click(5, 300);
+  // P2: an item without stored size (old record) still opens at the owner's scale once the real size is known
+  const nosize = () =>
+    page.evaluate(() =>
+      document.querySelectorAll('#msgs a.thumb').forEach((t) => (delete t.dataset.w, delete t.dataset.h)),
+    );
+  const setMode = async (label) => {
+    await page.locator('#me').click();
+    await page.locator('#pmenu .seg').nth(1).locator('button', { hasText: label }).click();
+    await page.mouse.click(5, 300);
+    await page.waitForTimeout(700);
+  };
+  await setMode('100%');
+  await nosize();
+  v = await openViewer(page, 3);
+  check(v.read === '100%', `P2 no stored size, 100% setting ends at ${v.read}`);
+  near(v.img.w, v.nat[0] / v.dpr, 1, 'P2 no stored size, 100% draws true pixels');
+  await closeViewer(page);
+  await setMode('Last used');
+  v = await openViewer(page, 3);
+  await press(page, '+', 2);
+  const used2 = (await info(page)).read;
+  await closeViewer(page);
+  await nosize();
+  v = await openViewer(page, 3);
+  check(v.read === used2 && used2 !== '100%', `P2 no stored size, Last used ends at ${used2} (got ${v.read})`);
+  await closeViewer(page);
+  await setMode('Fit');
+
   await page.waitForTimeout(600);
   check(errors.length === 0, `no page errors ${errors.join(' | ')}`);
   await ctx.close();

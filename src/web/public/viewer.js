@@ -71,6 +71,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
   let nat = { w: 1, h: 1 };
   let view = { s: 1, x: 0, y: 0 };
   let fitting = true;
+  let sizeKnown = false; // false until the real size is known (stored w/h, else the loaded image): nat is a 1x1 placeholder
   let vw = 1;
   let vh = 1;
   const dpr = () => window.devicePixelRatio || 1;
@@ -97,12 +98,14 @@ export function openViewer({ items, index, mode, last, onScale }) {
     onScale(last);
   }
   function setFit(remember = true) {
+    if (!sizeKnown) return; // Fit of a placeholder size would be remembered as the owner's choice
     fitting = true;
     view = centred(nat.w, nat.h, lim().min, vw, vh, dpr());
     if (remember) onScale((last = 'fit'));
     apply();
   }
   function zoomTo(s, snapCentre, px = vw / 2, py = vh / 2) {
+    if (!sizeKnown) return;
     fitting = false;
     view = zoomAt(view, s, px, py, nat.w, nat.h, vw, vh, dpr());
     if (snapCentre) view = centred(nat.w, nat.h, view.s, vw, vh, dpr());
@@ -123,7 +126,8 @@ export function openViewer({ items, index, mode, last, onScale }) {
   function show(n) {
     i = n;
     const it = items[i];
-    nat = { w: it.w > 0 ? it.w : 1, h: it.h > 0 ? it.h : 1 };
+    sizeKnown = it.w > 0 && it.h > 0;
+    nat = { w: sizeKnown ? it.w : 1, h: sizeKnown ? it.h : 1 };
     name.textContent = it.name;
     name.title = it.name;
     count.textContent = items.length > 1 ? i + 1 + ' / ' + items.length : '';
@@ -148,7 +152,14 @@ export function openViewer({ items, index, mode, last, onScale }) {
     // the real size wins over the stored one (old records have none; an EXIF-rotated photo may differ)
     fail.textContent = '';
     img.classList.add('ready');
-    if (img.naturalWidth && (img.naturalWidth !== nat.w || img.naturalHeight !== nat.h)) {
+    if (!sizeKnown) {
+      sizeKnown = true;
+      if (img.naturalWidth) nat = { w: img.naturalWidth, h: img.naturalHeight };
+      const s = openingScale(mode, last, lim());
+      fitting = s <= lim().min * 1.0001;
+      view = centred(nat.w, nat.h, s, vw, vh, dpr());
+      apply();
+    } else if (img.naturalWidth && (img.naturalWidth !== nat.w || img.naturalHeight !== nat.h)) {
       nat = { w: img.naturalWidth, h: img.naturalHeight };
       const wasFit = fitting;
       const s = wasFit ? lim().min : view.s;
@@ -201,7 +212,7 @@ export function openViewer({ items, index, mode, last, onScale }) {
     p.x = e.clientX;
     p.y = e.clientY;
     if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > SLOP) g.moved = true;
-    if (ptrs.size === 2) {
+    if (ptrs.size === 2 && sizeKnown) {
       const m = mid();
       g.pm ??= m;
       const r = stage.getBoundingClientRect();
