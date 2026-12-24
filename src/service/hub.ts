@@ -1559,22 +1559,35 @@ export class Hub implements HubApi {
     return threadId ? { ok: true, text, threadId } : { ok: false, text };
   }
 
+  /** Cancelling a Reviewing PR dismisses it first (the `review-dismissed` label), then kills the running review: the laptop's cancel only kills, and without the label the PR is requeued on the next tick. */
   async cancelReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return { ok: false, text: 'Cancel failed: not a pull request url.' };
+    const err = await this.addDismissLabel(m[1]!, m[2]!);
+    if (err) return { ok: false, text: `Cancel failed: could not dismiss the PR: ${err}` };
+    const res = await this.killReview(url);
+    await this.pollPrs(); // the card leaves the lists now, not at the next poll
+    return res;
+  }
+
+  /** Runs the laptop's cancel script (kills the running review); the PR is already dismissed by then. */
+  private async killReview(url: string): Promise<{ ok: boolean; text: string }> {
     const script =
       this.settings.reviewCancelScript ??
       path.join(this.settings.sourceRoot, '_claude', 'tools', 'pr-autoreview-cancel.ps1');
     if (!fs.existsSync(script))
       return {
         ok: false,
-        text: `Cancel failed: script not found at ${script}, set reviewCancelScript in config.json.`,
+        text: `PR dismissed, but cancel failed: script not found at ${script}, set reviewCancelScript in config.json.`,
       };
     const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, url];
     const r = await (this.deps.run ?? review.run)('powershell', args, { timeoutMs: 60_000 });
     const out = r.stdout.trim();
-    if (r.code === 0 && out === 'stopped') return { ok: true, text: 'Review cancelled.' };
-    if (r.code === 0 && out === 'not-running') return { ok: true, text: 'No running review for that PR.' };
+    if (r.code === 0 && out === 'stopped') return { ok: true, text: 'Review cancelled and PR dismissed.' };
+    if (r.code === 0 && out === 'not-running')
+      return { ok: true, text: 'PR dismissed; no running review for that PR.' };
     const why = r.timedOut ? 'timed out' : (r.stderr.trim() || out || `exit ${r.code}`).split('\n')[0]!.slice(0, 100);
-    return { ok: false, text: `Cancel failed: ${why}` };
+    return { ok: false, text: `PR dismissed, but cancel failed: ${why}` };
   }
 
   /** The board's "Queue": labels the PR automated-review AND forces the review now (the same as Start now), so the click is never left to the tick's scan order, back-off or slot queue. */
@@ -1665,10 +1678,8 @@ export class Hub implements HubApi {
     return { ok: true, text: 'Restored.' };
   }
 
-  /** Dismisses a PR from the review lists with the `review-dismissed` label (created in the repo when missing); the label is the state. */
-  async dismissReview(url: string): Promise<{ ok: boolean; text: string }> {
-    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
-    if (!m) return { ok: false, text: 'Dismiss failed: not a pull request url.' };
+  /** Adds the `review-dismissed` label (creating it in the repo when missing); returns the error text, or null when set. */
+  private async addDismissLabel(repo: string, n: string): Promise<string | null> {
     const gh = this.deps.gh ?? review.run;
     // fails when the label already exists: fine, the next call decides
     await gh(
@@ -1678,7 +1689,7 @@ export class Hub implements HubApi {
         'create',
         DISMISS_LABEL,
         '-R',
-        m[1]!,
+        repo,
         '--color',
         '6e7781',
         '--description',
@@ -1688,16 +1699,18 @@ export class Hub implements HubApi {
     );
     const x = await gh(
       'gh',
-      ['api', '-X', 'POST', `repos/${m[1]}/issues/${m[2]}/labels`, '-f', `labels[]=${DISMISS_LABEL}`],
-      {
-        timeoutMs: 30_000,
-      },
+      ['api', '-X', 'POST', `repos/${repo}/issues/${n}/labels`, '-f', `labels[]=${DISMISS_LABEL}`],
+      { timeoutMs: 30_000 },
     );
-    if (x.code !== 0)
-      return {
-        ok: false,
-        text: `Dismiss failed: ${(x.stderr.trim() || `gh exited ${x.code}`).split('\n')[0]!.slice(0, 100)}`,
-      };
+    return x.code === 0 ? null : (x.stderr.trim() || `gh exited ${x.code}`).split('\n')[0]!.slice(0, 100);
+  }
+
+  /** Dismisses a PR from the review lists with the `review-dismissed` label (created in the repo when missing); the label is the state. */
+  async dismissReview(url: string): Promise<{ ok: boolean; text: string }> {
+    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return { ok: false, text: 'Dismiss failed: not a pull request url.' };
+    const err = await this.addDismissLabel(m[1]!, m[2]!);
+    if (err) return { ok: false, text: `Dismiss failed: ${err}` };
     await this.pollPrs(); // the card leaves the lists now, not at the next poll
     return { ok: true, text: 'Dismissed.' };
   }
