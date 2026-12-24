@@ -46,7 +46,7 @@ import { Todos } from './todos.ts';
 import { ActiveRecs, countVoice } from './voicecount.ts';
 import type { VoiceCount } from './voicecount.ts';
 import { readCount, unreadFrom } from '../web/public/unread.js';
-import { RunnerError, VoiceError } from './types.ts';
+import { QUESTION_MAX_MS, RunnerError, VoiceError } from './types.ts';
 import type { ThreadGroup } from './types.ts';
 import { full } from '../util/errors.ts';
 import type {
@@ -62,6 +62,7 @@ import type {
   HubSettings,
   Incoming,
   PrCard,
+  Question,
   Quota,
   RunnerEvent,
   RunnerPort,
@@ -69,6 +70,9 @@ import type {
   ScheduleItem,
   ThreadState,
 } from './types.ts';
+
+/** `30 min` or, for the short test override, `7 s`. */
+const fmtSpan = (ms: number): string => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
 // The runner reports stopped for both an idle live process and no process; the board and Discord show them apart.
 const threadState = (s: RunnerSession | undefined): ThreadState =>
@@ -400,6 +404,7 @@ export class Hub implements HubApi {
   private dropUp: boolean | null = null;
   private rulesSeen = '';
   private lastRules: rules.RulesSnapshot | undefined; // last snapshot taken: stands in for a file that cannot be read now
+  private qTimers = new Map<string, { threadId: string; at: number; h: ReturnType<typeof setTimeout> }>(); // open question requestId -> expiry timer
   private started = false;
   private stopped = false;
   private stopAc = new AbortController(); // aborted by stop(): sleeps resolve so handlers fall through
@@ -777,6 +782,7 @@ export class Hub implements HubApi {
     const list = await this.safe('listSessions', () => this.runner.listSessions());
     if (!list) return;
     this.mirror = new Map(list.map((s) => [s.key, s]));
+    for (const id of this.mirror.keys()) this.watchQuestion(id); // re-arm (or expire at once) what the runner still holds open
     for (const id of Object.keys(this.store.state.threads)) this.syncStatus(id);
     this.publish();
   }
@@ -846,6 +852,7 @@ export class Hub implements HubApi {
     try {
       if (e.type === 'session.updated') {
         this.mirror.set(e.key, e.session);
+        this.watchQuestion(e.key);
         this.syncStatus(e.key);
         this.publish();
         return;
@@ -907,19 +914,21 @@ export class Hub implements HubApi {
         return;
       case 'question.asked': {
         const s = this.mirror.get(id);
-        if (s) this.mirror.set(id, { ...s, question: e.question });
+        const question = { ...e.question, expiresAt: this.armQuestion(id, e.question.requestId) };
+        if (s) this.mirror.set(id, { ...s, question });
         this.addChat({
           threadId: id,
           role: 'question',
           text: e.question.questions[0]?.question ?? 'Question',
-          question: e.question,
+          question,
         });
         this.syncStatus(id);
         this.publish();
-        await this.safe('ask', () => this.chat.ask(id, e.question));
+        await this.safe('ask', () => this.chat.ask(id, question));
         return;
       }
       case 'question.cleared': {
+        this.disarmQuestion(e.requestId);
         this.markQuestion(id, e.requestId, { closed: true });
         const s = this.mirror.get(id);
         if (s?.question?.requestId === e.requestId) this.mirror.set(id, { ...s, question: null });
@@ -1963,6 +1972,7 @@ export class Hub implements HubApi {
       `You are a Claude Code session running in a Discord thread named "${meta.name}" (thread id ${meta.id}). You are managed from Discord and a browser board: the user is not at a terminal. One thread is one session; the user reads only your final reply of each turn.`,
       `The thread name is the user's own title for this work: treat it as the topic. Your working folder is ${meta.cwd}.`,
       'If you do not know what the user wants, ask with the AskUserQuestion tool and wait. Be quiet: no mid-turn status. When you have nothing for the user, end the turn with exactly `[[quiet]]` as your whole reply.',
+      `Questions you ask the owner expire after ${fmtSpan(this.questionMs())} (max 30 minutes); ask only when truly blocked, keep working on anything that does not depend on the answer, and never ask the same question twice.`,
       ruleText
         ? `The following rules are part of your instructions; you already have them, do not go looking for them in files:\n${ruleText}`
         : '',
@@ -2747,13 +2757,107 @@ export class Hub implements HubApi {
   }
 
   async answer(threadId: string, requestId: string, answers: Record<string, string>): Promise<boolean> {
+    if (this.questionExpired(threadId, requestId)) return false; // never delivered late
     try {
       await this.runner.answer(threadId, requestId, answers);
+      this.disarmQuestion(requestId);
       this.markQuestion(threadId, requestId, { answers, closed: true }); // the card must read as answered when the thread is opened again
       return true;
     } catch (e) {
       if (e instanceof RunnerError && (e.status === 409 || e.status === 404)) return false;
       throw e;
+    }
+  }
+
+  questionExpired(threadId: string, requestId: string): boolean {
+    return this.questionCard(threadId, requestId)?.expired === true;
+  }
+
+  private questionCard(threadId: string, requestId: string): ChatMessage | undefined {
+    return this.store.chat(threadId).find((x) => x.role === 'question' && x.question?.requestId === requestId);
+  }
+
+  /** Minutes (or the test override) an agent's question stays open: never above QUESTION_MAX_MS. */
+  private questionMs(): number {
+    const s = this.settings;
+    const want = s.questionTimeoutSec ? s.questionTimeoutSec * 1000 : (s.questionTimeoutMin ?? 30) * 60_000;
+    if (!(want >= 1000)) return QUESTION_MAX_MS;
+    if (want > QUESTION_MAX_MS) {
+      this.logOnce('question timeout above the 30 minute cap, using the cap', want);
+      return QUESTION_MAX_MS;
+    }
+    return want;
+  }
+
+  /** Starts the expiry timer of an open question (once per request id) and returns when it expires. */
+  private armQuestion(threadId: string, requestId: string): number {
+    const old = this.qTimers.get(requestId);
+    if (old) return old.at;
+    const ms = this.questionMs();
+    const card = this.questionCard(threadId, requestId);
+    // a question still open after a hub restart keeps its original deadline (the card time is when it was asked)
+    const at = card?.question?.expiresAt ?? (card ? card.t + ms : this.clock.now() + ms);
+    const cap = (card?.t ?? this.clock.now()) + QUESTION_MAX_MS;
+    const dead = Math.min(at, cap);
+    const h = this.tracked.setTimeout(
+      () => this.track(this.safe('question expiry', () => this.expireQuestion(threadId, requestId))),
+      Math.max(0, dead - this.clock.now()),
+    );
+    this.qTimers.set(requestId, { threadId, at: dead, h });
+    return dead;
+  }
+
+  private disarmQuestion(requestId: string): void {
+    const t = this.qTimers.get(requestId);
+    if (t) this.tracked.clearTimeout(t.h);
+    this.qTimers.delete(requestId);
+  }
+
+  /** The runner holds a question for this thread: make sure it has a timer, or tell the runner again if it already expired here. */
+  private watchQuestion(threadId: string): void {
+    const q = this.mirror.get(threadId)?.question;
+    if (!q || !this.live(threadId)) return;
+    if (this.questionExpired(threadId, q.requestId)) {
+      this.mirror.set(threadId, { ...this.mirror.get(threadId)!, question: null });
+      this.track(this.safe('question expiry', () => this.releaseSession(threadId, q)));
+      return;
+    }
+    const at = this.armQuestion(threadId, q.requestId);
+    this.mirror.set(threadId, { ...this.mirror.get(threadId)!, question: { ...q, expiresAt: at } });
+  }
+
+  private async expireQuestion(threadId: string, requestId: string): Promise<void> {
+    this.disarmQuestion(requestId);
+    const s = this.mirror.get(threadId);
+    const q =
+      s?.question?.requestId === requestId ? s.question : (this.questionCard(threadId, requestId)?.question ?? null);
+    if (!q || this.questionCard(threadId, requestId)?.closed) return;
+    this.markQuestion(threadId, requestId, { closed: true, expired: true });
+    if (s?.question?.requestId === requestId) this.mirror.set(threadId, { ...s, question: null });
+    this.syncStatus(threadId);
+    this.publish();
+    await this.safe('cancelAsk', () => this.chat.cancelAsk(threadId));
+    await this.notify(threadId, `(question expired: no answer in ${fmtSpan(this.questionMs())})`, false);
+    await this.releaseSession(threadId, q);
+  }
+
+  /** Tell the session the question is over. A runner without the expire route gets an answer that carries the same text. */
+  private async releaseSession(threadId: string, q: Question): Promise<void> {
+    const msg = `The owner did not answer within ${fmtSpan(this.questionMs())}, so the question expired. Do not wait for an answer and do not ask the same question again; continue with your best judgement, or finish and say what was left undecided.`;
+    try {
+      await this.runner.expire(threadId, q.requestId, msg);
+    } catch (e) {
+      if (e instanceof RunnerError && (e.status === 409 || e.status === 404)) return; // already closed on the runner
+      if (e instanceof RunnerError && e.status === 400) {
+        const answers = Object.fromEntries(q.questions.map((x) => [x.question, `(no answer: ${msg})`]));
+        try {
+          await this.runner.answer(threadId, q.requestId, answers);
+        } catch (e2) {
+          if (!(e2 instanceof RunnerError && (e2.status === 409 || e2.status === 404))) throw e2;
+        }
+        return;
+      }
+      throw e; // runner down: watchQuestion tells it again when the session is listed or updated
     }
   }
 

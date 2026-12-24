@@ -38,7 +38,8 @@ const hub: HubApi = {
     if (i.text === 'undeliverable') return { kind: 'text', text: '⚠ could not reach the session', failed: true };
     return { kind: 'none' };
   },
-  answer: async (t, r) => (calls.push(`answer:${t}:${r}`), true),
+  answer: async (t, r) => (calls.push(`answer:${t}:${r}`), r !== 'gone'),
+  questionExpired: (_t, r) => r === 'gone',
   stop: async (t) => void calls.push('stop:' + t),
   cancelSchedule: (id) => (calls.push('cancel:' + id), id === 1),
   restoreSchedule: (id) => (calls.push('restore:' + id), true),
@@ -289,6 +290,14 @@ test('json routes: validation, errors, hub calls', async () => {
     ok: true,
   });
   assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: 5 }, session)).status, 400);
+  // an answer to an expired question is refused with the reason
+  assert.deepEqual(
+    (await post('/api/answer', { threadId: 't1', requestId: 'gone', answers: { q: 'a' } }, session)).json,
+    {
+      ok: false,
+      expired: true,
+    },
+  );
   // an over-long answer is refused, never cut
   const tooLong = { q: 'a'.repeat(5001) };
   assert.equal((await post('/api/answer', { threadId: 't1', requestId: 'r', answers: tooLong }, session)).status, 400);

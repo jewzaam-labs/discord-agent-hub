@@ -214,6 +214,10 @@ export class RunnerClient implements RunnerPort {
     await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/answer`, { requestId, answers });
   }
 
+  async expire(key: string, requestId: string, message: string): Promise<void> {
+    await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/answer`, { requestId, expired: message });
+  }
+
   async interrupt(key: string): Promise<void> {
     await this.call('POST', `/v1/sessions/${encodeURIComponent(key)}/interrupt`, {});
   }

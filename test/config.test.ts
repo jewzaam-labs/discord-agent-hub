@@ -120,6 +120,7 @@ test('loadSettings: every key is read', () => {
     prOwners: ['a', 'b-org'],
     quotaFile: abs,
     autoCompactPct: 70,
+    questionTimeoutMin: 30,
   };
   withDir({ ...ids, board, runner, drop, ...rest }, (dir) => {
     const s = loadSettings(dir);
@@ -200,4 +201,17 @@ test('loadSettings: handoffDir and autoCompactPct', () => {
   withDir({ ...ids, handoffDir: 'rel' }, (dir) => assert.throws(() => loadSettings(dir, {}), /handoffDir.*absolute/));
   for (const v of [-1, 101, 7.5, '70'])
     withDir({ ...ids, autoCompactPct: v }, (dir) => assert.throws(() => loadSettings(dir, {}), /autoCompactPct/));
+});
+
+test('loadSettings: questionTimeoutMin defaults to 30, accepts 1..30 and rejects the rest; env seconds override', () => {
+  withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir, {}).questionTimeoutMin, 30));
+  withDir({ ...ids, questionTimeoutMin: 5 }, (dir) => assert.equal(loadSettings(dir, {}).questionTimeoutMin, 5));
+  for (const v of [0, 31, 2.5, '10'])
+    withDir({ ...ids, questionTimeoutMin: v }, (dir) =>
+      assert.throws(() => loadSettings(dir, {}), /questionTimeoutMin/),
+    );
+  withDir({ ...ids }, (dir) => {
+    assert.equal(loadSettings(dir, { HUB_QUESTION_TIMEOUT_SEC: '7' }).questionTimeoutSec, 7);
+    assert.equal(loadSettings(dir, {}).questionTimeoutSec, undefined);
+  });
 });

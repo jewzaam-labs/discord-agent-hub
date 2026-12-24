@@ -27,6 +27,7 @@ import {
 } from './groups.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, anyUnread, unreadFrom } from './unread.js';
+import { deadline } from './qtimer.js';
 import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
 import { RETRY_MS, makeCutter, retryable, rowState, voiceChipLabel, voiceDownload, voiceUrl } from './voice.js';
@@ -1778,6 +1779,20 @@ function qCard(m) {
     root.append(od);
   });
   const row = h('div', 'row');
+  const when = h('div', 'qtime');
+  const tick = () => {
+    if (when.dataset.live && !when.isConnected) return clearInterval(Number(when.dataset.live)); // the card was re-rendered
+    const d = deadline(q.expiresAt, Date.now(), !!m.expired, m.t);
+    when.textContent = d.text;
+    when.classList.toggle('amber', d.amber);
+  };
+  if (q.expiresAt) {
+    tick();
+    if (!locked) {
+      when.dataset.live = String(setInterval(tick, 10_000)); // the text changes once a minute; 10 s keeps it on the minute
+      root.append(when);
+    }
+  }
   on(submit, 'click', async () => {
     submit.disabled = true;
     const answers = {};
@@ -1792,6 +1807,10 @@ function qCard(m) {
       note.textContent = 'Answered';
       root.classList.add('done');
       root.querySelectorAll('input').forEach((i) => (i.disabled = true));
+    } else if (r.ok && r.data && r.data.expired) {
+      note.textContent = 'This question expired';
+      root.classList.add('done', 'expired');
+      submit.hidden = true;
     } else if (r.ok) {
       note.textContent = 'No longer open';
     } else {
@@ -1807,6 +1826,10 @@ function qCard(m) {
     root.querySelectorAll('input').forEach((i) => (i.disabled = true));
     submit.hidden = true;
     note.textContent = given ? 'Answered' : 'No longer open';
+    if (m.expired) {
+      root.classList.add('expired');
+      note.textContent = q.expiresAt ? deadline(q.expiresAt, Date.now(), true, m.t).text : 'Expired: no answer';
+    }
   }
   return root;
 }

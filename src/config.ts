@@ -213,6 +213,7 @@ export function loadSettings(
       .map((k) => [k, optPath(root, k, k)] as const)
       .filter(([, v]) => v !== undefined),
   );
+  const qSec = Number(env.HUB_QUESTION_TIMEOUT_SEC) > 0 ? Math.floor(Number(env.HUB_QUESTION_TIMEOUT_SEC)) : 0; // test override
 
   return {
     board: {
@@ -239,6 +240,8 @@ export function loadSettings(
     prOwners,
     ...ext,
     ...(handoffDir ? { handoffDir } : {}),
+    questionTimeoutMin: optInt(root, 'questionTimeoutMin', 'questionTimeoutMin', 1, 30) ?? 30,
+    ...(qSec ? { questionTimeoutSec: qSec } : {}),
     autoCompactPct: optInt(root, 'autoCompactPct', 'autoCompactPct', 0, 100) ?? 70,
     ...(quotaFile ? { quotaFile } : {}),
   };

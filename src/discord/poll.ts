@@ -1,5 +1,6 @@
 // AskUserQuestion -> Discord poll. Limits from the Discord poll docs: question 300, answer 55, 10 answers.
 import type { Question } from '../service/types.ts';
+import { fmtHm } from '../util/when.ts';
 
 export const MAX_Q = 300;
 export const MAX_A = 55;
@@ -21,12 +22,16 @@ export const pollData = (q: Q) => ({
   allowMultiselect: q.multiSelect,
 });
 
-export function textQuestion(q: Q): string {
+/** One line telling the owner when the question closes (empty when no deadline is known). */
+export const expiryLine = (expiresAt?: number): string =>
+  expiresAt ? `This question expires at ${fmtHm(expiresAt)}.` : '';
+
+export function textQuestion(q: Q, expiresAt?: number): string {
   const lines = q.options.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` - ${o.description}` : ''}`);
   const how = q.multiSelect
     ? 'Reply with numbers (e.g. 1,3) or your own text.'
     : 'Reply with a number or your own text.';
-  return `${q.question}\n${lines.join('\n')}\n${how}`;
+  return [q.question, ...lines, how, expiryLine(expiresAt)].filter(Boolean).join('\n');
 }
 
 /** A typed reply -> labels (digits map to options) or the free text ("Other"). */
