@@ -7,6 +7,7 @@ import { chunk } from '../util/chunk.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { parse } from '../service/commands.ts';
 import * as media from '../service/media.ts';
+import { QUESTION_MAX_MS } from '../service/types.ts';
 import type {
   AuthNotifier,
   AuthPort,
@@ -30,7 +31,7 @@ import {
   V2,
 } from './lists.ts';
 import type { Comp } from './lists.ts';
-import { answerValue, fitsPoll, parseReply, pollData, textQuestion } from './poll.ts';
+import { answerValue, expiryLine, fitsPoll, parseReply, pollData, textQuestion } from './poll.ts';
 import type { Q } from './poll.ts';
 import { full } from '../util/errors.ts';
 import { nullLogger } from '../util/logger.ts';
@@ -118,7 +119,7 @@ export interface AdapterConfig {
   userId: string;
   guildId?: string;
   typingMs?: number; // default 8000
-  questionMs?: number; // default 3600000
+  questionMs?: number; // backstop only (the hub closes a question at its own deadline first); default QUESTION_MAX_MS
   fileRoots: string[];
   deny: string[]; // files never attached (tokens, secrets.env, hub state)
   gzDir?: string; // the hub's gzip copies of oversize files
@@ -153,6 +154,7 @@ interface Pq {
   i: number;
   answers: Record<string, string>;
   cur: Cur | null;
+  expiresAt?: number;
 }
 
 const isGone = (e: unknown): boolean => {
@@ -212,7 +214,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
 
   constructor(o: { client: DClient; config: AdapterConfig; deps?: AdapterDeps; hub?: HubApi; auth?: AuthPort }) {
     this.client = o.client;
-    this.cfg = { typingMs: 8000, questionMs: 3600000, maxDiscordFileBytes: 20 * 1024 * 1024, ...o.config };
+    this.cfg = { typingMs: 8000, questionMs: QUESTION_MAX_MS, maxDiscordFileBytes: 20 * 1024 * 1024, ...o.config };
     this.deps = o.deps ?? {};
     this.clock = this.deps.clock ?? realClock;
     this.gwGate = makeLogGate(() => this.clock.now());
@@ -606,7 +608,14 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   ask(threadId: string, q: Question): Promise<void> {
     return this.chain('o' + threadId, async () => {
       this.cancelNow(threadId);
-      this.pq.set(threadId, { requestId: q.requestId, qs: q.questions, i: 0, answers: {}, cur: null });
+      this.pq.set(threadId, {
+        requestId: q.requestId,
+        qs: q.questions,
+        i: 0,
+        answers: {},
+        cur: null,
+        expiresAt: q.expiresAt,
+      });
       await this.askCurrent(threadId);
     });
   }
@@ -640,8 +649,13 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const cur: Cur = { q, sel: new Set(), msg: null, timer: undefined };
     // post first: a failed send must leave no open question (and no timer) behind
     try {
-      if (fitsPoll(q)) cur.msg = await ch.send({ content: '❓', poll: pollData(q), allowedMentions });
-      else for (const content of chunk(textQuestion(q))) await ch.send({ content, allowedMentions }); // a long question is split, never cut
+      if (fitsPoll(q))
+        cur.msg = await ch.send({
+          content: ['❓', expiryLine(pq.expiresAt)].filter(Boolean).join(' '),
+          poll: pollData(q),
+          allowedMentions,
+        });
+      else for (const content of chunk(textQuestion(q, pq.expiresAt))) await ch.send({ content, allowedMentions }); // a long question is split, never cut
     } catch (e) {
       if (this.pq.get(tid) === pq) this.pq.delete(tid);
       throw e;

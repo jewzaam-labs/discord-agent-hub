@@ -326,10 +326,10 @@ test('questions: shown through the chat port and the board, cleared on answer or
   await say(h, id, 'go');
   h.runner.emit({ type: 'question.asked', key: id, question: Q });
   await h.settle();
-  assert.deepEqual(h.chat.asks, [{ threadId: id, q: Q }]);
+  assert.deepEqual(h.chat.asks, [{ threadId: id, q: { ...Q, expiresAt: h.clock.now() + 30 * 60_000 } }]);
   assert.equal(h.hub.snapshot().sessions[0]!.asking, true);
   const qm = h.hub.history(id).find((m) => m.role === 'question')!;
-  assert.deepEqual([qm.text, qm.question], ['Which?', Q]);
+  assert.deepEqual([qm.text, qm.question], ['Which?', { ...Q, expiresAt: h.clock.now() + 30 * 60_000 }]);
   h.runner.emit({ type: 'question.cleared', key: id, requestId: 'other', answered: false });
   await h.settle();
   assert.equal(h.hub.snapshot().sessions[0]!.asking, true, 'a different request does not clear it');

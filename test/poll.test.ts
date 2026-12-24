@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import { answerValue, fitsPoll, parseReply, pollData, textQuestion } from '../src/discord/poll.ts';
+import test, { describe, it } from 'node:test';
+import { answerValue, expiryLine, fitsPoll, parseReply, pollData, textQuestion } from '../src/discord/poll.ts';
 import type { Q } from '../src/discord/poll.ts';
 
 const opts = (n: number, len = 3): Q['options'] =>
@@ -72,4 +72,13 @@ describe('poll', () => {
     assert.equal(answerValue('A'), 'A');
     assert.equal(answerValue([]), '');
   });
+});
+
+test('the expiry line names the deadline in ET and is left out without one', () => {
+  const at = Date.UTC(2026, 11, 23, 20, 42); // 15:42 EST
+  assert.equal(expiryLine(at), 'This question expires at 15:42 ET.');
+  assert.equal(expiryLine(undefined), '');
+  const qq = { question: 'Q?', header: '', multiSelect: false, options: [{ label: 'A', description: '' }] };
+  assert.ok(textQuestion(qq, at).endsWith('This question expires at 15:42 ET.'));
+  assert.ok(!textQuestion(qq).includes('expires'));
 });

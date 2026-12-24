@@ -694,6 +694,27 @@ button:disabled {
   color: var(--mut);
   font-size: 12.5px;
 }
+.q .qtime {
+  color: var(--mut);
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+.q .qtime.amber {
+  color: var(--pend);
+  font-weight: 600;
+}
+.q.expired {
+  border-color: #2b3040;
+  background: #14161c;
+  filter: grayscale(1);
+}
+.q.expired .btn.pri {
+  display: none;
+}
+.q.expired .note {
+  color: var(--mut);
+  font-weight: 600;
+}
 .opt {
   display: flex;
   gap: 10px;

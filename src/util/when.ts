@@ -43,6 +43,12 @@ export function fmtDue(t: number): string {
   return `${w.wd} ${w.y}-${p(w.mo)}-${p(w.d)} ${w.h % 12 || 12}:${p(w.mi)} ${w.h < 12 ? 'AM' : 'PM'} ET`;
 }
 
+/** 24-hour clock time in the owner's zone, e.g. `15:42 ET`. */
+export function fmtHm(t: number): string {
+  const w = wall(t);
+  return `${String(w.h).padStart(2, '0')}:${String(w.mi).padStart(2, '0')} ET`;
+}
+
 const BARE = /^\d{1,2}(:\d{2})?$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DUR = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i;

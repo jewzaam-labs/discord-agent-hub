@@ -8,8 +8,12 @@ export type SessionState = 'running' | 'pending' | 'stopped';
 /** What the board and Discord show: the runner's 'stopped' splits into idle (process alive, no work) and stopped (no process). */
 export type ThreadState = SessionState | 'idle';
 
+/** Hard cap on how long a question to the owner may stay open (owner rule, 2026-12-23). */
+export const QUESTION_MAX_MS = 30 * 60_000;
+
 export interface Question {
   requestId: string;
+  expiresAt?: number; // epoch ms: set by the hub when the question arrives; after it the question is closed
   questions: {
     question: string;
     header: string;
@@ -73,6 +77,8 @@ export interface RunnerPort {
   ): Promise<RunnerSession>;
   send(key: string, text: string, attachments?: string[]): Promise<void>;
   answer(key: string, requestId: string, answers: Record<string, string>): Promise<void>;
+  /** The question expired: the session is told `message` (the runner denies the tool request). An old runner answers 400. */
+  expire(key: string, requestId: string, message: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   stop(key: string): Promise<void>;
   remove(key: string): Promise<void>;
@@ -195,6 +201,7 @@ export interface ChatMessage {
   files?: { name: string; path: string; size?: number; sha256?: string; w?: number; h?: number }[]; // w, h: pixels of an image
   question?: Question; // role 'question'
   answers?: Record<string, string>; // role 'question': what was answered from the board (question text -> chosen labels, joined)
+  expired?: boolean; // role 'question': nobody answered before question.expiresAt; the card is greyed and an answer is refused
   closed?: boolean; // role 'question': no longer open (answered elsewhere, cancelled or the turn ended); the card stays but is read-only
 }
 
@@ -278,6 +285,8 @@ export interface HubApi {
   /** Ordinary text or a `!command`. Resolves when handled (not when the agent replied). */
   incoming(i: Incoming): Promise<CommandResult>;
   answer(threadId: string, requestId: string, answers: Record<string, string>): Promise<boolean>;
+  /** True when the question expired unanswered (an answer to it is refused, never delivered late). */
+  questionExpired(threadId: string, requestId: string): boolean;
   stop(threadId: string): Promise<void>;
   cancelSchedule(id: number): boolean;
   restoreSchedule(id: number): boolean;
@@ -364,5 +373,7 @@ export interface HubSettings {
   reviewCancelScript?: string; // pr-autoreview-cancel.ps1 run by the board's Cancel button
   reviewStartScript?: string; // pr-autoreview.ps1, run with -Pr <url> by the board's Start now button
   handoffDir?: string; // folder for !compact handoff notes (default <sourceRoot>/work/handoff)
+  questionTimeoutMin?: number; // minutes an agent's question stays open (1..30, default 30; the hard cap is QUESTION_MAX_MS)
+  questionTimeoutSec?: number; // test override only (env HUB_QUESTION_TIMEOUT_SEC): seconds, never above the cap
   autoCompactPct?: number; // context percent that starts an automatic !compact (config.ts default 70, 0 = off)
 }

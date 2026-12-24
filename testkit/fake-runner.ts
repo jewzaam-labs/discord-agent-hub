@@ -17,7 +17,7 @@ import type {
 } from '../src/service/types.ts';
 
 export type FakeOp =
-  'health' | 'listSessions' | 'putSession' | 'send' | 'answer' | 'interrupt' | 'stop' | 'remove' | 'events';
+  'health' | 'listSessions' | 'putSession' | 'send' | 'answer' | 'expire' | 'interrupt' | 'stop' | 'remove' | 'events';
 /** An event without the fields emit() assigns. */
 export type PartialEvent = { key: string; seq?: number; t?: string } & (
   | { type: 'session.updated'; session: RunnerSession }
@@ -166,6 +166,20 @@ export class FakeRunner implements RunnerPort {
     this.answers.push({ key, requestId, answers });
     this.update(key, { question: null });
     this.emit({ type: 'question.cleared', key, requestId, answered: true });
+  }
+
+  expired: { key: string; requestId: string; message: string }[] = [];
+  /** Set to true to behave like a runner without the expire route (the real one answers 400). */
+  oldRunner = false;
+
+  async expire(key: string, requestId: string, message: string): Promise<void> {
+    this.check('expire');
+    if (this.oldRunner) throw new RunnerError(400, 'requestId and answers (string map) are required');
+    const s = this.sessions.get(key);
+    if (!s?.question || s.question.requestId !== requestId) throw new RunnerError(409, 'no such open question');
+    this.expired.push({ key, requestId, message });
+    this.update(key, { question: null });
+    this.emit({ type: 'question.cleared', key, requestId, answered: false });
   }
 
   async interrupt(key: string): Promise<void> {

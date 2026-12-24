@@ -527,6 +527,16 @@ describe('DiscordAdapter', () => {
       assert.deepEqual(th.renames, ['⏰ work']);
     });
 
+    it('a poll and a text question both say when the question expires', async () => {
+      const at = Date.UTC(2026, 11, 23, 20, 42);
+      await a.ask(th.id, { ...Q1(), expiresAt: at });
+      assert.equal(th.sent[0]!.opts.content, '❓ This question expires at 15:42 ET.');
+      const q = Q1();
+      q.questions[0]!.question = 'Q'.repeat(400); // too long for a poll: numbered text
+      await a.ask(th.id, { ...q, expiresAt: at });
+      assert.ok(th.sent.at(-1)!.opts.content!.includes('This question expires at 15:42 ET.'));
+    });
+
     it('archiveThread archives and forgets an open question', async () => {
       await a.ask(th.id, Q1());
       await a.archiveThread(th.id);

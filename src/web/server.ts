@@ -55,6 +55,7 @@ const STATIC: Record<string, [string, string]> = {
   '/groups.js': ['groups.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
+  '/qtimer.js': ['qtimer.js', 'text/javascript; charset=utf-8'],
   '/tabdot.js': ['tabdot.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
   '/recstore.js': ['recstore.js', 'text/javascript; charset=utf-8'],
@@ -567,7 +568,9 @@ data: ${JSON.stringify(e.prefs)}
       // refused, never cut: a shortened answer would reach the session as if it were what the user typed
       for (const [k, v] of Object.entries(a))
         answers[fit(k, MAX_QUESTION, 'answer key')] = typeof v === 'string' ? fit(v, 5000, 'answer') : '';
-      return send(res, 200, { ok: await hub.answer(threadId, str(b.requestId, 200), answers) });
+      const requestId = str(b.requestId, 200);
+      const ok = await hub.answer(threadId, requestId, answers);
+      return send(res, 200, ok ? { ok } : { ok, expired: hub.questionExpired(threadId, requestId) });
     }
     if (p === '/api/prefs') {
       const s = validateSettings(b);
