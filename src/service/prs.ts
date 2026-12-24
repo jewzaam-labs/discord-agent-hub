@@ -308,7 +308,13 @@ export class PrFeed {
       const conflicting = new Set<string>();
       const findings: PrFeed['findingsList'] = [];
       for (const p of prs) {
-        if (p.reviewLabel === 'findings' && !p.labels?.includes(DISMISS_LABEL) && p.headSha)
+        // the label is per PR, not per head: after a push it is stale until a review of the new head exists (same signal as classifyPr's hasReview)
+        if (
+          p.reviewLabel === 'findings' &&
+          !p.labels?.includes(DISMISS_LABEL) &&
+          p.headSha &&
+          p.agentReview?.sha === p.headSha
+        )
           findings.push({ key: `${p.repo}#${p.number}`, url: p.url, sha: p.headSha });
         if (p.reviewLabelConflict) {
           const k = `${p.repo}#${p.number}`;

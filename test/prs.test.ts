@@ -1130,3 +1130,14 @@ test('toRawPr: parses one state label; several conflict and are ignored once-log
   assert.equal(f.cards()[0]?.tag, 'queued');
   assert.equal(JSON.stringify(entries).split('several automated-review/').length - 1, 1);
 });
+
+test('PrFeed.findings: the findings label counts only with a review at the current head', async () => {
+  const OLD = 'b'.repeat(40);
+  let cur = pr({ reviewLabel: 'findings', agentReview: { sha: OLD, findings: 2 } }); // pushed: label from the old head's review
+  const f = new PrFeed({ ...O, now: () => NOW, fetch: async () => [cur] });
+  await f.poll();
+  assert.deepEqual(f.findings(), [], 'stale label, no review at the head');
+  cur = pr({ reviewLabel: 'findings', agentReview: { sha: SHA, findings: 2 } });
+  await f.poll();
+  assert.deepEqual(f.findings(), [{ key: 'jewzaam-labs/hub#7', url: cur.url, sha: SHA }]);
+});

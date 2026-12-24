@@ -93,13 +93,58 @@ const raw = (over: Partial<RawPr>): RawPr =>
     ...over,
   }) as RawPr;
 
+const rev = { sha: 'f'.repeat(40), findings: 1 }; // a review of the head
+
 test('PrFeed.findings: label findings at the head; dismissed and other labels are left out', async () => {
   const prs = [
-    raw({ reviewLabel: 'findings' }),
-    raw({ number: 6, reviewLabel: 'findings', labels: ['review-dismissed'] }),
+    raw({ reviewLabel: 'findings', agentReview: rev }),
+    raw({ number: 6, reviewLabel: 'findings', labels: ['review-dismissed'], agentReview: rev }),
     raw({ number: 7, reviewLabel: 'ready' }),
   ];
   const feed = new PrFeed({ githubUser: 'me', agentUser: 'bot', fetch: async () => prs });
   await feed.poll();
   assert.deepEqual(feed.findings(), [{ key: 'o/r#5', url: URL5, sha: 'f'.repeat(40) }]);
+});
+
+test('findings: a stale label (no review at the new head) is not announced or recorded; the review landing announces once', async (t) => {
+  const OLD = 'a'.repeat(40);
+  const NEW = 'f'.repeat(40);
+  let review = OLD; // sha of the latest review
+  let head = OLD;
+  const feedPr = (): RawPr => ({
+    repo: 'o/r',
+    number: 5,
+    url: URL5,
+    title: 't',
+    author: 'x',
+    isDraft: false,
+    headSha: head,
+    updatedAt: new Date(0).toISOString(),
+    checks: [],
+    reviewRequestedFrom: [],
+    reviewLabel: 'findings',
+    agentReview: { sha: review, findings: 1 },
+  });
+  const feed = new PrFeed({ githubUser: 'u', agentUser: 'a', fetch: async () => [feedPr()] });
+  const h = makeHub({ hub: { prFeed: feed } });
+  t.after(h.cleanup);
+  await h.hub.start();
+  await h.settle();
+  await owned(h);
+  const poll = async () => {
+    h.clock.advance(60_000);
+    await h.settle();
+  };
+  head = NEW; // push: label still findings, review still of the old head
+  await poll();
+  assert.equal(notices(h).length, 0, 'no review at the new head: nothing announced');
+  const saved = JSON.parse(fs.readFileSync(`${h.settings.stateDir}/hub.json`, 'utf8')) as {
+    findingsNotified?: string[];
+  };
+  assert.ok(!(saved.findingsNotified ?? []).some((k) => k.endsWith(`@${NEW}`)), 'and nothing recorded');
+  review = NEW; // the review of the new head lands with findings
+  await poll();
+  assert.equal(notices(h).length, 1);
+  await poll();
+  assert.equal(notices(h).length, 1, 'same head: not again');
 });
