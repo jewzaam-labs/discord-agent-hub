@@ -46,7 +46,9 @@ The dump reply is not posted to the thread. It must end with a `PRS:` line (`PRS
 
 `node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a sign-in lockout, resets the per-hour request counters and reserves a slot so the next request is accepted even while other requests are open; `!signout-all` ends all board sessions (open event streams close at once).
 
-Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), plus the logging flags below.
+Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), `--discard-corrupt-sessions` (see below), plus the logging flags below.
+
+Board sign-ins are kept in `sessions.json` in the state folder. At start every valid record is recovered; invalid records are skipped and logged (count and position, never content). If the file cannot be read or parsed as a whole, the hub refuses to start with an error naming the file, and leaves it untouched (no copy or backup is made). Repair or remove the file, or start with `--discard-corrupt-sessions` to continue with no sessions: the file is not touched until the next save, which overwrites it, so copy it first if you want to keep it.
 
 ### HTTPS on a private network (tailnet)
 
