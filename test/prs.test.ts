@@ -585,6 +585,36 @@ test('ghFetch: a failed part keeps the rest; both searches failing throws; login
   assert.match(part.errors?.[0] ?? '', /review detail/);
 });
 
+test('backlog (>24 changed PRs): flagged, not an error; the feed neither fails nor backs off and the next scheduled poll finishes the catch-up', async () => {
+  const prs = Array.from({ length: 25 }, (_, i) => gql({ number: 100 + i }));
+  const gh = fakeGh(() => prs);
+  const cache = newPrCache();
+  const feed = new PrFeed({
+    ...O,
+    now: () => NOW,
+    pollIntervalMs: MIN,
+    fetch: () => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW }),
+  });
+  await feed.poll(true);
+  assert.equal(feed.failures, 0);
+  assert.equal(feed.lastError, null);
+  assert.equal(feed.failingSince, null);
+  assert.equal(feed.nextTryAt, null, 'no backoff: the timer polls again at the normal interval');
+  assert.equal(feed.updatedAt, NOW);
+  const n = gh.calls.length;
+  await feed.poll(true); // the scheduled poll is not held back
+  assert.ok(gh.calls.length > n);
+  assert.equal(feed.failures, 0);
+  assert.equal(feed.lastError, null);
+  assert.equal(feed.nextTryAt, null);
+  const raw = await ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
+  assert.equal(raw.backlog, undefined, 'caught up');
+  assert.equal(raw.length, 25);
+  const again = await ghFetch({ ...U, cache: newPrCache(), run: gh.run, ...fast, now: () => NOW });
+  assert.equal(again.backlog, true);
+  assert.equal(again.errors, undefined);
+});
+
 test('ghGraphql: retries 502/503/504, truncated JSON, resets and timeouts twice (1 s, 3 s jittered); rate limits and auth are not retried', async () => {
   const waits: number[] = [];
   const o = { sleep: async (ms: number) => void waits.push(ms), random: () => 0 };
