@@ -615,7 +615,8 @@ export const newPrCache = (): PrFetchCache => ({
   workflows: new Map(),
 });
 /** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
-export type PrFetchResult = RawPr[] & { errors?: string[]; retryAfterMs?: number };
+export type PrFetchResult = RawPr[] & { errors?: string[]; retryAfterMs?: number; backlog?: boolean };
+// `backlog`: more PRs changed than one poll reads; not a failure, the next regular poll continues.
 
 interface GhOpts {
   run?: Run;
@@ -810,8 +811,8 @@ export async function ghFetch(
       break;
     }
   }
-  if (stale.length > MAX_DETAIL_REQUESTS * DETAIL_BATCH && !errors.length)
-    errors.push('review detail: more PRs changed than one poll reads, the rest follows');
+  // Catch-up, not a failure: the next regular poll reads the rest (never routed through `errors`).
+  const backlog = stale.length > MAX_DETAIL_REQUESTS * DETAIL_BATCH;
 
   // merged / closed PRs drop out of the caches at once
   for (const m of [cache.details, cache.merge]) for (const id of m.keys()) if (!open.has(id)) m.delete(id);
@@ -832,6 +833,7 @@ export async function ghFetch(
     );
   }
   if (errors.length) out.errors = errors;
+  if (backlog) out.backlog = true;
   if (retryAfterMs) out.retryAfterMs = retryAfterMs;
   return out;
 }
