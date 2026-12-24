@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { PrFeed, type RawPr } from '../src/service/prs.ts';
+import { makeHub } from '../testkit/fake-runner.ts';
+import type { Harness } from '../testkit/fake-runner.ts';
+
+type F = { key: string; url: string; sha: string };
+const URL5 = 'https://github.com/o/r/pull/5';
+const f = (sha: string, n = 5): F => ({ key: `o/r#${n}`, url: `https://github.com/o/r/pull/${n}`, sha });
+
+// A fake feed whose findings can change between polls (the hub polls at start and every minute).
+async function setup(t: { after(fn: () => unknown): void }, first: F[]) {
+  let cur = first;
+  const feed = {
+    cards: () => [],
+    lastError: null,
+    updatedAt: 1,
+    announced: () => [] as string[],
+    findings: () => cur,
+    poll: async () => {},
+  };
+  const h = makeHub({ hub: { prFeed: feed as never } });
+  t.after(h.cleanup);
+  await h.hub.start();
+  await h.settle();
+  const poll = async (next: F[]) => {
+    cur = next;
+    h.clock.advance(60_000);
+    await h.settle();
+  };
+  return { h, poll };
+}
+const notices = (h: Harness) => h.chat.said.filter((s) => /automated review found issues/.test(s.text));
+const owned = async (h: Harness) => {
+  const id = await h.thread('author');
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  h.runner.emit({ type: 'assistant.text', key: id, text: `Opened ${URL5}`, final: true });
+  await h.settle();
+  return id;
+};
+
+test('findings: fires once per (PR, head); a new head fires again; first poll sends nothing', async (t) => {
+  const { h, poll } = await setup(t, [f('a'.repeat(40))]); // already there at start: recorded only
+  const id = await owned(h);
+  await poll([f('a'.repeat(40))]);
+  assert.equal(notices(h).length, 0, 'old findings are not announced');
+  await poll([]); // label gone (re-review)
+  await poll([f('b'.repeat(40))]);
+  const n = notices(h);
+  assert.equal(n.length, 1);
+  assert.equal(n[0]!.target, id);
+  assert.equal(n[0]!.mention, true);
+  assert.equal(n[0]!.text, `[o/r#5](${URL5}): automated review found issues at bbbbbbb.`);
+  assert.match(h.runner.sent.at(-1)!.text, /^\[automated, review\] .*bbbbbbb/);
+  await poll([f('b'.repeat(40))]);
+  assert.equal(notices(h).length, 1, 'same head: not again');
+  await poll([f('c'.repeat(40))]);
+  assert.equal(notices(h).length, 2, 'new head with findings: again');
+});
+
+test('findings: a PR with no owning thread goes to main', async (t) => {
+  const { h, poll } = await setup(t, []);
+  await poll([f('d'.repeat(40), 9)]);
+  const n = notices(h);
+  assert.equal(n.length, 1);
+  assert.equal(n[0]!.target, 'main');
+  assert.equal(n[0]!.mention, true);
+});
+
+test('findings: record survives a restart (no repeat)', async (t) => {
+  const { h, poll } = await setup(t, []);
+  await poll([f('e'.repeat(40))]);
+  assert.equal(notices(h).length, 1);
+  await h.hub.stop();
+  const saved = JSON.parse(fs.readFileSync(`${h.settings.stateDir}/hub.json`, 'utf8')) as {
+    findingsNotified: string[];
+  };
+  assert.deepEqual(saved.findingsNotified, [`o/r#5@${'e'.repeat(40)}`]);
+});
+
+const raw = (over: Partial<RawPr>): RawPr =>
+  ({
+    repo: 'o/r',
+    number: 5,
+    url: URL5,
+    title: 't',
+    headSha: 'f'.repeat(40),
+    updatedAt: new Date().toISOString(),
+    reviewRequestedFrom: [],
+    checks: [],
+    labels: [],
+    ...over,
+  }) as RawPr;
+
+test('PrFeed.findings: label findings at the head; dismissed and other labels are left out', async () => {
+  const prs = [
+    raw({ reviewLabel: 'findings' }),
+    raw({ number: 6, reviewLabel: 'findings', labels: ['review-dismissed'] }),
+    raw({ number: 7, reviewLabel: 'ready' }),
+  ];
+  const feed = new PrFeed({ githubUser: 'me', agentUser: 'bot', fetch: async () => prs });
+  await feed.poll();
+  assert.deepEqual(feed.findings(), [{ key: 'o/r#5', url: URL5, sha: 'f'.repeat(40) }]);
+});

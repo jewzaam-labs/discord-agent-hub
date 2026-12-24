@@ -255,6 +255,7 @@ export class PrFeed {
     log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
+  private findingsList: { key: string; url: string; sha: string }[] = [];
   private seen: Set<string>;
   private conflictLogged = new Set<string>();
   private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
@@ -305,7 +306,10 @@ export class PrFeed {
       const now = (this.o.now ?? Date.now)();
       const cards: PrCard[] = [];
       const conflicting = new Set<string>();
+      const findings: PrFeed['findingsList'] = [];
       for (const p of prs) {
+        if (p.reviewLabel === 'findings' && !p.labels?.includes(DISMISS_LABEL) && p.headSha)
+          findings.push({ key: `${p.repo}#${p.number}`, url: p.url, sha: p.headSha });
         if (p.reviewLabelConflict) {
           const k = `${p.repo}#${p.number}`;
           conflicting.add(k);
@@ -334,6 +338,7 @@ export class PrFeed {
       await this.detectMerged(prs);
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
+      this.findingsList = findings;
       const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
       if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
       else {
@@ -396,6 +401,11 @@ export class PrFeed {
 
   cards(): PrCard[] {
     return this.list;
+  }
+
+  /** PRs carrying `automated-review/findings` at their current head (not dismissed), as of the last poll. */
+  findings(): { key: string; url: string; sha: string }[] {
+    return this.findingsList;
   }
 
   announced(): string[] {

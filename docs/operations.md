@@ -216,6 +216,33 @@ Rules:
 
 - A label is per PR, a review per head commit. The review at the head (the agent marker, as before) is the source of truth: when one exists, the label is ignored and the legacy result stands. `ready` and `findings` therefore never show without that review, and a push makes every old label stale.
 - Precedence is unchanged: dismissed, owner changes requested, draft, owner approval, and a merge conflict all win over a label. Legacy running or queued statuses (`automated-review/running`, owner Queue / Start now) win over `reviewing` and `error`.
+
+  // P2: an item without stored size (old record) still opens at the owner's scale once the real size is known
+  const nosize = () => page.evaluate(() => document.querySelectorAll('#msgs a.thumb').forEach((t) => (delete t.dataset.w, delete t.dataset.h)));
+  const setMode = async (label) => {
+  await page.locator('#me').click();
+  await page.locator('#pmenu .seg').nth(1).locator('button', { hasText: label }).click();
+  await page.mouse.click(5, 300);
+  await page.waitForTimeout(700);
+  };
+  await setMode('100%');
+  await nosize();
+  v = await openViewer(page, 3);
+  check(v.read === '100%', `P2 no stored size, 100% setting ends at ${v.read}`);
+  near(v.img.w, v.nat[0] / v.dpr, 1, 'P2 no stored size, 100% draws true pixels');
+  await closeViewer(page);
+  await setMode('Last used');
+  v = await openViewer(page, 3);
+  await press(page, '+', 2);
+  const used2 = (await info(page)).read;
+  await closeViewer(page);
+  await nosize();
+  v = await openViewer(page, 3);
+  check(v.read === used2 && used2 !== '100%', `P2 no stored size, Last used ends at ${used2} (got ${v.read})`);
+  await closeViewer(page);
+  await setMode('Fit');
+
+- **Findings notice:** when a PR (not dismissed) carries `automated-review/findings` at a head commit it has no record for, the hub posts `[repo#n](url): automated review found issues at <sha7>.` with a mention in the thread that owns the PR (Main when none) and sends the same line to that thread's session as `[automated, review] ...`. Once per (PR, head sha), kept in `hub.json` (`findingsNotified`, last 500). The first successful poll with no record only records what is already there, so a restart or upgrade never replays old findings. This reads the label alone (not the review at the head), so a label that lags a push can announce the new head early.
 - A state label counts as opt-in: a PR carrying one is not shown as `manual-review` even without the workflow or the `automated-review` label.
 - Several state labels on one PR are a conflict: none is used, the legacy signals decide, and the hub logs it once per PR (`pr feed`).
 - The orchestrator does not retry an `error` head. Queue and Start now remove `automated-review/error` (a missing label is ignored; failures are logged at most once a minute per PR), which makes the cluster set `pending` on its next tick.

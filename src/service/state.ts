@@ -44,6 +44,7 @@ export interface PersistedState {
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
   groups: ThreadGroup[]; // owner's thread groups, in display order
+  findingsNotified?: string[]; // 'owner/repo#n@sha' whose automated-review findings were announced; absent = never polled (the first poll only records)
   loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
 }
 
@@ -124,6 +125,8 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
   s.todos = list<TodoItem>(raw['todos'], 'to-do(s)', goodTodo) ?? s.todos;
   if (typeof raw['lastSeq'] === 'number') s.lastSeq = raw['lastSeq'];
   if (Array.isArray(raw['announcedPrs'])) s.announcedPrs = raw['announcedPrs'].filter((x) => typeof x === 'string');
+  if (Array.isArray(raw['findingsNotified']))
+    s.findingsNotified = raw['findingsNotified'].filter((x) => typeof x === 'string');
   if (isObj(raw['prOrigin']))
     for (const [k, v] of Object.entries(raw['prOrigin'])) if (typeof v === 'string') s.prOrigin[k] = v;
   let badFinals = 0;
