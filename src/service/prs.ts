@@ -222,15 +222,30 @@ export interface RefreshResult {
   error: string | null;
 }
 
+/** The poll interval backs off exponentially while polls fail (interval * 2^failures), up to this. */
+export const MAX_BACKOFF_MS = 10 * 60_000;
+/** A repeated failure is logged at most this often (the first one and the recovery always are). */
+const FAIL_LOG_GAP_MS = 60_000;
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+
 export class PrFeed {
   lastError: string | null = null;
+  /** Consecutive failed polls (a poll that got only part of the data counts); 0 = the last poll was complete. */
+  failures = 0;
+  /** When the current run of failures began (ms); null while fine. */
+  failingSince: number | null = null;
+  /** The earliest the timer polls again while failing (backoff, or GitHub's retry-after); null while fine. */
+  nextTryAt: number | null = null;
+  private lastFailLog = 0;
   /** When the last poll that succeeded finished (ms); null before the first one. A failed poll leaves the old list and this time as they were. */
   updatedAt: number | null = null;
   private lastStart = 0;
   private running: Promise<void> | null = null;
   private refreshing: Promise<RefreshResult> | null = null;
   private o: PrOptions & {
+    /** The result may carry `errors` (parts that failed, the rest is real data) and `retryAfterMs` (rate limit): see PrFetchResult. */
     fetch: () => Promise<RawPr[]>;
+    pollIntervalMs?: number;
     now?: () => number;
     onChange?: () => void;
     /** A PR that left the open list and GitHub reports as merged (once per PR; remembered in `announced`). */
@@ -249,7 +264,10 @@ export class PrFeed {
     this.seen = new Set(o.announced ?? []);
   }
 
-  poll(): Promise<void> {
+  /** `scheduled`: the timer's poll, which waits out the failure backoff; any other caller (an action, a refresh) polls now. */
+  poll(scheduled = false): Promise<void> {
+    if (scheduled && this.nextTryAt !== null && (this.o.now ?? Date.now)() < this.nextTryAt)
+      return this.running ?? Promise.resolve();
     this.lastStart = (this.o.now ?? Date.now)();
     const p = this.pollOnce().finally(() => {
       if (this.running === p) this.running = null;
@@ -281,7 +299,7 @@ export class PrFeed {
   }
 
   private async pollOnce(): Promise<void> {
-    const before = JSON.stringify([this.list, this.lastError]);
+    const before = JSON.stringify([this.list, this.lastError, this.failures, this.nextTryAt]);
     try {
       const prs = await this.o.fetch();
       const now = (this.o.now ?? Date.now)();
@@ -316,15 +334,35 @@ export class PrFeed {
       await this.detectMerged(prs);
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
-      this.updatedAt = (this.o.now ?? Date.now)();
-      if (this.lastError) this.o.log?.info('pr feed', { detail: 'recovered' });
-      this.lastError = null;
+      const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
+      if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
+      else {
+        this.updatedAt = (this.o.now ?? Date.now)();
+        if (this.failures) this.o.log?.info('pr feed', { detail: `recovered after ${this.failures} failed poll(s)` });
+        this.lastError = null;
+        this.failures = 0;
+        this.failingSince = this.nextTryAt = null;
+      }
     } catch (e) {
-      const msg = String((e as Error).message ?? e).slice(0, 300);
-      if (msg !== this.lastError) this.o.log?.warn('pr feed', { detail: String((e as Error).stack ?? e) });
-      this.lastError = msg;
+      this.failed(String((e as Error).message ?? e), (e as { retryAfterMs?: number }).retryAfterMs);
     }
-    if (JSON.stringify([this.list, this.lastError]) !== before) this.o.onChange?.();
+    if (JSON.stringify([this.list, this.lastError, this.failures, this.nextTryAt]) !== before) this.o.onChange?.();
+  }
+
+  private failed(why: string, retryAfterMs?: number): void {
+    const now = (this.o.now ?? Date.now)();
+    const msg = why.slice(0, 300);
+    this.failures++;
+    this.failingSince ??= now;
+    this.lastError = msg;
+    const backoff = Math.min(MAX_BACKOFF_MS, (this.o.pollIntervalMs ?? 60_000) * 2 ** this.failures);
+    this.nextTryAt = now + Math.max(backoff, retryAfterMs ?? 0);
+    if (this.failures === 1 || now - this.lastFailLog >= FAIL_LOG_GAP_MS) {
+      this.lastFailLog = now;
+      this.o.log?.warn('pr feed', {
+        detail: `failed ${this.failures}x in a row since ${clock(this.failingSince)}: ${msg}; next try ${clock(this.nextTryAt)}`,
+      });
+    }
   }
 
   // A PR that was open on the last poll and is gone now: ask GitHub whether it was merged (not just closed or cut by the 30-PR limit).
@@ -368,16 +406,22 @@ export class PrFeed {
 // ---------- GitHub (GraphQL; field names checked against GitHub's public schema, octokit/graphql-schema) ----------
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/; // the logins are pasted into the query text
 
-const FIELDS = `number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt mergeable mergeStateStatus reviewDecision mergeQueueEntry { id } autoMergeRequest { enabledAt }
-  author { login } repository { nameWithOwner autoReviewWorkflow: object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }
-  reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+// Tier 1 (every poll): what the classifier needs and that changes without the PR's updatedAt moving (checks, labels, requests).
+// mergeable / mergeStateStatus are the slow fields (GitHub computes them on demand: ~3 s of a 20-PR page, measured), so they are asked apart (MERGE_FIELDS).
+// The reviews, threads and timeline (bodies, the expensive part) are tier 2, fetched per PR only when its head or updatedAt moved (DETAIL).
+const LIST_FIELDS = `id number url title isDraft labels(first: 20) { nodes { name } } headRefOid baseRefName updatedAt reviewDecision mergeQueueEntry { id } autoMergeRequest { enabledAt }
+  author { login } repository { nameWithOwner }
+  reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { nodes {
+    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt description } } } } } } }`;
+const MERGE_FIELDS = `id mergeable mergeStateStatus`;
+const DETAIL_FIELDS = `id
   timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
-  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
-    __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt description } } } } } } }
   reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
   reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
 interface GqlPr {
+  id?: string;
   number: number;
   url: string;
   title: string;
@@ -400,7 +444,7 @@ interface GqlPr {
       commit: { committedDate: string; statusCheckRollup: { contexts: { nodes: (GqlContext | null)[] } } | null };
     } | null)[];
   };
-  reviews: {
+  reviews?: {
     nodes: ({
       body: string;
       submittedAt: string | null;
@@ -409,7 +453,7 @@ interface GqlPr {
       commit: { oid: string } | null;
     } | null)[];
   };
-  reviewThreads: { nodes: ({ isResolved: boolean; comments: { nodes: ({ body: string } | null)[] } } | null)[] };
+  reviewThreads?: { nodes: ({ isResolved: boolean; comments: { nodes: ({ body: string } | null)[] } } | null)[] };
 }
 type GqlContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt: string | null }
@@ -455,20 +499,21 @@ export function toRawPr(g: GqlPr): RawPr {
       });
   }
   // Latest automated review; its findings are the "#### C0:"/"#### I1:" headers in the body plus open threads that start with one.
-  const marked = g.reviews.nodes.filter((r): r is NonNullable<typeof r> => !!r && MARKER.test(r.body) && !!r.commit);
+  const reviews = g.reviews?.nodes ?? [];
+  const marked = reviews.filter((r): r is NonNullable<typeof r> => !!r && MARKER.test(r.body) && !!r.commit);
   marked.sort((a, b) => Date.parse(a.submittedAt ?? '') - Date.parse(b.submittedAt ?? '') || 0);
   const last = marked.at(-1);
   let agentReview: RawPr['agentReview'] = null;
   if (last?.commit) {
     const inBody = last.body.split('\n').filter((l) => /^#### [CI][0-9]+:/.test(l)).length;
-    const open = g.reviewThreads.nodes.filter(
+    const open = (g.reviewThreads?.nodes ?? []).filter(
       (t) => t && !t.isResolved && FINDING.test(t.comments.nodes[0]?.body ?? ''),
     ).length;
     agentReview = { sha: last.commit.oid, findings: inBody + open, at: last.submittedAt ?? undefined };
   }
   // Latest decisive review per author (comments do not change a verdict); keep the approving ones.
-  const latest = new Map<string, NonNullable<(typeof g.reviews.nodes)[number]>>();
-  const byTime = g.reviews.nodes
+  const latest = new Map<string, NonNullable<(typeof reviews)[number]>>();
+  const byTime = reviews
     .filter(
       (r): r is NonNullable<typeof r> =>
         !!r?.author && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED'),
@@ -520,39 +565,275 @@ export function toRawPr(g: GqlPr): RawPr {
   };
 }
 
-// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners.
-// GraphQL points per hour (5000) are shared by every tool on the account and the hub polls every minute: two searches with
-// all owners OR'ed (repeated user: qualifiers), 30 PRs each and the newest 30 review threads cost 21 points (measured with
-// rateLimit(dryRun: true)), about 1300 an hour. shortcut: no paging, more than 30 matching PRs are cut; page when that happens.
-export async function ghFetch(o: {
-  githubUser: string;
-  agentUser: string;
-  owners?: string[];
+// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners (docs/operations.md, "PR feed").
+// Cost model: GitHub 502s on heavy queries and the GraphQL budget (5000 points/h) is shared, so a poll is several SMALL requests, in sequence:
+//   tier 1: one search per kind (review-requested, authored), <= PAGE PRs a page, <= MAX_PAGES pages, cheap fields only;
+//   tier 2: reviews / threads / timeline of the PRs whose head or updatedAt moved (or whose detail is older than DETAIL_TTL_MS), DETAIL_BATCH per
+//           request, at most MAX_DETAIL_REQUESTS per poll (the rest is picked up by the next poll);
+//   workflow lookup: once per repo, cached WORKFLOW_TTL_MS.
+// Every request is retried on a transient failure; progress is kept in the cache, so a failed part leaves the rest of the poll intact.
+const PAGE = 20;
+const MAX_PAGES = 2;
+const DETAIL_BATCH = 4;
+const MAX_DETAIL_REQUESTS = 6;
+const WORKFLOW_BATCH = 10;
+const MERGE_BATCH = 20;
+const MERGE_TTL_MS = 2 * 60_000; // the base can move without the PR changing: merge state is re-read this often at the latest
+const DETAIL_TTL_MS = 15 * 60_000; // resolving a thread need not move updatedAt: a PR's detail is re-read this often at the latest
+const WORKFLOW_TTL_MS = 6 * 3600_000; // shortcut: not invalidated on label/state change; a new workflow file is seen after this
+const RETRY_DELAYS_MS = [1000, 3000]; // jittered +-25%
+const REQUEST_TIMEOUT_MS = 30_000;
+const NODE_ID = /^[A-Za-z0-9_=-]+$/;
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** A failed GitHub request: transient ones are retried, a rate limit carries how long to stay away. */
+export class GhError extends Error {
+  readonly transient: boolean;
+  readonly retryAfterMs?: number;
+  constructor(message: string, transient = false, retryAfterMs?: number) {
+    super(message);
+    this.transient = transient;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+type Detail = Pick<GqlPr, 'timelineItems' | 'reviews' | 'reviewThreads'>;
+/** What survives between polls. One per feed (makePrFeed makes it); a ghFetch without one starts cold every time. */
+export interface PrFetchCache {
+  searches: Map<string, GqlPr[]>;
+  details: Map<string, { head: string; updatedAt: string; at: number; d: Detail }>;
+  merge: Map<
+    string,
+    { head: string; updatedAt: string; at: number; mergeable: RawPr['mergeable']; mergeStateStatus: string }
+  >;
+  workflows: Map<string, { at: number; has: boolean }>;
+}
+export const newPrCache = (): PrFetchCache => ({
+  searches: new Map(),
+  details: new Map(),
+  merge: new Map(),
+  workflows: new Map(),
+});
+/** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
+export type PrFetchResult = RawPr[] & { errors?: string[]; retryAfterMs?: number };
+
+interface GhOpts {
   run?: Run;
-}): Promise<RawPr[]> {
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+  now?: () => number;
+}
+const TRANSIENT =
+  /HTTP (50[234])|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EOF|socket hang up|connection reset|timed out|unexpected end/i;
+
+async function ghOnce(query: string, o: GhOpts): Promise<Record<string, any>> {
+  const r = await (o.run ?? realRun)('gh', ['api', 'graphql', '-i', '-f', `query=${query}`], {
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  });
+  if (r.timedOut) throw new GhError('gh timed out', true);
+  // -i prints the response headers first, then the body; an older gh or a stub may print the body only.
+  const m = /^HTTP\/[\d.]+ (\d{3})[^\n]*\r?\n([\s\S]*?)\r?\n\r?\n/.exec(r.stdout);
+  const status = m ? Number(m[1]) : 0;
+  const head = m?.[2] ?? '';
+  const body = m ? r.stdout.slice(m[0].length) : r.stdout;
+  const header = (n: string) => new RegExp(`^${n}:\\s*(.+)$`, 'im').exec(head)?.[1]?.trim();
+  const retry = header('retry-after');
+  const reset = header('x-ratelimit-reset');
+  const limited = (): GhError => {
+    const wait = retry ? Number(retry) * 1000 : reset ? Number(reset) * 1000 - (o.now ?? Date.now)() : 60_000;
+    return new GhError('GitHub rate limit', false, Math.min(Math.max(wait, 1000) || 60_000, 3600_000));
+  };
+  if (r.code !== 0) {
+    const line = r.stderr.trim().split('\n')[0]?.slice(0, 200) || (m ? `HTTP ${status}` : `exit ${r.code}`);
+    if (
+      status === 429 ||
+      (status === 403 && (retry || header('x-ratelimit-remaining') === '0' || /rate limit/i.test(body + line)))
+    )
+      throw limited();
+    throw new GhError(`gh failed: ${line}`, TRANSIENT.test(line) || (status >= 502 && status <= 504));
+  }
+  let json: { data?: Record<string, any> | null; errors?: { type?: string; message?: string }[] };
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new GhError('gh returned unreadable JSON', true); // truncated or empty body: a dropped connection, usually gone on a retry
+  }
+  if (json.errors?.some((e) => e.type === 'RATE_LIMITED' || /rate limit/i.test(e.message ?? ''))) throw limited();
+  if (!json.data) throw new GhError('gh returned no data', true);
+  return json.data;
+}
+
+/** One GraphQL request, retried twice (1 s, 3 s, jittered) on a transient failure. A rate limit is not retried. */
+export async function ghGraphql(query: string, o: GhOpts = {}): Promise<Record<string, any>> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ghOnce(query, o);
+    } catch (e) {
+      const d = RETRY_DELAYS_MS[attempt];
+      if (!(e instanceof GhError) || !e.transient || d === undefined) throw e;
+      const wait = d * (0.75 + 0.5 * (o.random ?? Math.random)());
+      await (o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(wait);
+    }
+  }
+}
+
+export async function ghFetch(
+  o: {
+    githubUser: string;
+    agentUser: string;
+    owners?: string[];
+    cache?: PrFetchCache;
+  } & GhOpts,
+): Promise<PrFetchResult> {
   const owners = o.owners ?? [o.githubUser, o.agentUser];
   for (const l of [o.githubUser, o.agentUser, ...owners])
     if (!LOGIN.test(l)) throw new Error('invalid login in configuration');
+  const cache = o.cache ?? newPrCache();
+  const now = (o.now ?? Date.now)();
   const users = owners.map((owner) => `user:${owner}`).join(' ');
-  const searches = [
-    `r: search(query: "is:pr is:open ${users} review-requested:${o.githubUser}", type: ISSUE, first: 30) { ...S }`,
-    `a: search(query: "is:pr is:open ${users} author:${o.agentUser}", type: ISSUE, first: 30) { ...S }`,
+  const errors: string[] = [];
+  let retryAfterMs: number | undefined;
+  const fail = (what: string, e: unknown): void => {
+    errors.push(`${what}: ${String((e as Error)?.message ?? e)}`);
+    if (e instanceof GhError && e.retryAfterMs) retryAfterMs = Math.max(retryAfterMs ?? 0, e.retryAfterMs);
+  };
+
+  // tier 1: the two searches, one after the other
+  const kinds: [string, string][] = [
+    ['review-requested', `review-requested:${o.githubUser}`],
+    ['authored', `author:${o.agentUser}`],
   ];
-  const query = `query { ${searches.join('\n')} }\nfragment S on SearchResultItemConnection { nodes { ... on PullRequest { ${FIELDS} } } }`;
-  const r = await (o.run ?? realRun)('gh', ['api', 'graphql', '-f', `query=${query}`], { timeoutMs: 60_000 });
-  if (r.timedOut) throw new Error('gh timed out');
-  if (r.code !== 0) throw new Error(`gh failed: ${r.stderr.trim().split('\n')[0]?.slice(0, 200) || `exit ${r.code}`}`);
-  let data: Record<string, { nodes: (GqlPr | null)[] }> | null;
-  try {
-    data = (JSON.parse(r.stdout) as { data: typeof data }).data;
-  } catch {
-    throw new Error('gh returned unreadable JSON');
+  let failedSearches = 0;
+  for (const [kind, q] of kinds) {
+    const found: GqlPr[] = [];
+    try {
+      let after = '';
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const data = await ghGraphql(
+          `query { s: search(query: "is:pr is:open ${users} ${q}", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
+          o,
+        );
+        found.push(...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter((g): g is GqlPr => !!g?.number));
+        const pi = data.s?.pageInfo as { hasNextPage?: boolean; endCursor?: string } | undefined;
+        if (!pi?.hasNextPage || !pi.endCursor || !NODE_ID.test(pi.endCursor)) break;
+        after = `, after: "${pi.endCursor}"`;
+      }
+      cache.searches.set(kind, found);
+    } catch (e) {
+      failedSearches++;
+      fail(`${kind} search`, e);
+    }
   }
-  if (!data) throw new Error('gh returned no data');
-  const byKey = new Map<string, RawPr>();
-  for (const conn of Object.values(data))
-    for (const g of conn.nodes) if (g?.number) byKey.set(`${g.repository.nameWithOwner}#${g.number}`, toRawPr(g));
-  return [...byKey.values()];
+  if (failedSearches === kinds.length) {
+    const e = new GhError(errors[0] ?? 'gh failed', true, retryAfterMs);
+    throw e;
+  }
+  const open = new Map<string, GqlPr>();
+  for (const list of cache.searches.values())
+    for (const g of list) open.set(g.id ?? `${g.repository.nameWithOwner}#${g.number}`, g);
+
+  // the repo's workflow file: once per repo and TTL
+  const repos = [...new Set([...open.values()].map((g) => g.repository.nameWithOwner))].filter((r) => REPO.test(r));
+  const need = repos.filter(
+    (r) => !cache.workflows.has(r) || now - (cache.workflows.get(r)?.at ?? 0) > WORKFLOW_TTL_MS,
+  );
+  for (let i = 0; i < need.length; i += WORKFLOW_BATCH) {
+    const part = need.slice(i, i + WORKFLOW_BATCH);
+    const body = part
+      .map((r, j) => {
+        const [owner, name] = r.split('/');
+        return `w${j}: repository(owner: "${owner}", name: "${name}") { object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }`;
+      })
+      .join('\n');
+    try {
+      const data = await ghGraphql(`query { ${body} }`, o);
+      part.forEach((r, j) => cache.workflows.set(r, { at: now, has: !!data[`w${j}`]?.object }));
+    } catch (e) {
+      fail('workflow lookup', e);
+      break;
+    }
+  }
+
+  // merge state, apart from the list (slow field); each PR's last good value is kept when a request fails
+  const mergeStale = [...open.entries()].filter(([id, g]) => {
+    const m = cache.merge.get(id);
+    return !m || m.head !== g.headRefOid || m.updatedAt !== g.updatedAt || now - m.at > MERGE_TTL_MS;
+  });
+  for (let i = 0; i < mergeStale.length; i += MERGE_BATCH) {
+    const part = mergeStale.slice(i, i + MERGE_BATCH).filter(([id]) => NODE_ID.test(id));
+    if (!part.length) continue;
+    try {
+      const data = await ghGraphql(
+        `query { nodes(ids: [${part.map(([id]) => `"${id}"`).join(', ')}]) { ... on PullRequest { ${MERGE_FIELDS} } } }`,
+        o,
+      );
+      for (const m of (data.nodes ?? []) as ({
+        id: string;
+        mergeable: RawPr['mergeable'];
+        mergeStateStatus: string;
+      } | null)[]) {
+        const g = m && open.get(m.id);
+        if (m && g)
+          cache.merge.set(m.id, {
+            head: g.headRefOid,
+            updatedAt: g.updatedAt,
+            at: now,
+            mergeable: m.mergeable,
+            mergeStateStatus: m.mergeStateStatus,
+          });
+      }
+    } catch (e) {
+      fail('merge state', e);
+      break;
+    }
+  }
+
+  // tier 2: detail of the PRs that changed
+  const stale = [...open.entries()].filter(([id, g]) => {
+    const d = cache.details.get(id);
+    return !d || d.head !== g.headRefOid || d.updatedAt !== g.updatedAt || now - d.at > DETAIL_TTL_MS;
+  });
+  for (let i = 0, n = 0; i < stale.length && n < MAX_DETAIL_REQUESTS; i += DETAIL_BATCH, n++) {
+    const part = stale.slice(i, i + DETAIL_BATCH).filter(([id]) => NODE_ID.test(id));
+    if (!part.length) continue;
+    try {
+      const data = await ghGraphql(
+        `query { nodes(ids: [${part.map(([id]) => `"${id}"`).join(', ')}]) { ... on PullRequest { ${DETAIL_FIELDS} } } }`,
+        o,
+      );
+      for (const d of (data.nodes ?? []) as (({ id: string } & Detail) | null)[]) {
+        const g = d && open.get(d.id);
+        if (d && g) cache.details.set(d.id, { head: g.headRefOid, updatedAt: g.updatedAt, at: now, d });
+      }
+    } catch (e) {
+      fail('review detail', e);
+      break;
+    }
+  }
+  if (stale.length > MAX_DETAIL_REQUESTS * DETAIL_BATCH && !errors.length)
+    errors.push('review detail: more PRs changed than one poll reads, the rest follows');
+
+  // merged / closed PRs drop out of the caches at once
+  for (const m of [cache.details, cache.merge]) for (const id of m.keys()) if (!open.has(id)) m.delete(id);
+  const out: PrFetchResult = [];
+  for (const [id, g] of open) {
+    const d = cache.details.get(id);
+    if (!d) continue; // never read yet (its detail failed): shown from the next poll that gets it
+    const wf = cache.workflows.get(g.repository.nameWithOwner);
+    const mg = cache.merge.get(id);
+    out.push(
+      toRawPr({
+        ...g,
+        mergeable: mg?.mergeable ?? 'UNKNOWN',
+        mergeStateStatus: mg?.mergeStateStatus ?? 'UNKNOWN',
+        ...d.d,
+        repository: { ...g.repository, ...(wf ? { autoReviewWorkflow: wf.has ? { __typename: 'Blob' } : null } : {}) },
+      }),
+    );
+  }
+  if (errors.length) out.errors = errors;
+  if (retryAfterMs) out.retryAfterMs = retryAfterMs;
+  return out;
 }
 
 /** Whether GitHub says this PR is merged (one GraphQL point; only asked for a PR that just left the open list). */

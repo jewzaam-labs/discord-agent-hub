@@ -590,7 +590,7 @@ export class Hub implements HubApi {
       await this.safe('inject', () => this.pollInject());
     });
     this.every(60_000, async () => {
-      await this.pollPrs();
+      await this.pollPrs(true);
       await this.checkDrop();
       if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
       this.publish(); // quota and countdowns change without any event
@@ -606,7 +606,7 @@ export class Hub implements HubApi {
         () => this.runAuthCheck(),
       );
     }
-    this.track(this.pollPrs());
+    this.track(this.pollPrs(true));
     this.track(this.checkDrop());
     this.track(this.pollInject());
     this.publish();
@@ -1421,6 +1421,9 @@ export class Hub implements HubApi {
       todos: this.todos.recent(),
       prsUpdatedAt: this.prFeed?.updatedAt ?? null,
       prsError: this.prFeed?.lastError ?? null,
+      prsFailures: this.prFeed?.failures ?? 0,
+      prsFailingSince: this.prFeed?.failingSince ?? null,
+      prsNextTryAt: this.prFeed?.nextTryAt ?? null,
       prs: (this.prFeed?.cards() ?? []).map((c) => {
         const m = this.live(this.store.state.prOrigin[c.key] ?? '');
         return m ? { ...c, threadId: m.id, threadName: m.name } : c;
@@ -2687,9 +2690,9 @@ export class Hub implements HubApi {
   }
 
   // ---------- PR feed ----------
-  private async pollPrs(): Promise<void> {
+  private async pollPrs(scheduled = false): Promise<void> {
     if (!this.prFeed) return;
-    await this.safe('pr poll', () => this.prFeed!.poll());
+    await this.safe('pr poll', () => this.prFeed!.poll(scheduled));
     this.afterPoll();
   }
 

@@ -816,6 +816,16 @@ button:disabled {
   border-color: #3a4254;
   color: inherit;
 }
+/* the PR feed is failing or stale (prProblem in board.js): muted red, owner's variant B; the tooltip says why */
+#top .rfb.bad {
+  color: #d9726b;
+  border-color: rgba(217, 114, 107, 0.35);
+  background: linear-gradient(rgba(217, 114, 107, 0.08), rgba(217, 114, 107, 0.08)), #181c24;
+}
+#top .rfb.bad:hover:not(:disabled) {
+  color: #d9726b;
+  border-color: rgba(217, 114, 107, 0.6);
+}
 #top .rfb:disabled {
   cursor: default;
 }
@@ -1519,6 +1529,20 @@ button:disabled {
     margin-bottom: 4px;
     border-radius: 7px;
     background: #1c2535;
+  }
+  /* the PR feed is failing: the entry is muted red and says why on a second line (no hover on a phone) */
+  #pmenu .pent.bad {
+    flex-wrap: wrap;
+    color: #d9726b;
+    padding-bottom: 8px;
+  }
+  #pmenu .pent .why {
+    flex-basis: 100%;
+    text-align: left;
+    font-size: 12px;
+    line-height: 1.35;
+    font-weight: 400;
+    padding-top: 2px;
   }
   #top .pop.sheet {
     position: fixed;
