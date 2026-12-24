@@ -2725,13 +2725,24 @@ export class Hub implements HubApi {
     const first = st.findingsNotified === undefined;
     const done = new Set(st.findingsNotified ?? []);
     const fresh = feed.findings().filter((f) => !done.has(`${f.key}@${f.sha}`));
-    st.findingsNotified = [...done, ...fresh.map((f) => `${f.key}@${f.sha}`)].slice(-500);
-    this.store.save();
-    if (first) return;
+    const record = (fs: { key: string; sha: string }[]) => {
+      for (const f of fs) done.add(`${f.key}@${f.sha}`);
+      st.findingsNotified = [...done].slice(-500);
+      this.store.save();
+    };
+    if (first) return record(fresh); // nothing is announced for what was already there
     for (const f of fresh) {
       const text = `[${f.key}](${f.url}): automated review found issues at ${f.sha.slice(0, 7)}.`;
       const owner = this.live(st.prOrigin[f.key] ?? '');
-      await this.notify(owner ? owner.id : 'main', text, true);
+      const target = owner ? owner.id : 'main';
+      try {
+        await this.chat.say(target, { text, mention: true });
+      } catch (e) {
+        this.logOnce('findings notice', full(e), f.key);
+        continue; // not recorded: the next poll retries
+      }
+      this.addChat({ threadId: target, role: 'system', text });
+      record([f]);
       if (owner)
         await this.safe('findings notice', () =>
           this.toSession(owner, `[automated, review] ${text}`, { raw: true, typing: true }),

@@ -148,3 +148,19 @@ test('findings: a stale label (no review at the new head) is not announced or re
   await poll();
   assert.equal(notices(h).length, 1, 'same head: not again');
 });
+
+test('findings: a failed send is not recorded; the next poll retries and records once', async (t) => {
+  const { h, poll } = await setup(t, []);
+  h.chat.failSay = new Error('discord down');
+  await poll([f('9'.repeat(40))]);
+  assert.equal(notices(h).length, 0);
+  const rec = () =>
+    (JSON.parse(fs.readFileSync(`${h.settings.stateDir}/hub.json`, 'utf8')) as { findingsNotified: string[] })
+      .findingsNotified;
+  await poll([f('9'.repeat(40))]);
+  assert.equal(notices(h).length, 1, 'retried');
+  await poll([f('9'.repeat(40))]);
+  assert.equal(notices(h).length, 1, 'then once');
+  await h.hub.stop();
+  assert.deepEqual(rec(), [`o/r#5@${'9'.repeat(40)}`]);
+});
