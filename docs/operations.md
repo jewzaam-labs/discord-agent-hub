@@ -190,6 +190,23 @@ The hub posts to the Main thread in these cases. The patterns for session errors
 
 Fix, on the laptop: 1. start a `claude` session in a terminal; 2. run `/login` and choose the subscription; 3. copy the login URL to your own machine and sign in there; 4. paste the code it gives you back into the console. Never post the code anywhere. A one-year token (`claude setup-token`) exists but is not set up: it cannot read usage data, which the quota chip needs.
 
+## Notices the hub sends
+
+From the PR feed (one poll per minute, no extra request per PR), each once, to the session of the thread that opened the PR (`prOrigin`) as `[automated, ...]` raw input. Only PRs the hub tracks (the owner follows them), never a dismissed one. This replaces `pr-review-notify.ps1` on the laptop; switch that task off.
+
+| Notice                                 | Fires                                                                                                                     | Key (once per)           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Automated review found issues          | label `findings` and a review at the head; Discord post plus the session                                                  | PR and head              |
+| Automated review failed                | label `error` with the error status at the head; Discord post plus the session                                            | PR and head              |
+| Draft, no reviewer, idle 15 min to 3 h | the session is told to mark it ready and request the owner                                                                | PR and head              |
+| Draft, no reviewer, idle 3 h or more   | the session and a post with a mention in the owning thread (Main when unknown)                                            | PR and head              |
+| Merge conflict                         | session                                                                                                                   | PR, head and base commit |
+| Behind the base, not conflicting       | session; not when the base branch has a merge queue (looked up once per repo and branch, cached 6 h; unknown = no notice) | PR and head              |
+| Failing CI at the head                 | a check or status that failed, timed out or failed to start; `automated-review*` is ignored; session                      | PR and head              |
+| The owner requested changes            | session, with the review link                                                                                             | review id                |
+
+A session notice is recorded only after the send worked and a PR with no live session is retried on later polls; a failed Discord post is retried too. The dedupe keys are persisted (`findingsNotified`, `errorNotified`, `healthNotified` in `hub.json`, 500 each). A list that is absent in `hub.json` (first start after an update) only records what matches now, so old conflicts are not announced. Names from GitHub (checks, branches) are sanitised and capped.
+
 ## Inject folder (notices from local automation)
 
 Machine tools outside the hub (the PR notifier) deliver a notice to a thread by writing `<stateDir>/inject/<id>.json` (write `<id>.json.tmp`, then rename; `.tmp` files are ignored): `{"threadId": "<thread id>", "text": "<1-8000 chars>", "from": "<short name>", "forUser": false}`. Write only while `<stateDir>/inject-ready` exists; the hub creates it at start and removes it at stop. Files are read at start and every 30 s, then deleted (also when invalid, unknown thread or closed thread; a warning without the text is logged). Default: the text goes to the session as raw input prefixed `[automated, <from>] ` and shows as an `inject` chat entry. `forUser: true`: the text is posted in the thread with a mention and shown as a `system` chat entry; the session does not see it.

@@ -2714,6 +2714,7 @@ export class Hub implements HubApi {
   private afterPoll(): void {
     this.store.state.announcedPrs = this.prFeed!.announced();
     this.track(this.safe('findings notice', () => this.findingsNotices()));
+    this.track(this.safe('health notice', () => this.healthNotices()));
     this.store.save();
     this.publish();
   }
@@ -2726,6 +2727,9 @@ export class Hub implements HubApi {
       'findingsNotified',
       feed.findings(),
       (f) => `automated review found issues at ${f.sha.slice(0, 7)}.`,
+      (f) =>
+        `Review of ${f.url} at ${f.sha.slice(0, 7)} found issues:${f.review ? ` ${f.review}` : ''}
+fix critical and important findings`,
     );
     if (feed.errors)
       await this.reviewNotices(
@@ -2738,8 +2742,9 @@ export class Hub implements HubApi {
   /** The reason (external status text) goes to the owner's Discord post only, sanitised and quoted; the session gets hub text alone. */
   private async reviewNotices(
     field: 'findingsNotified' | 'errorNotified',
-    list: { key: string; url: string; sha: string; why?: string }[],
+    list: { key: string; url: string; sha: string; why?: string; review?: string }[],
     what: (f: { sha: string }) => string,
+    session?: (f: { url: string; sha: string; review?: string }) => string,
   ): Promise<void> {
     const st = this.store.state;
     const first = st[field] === undefined;
@@ -2767,8 +2772,58 @@ export class Hub implements HubApi {
       record([f]);
       if (owner)
         await this.safe('findings notice', () =>
-          this.toSession(owner, `[automated, review] ${base}`, { raw: true, typing: true }),
+          this.toSession(owner, `[automated, review] ${session ? session(f) : base}`, { raw: true, typing: true }),
         );
+    }
+  }
+
+  /**
+   * PR health notices (conflict, behind, CI, draft left alone, changes requested; src/service/health.ts), once per key to the session of the
+   * owning thread. A notice with `user` also posts to that thread (Main when unknown). Recorded after the send went through; a PR whose session
+   * is not live is retried on later polls. The first poll with no record only records, so a deploy does not flood threads with old state.
+   */
+  private async healthNotices(): Promise<void> {
+    const feed = this.prFeed;
+    if (!feed?.health || feed.updatedAt === null) return;
+    const st = this.store.state;
+    const first = st.healthNotified === undefined;
+    const done = new Set(st.healthNotified ?? []);
+    const record = (k: string) => {
+      done.add(k);
+      st.healthNotified = [...done].slice(-500);
+      this.store.save();
+    };
+    for (const n of feed.health()) {
+      if (done.has(n.key)) continue;
+      if (first) {
+        done.add(n.key);
+        continue;
+      }
+      const owner = this.live(st.prOrigin[n.pr] ?? '');
+      if (n.user) {
+        const target = owner ? owner.id : 'main';
+        try {
+          await this.chat.say(target, { text: n.user, mention: true });
+        } catch (e) {
+          this.logOnce('health notice', full(e), n.key);
+          continue;
+        }
+        this.addChat({ threadId: target, role: 'system', text: n.user });
+      } else if (!owner) continue; // nobody to tell yet
+      if (owner) {
+        try {
+          await this.toSession(owner, `[automated, pr] ${n.session}`, { raw: true, typing: true });
+          this.addChat({ threadId: owner.id, role: 'inject', text: n.session });
+        } catch (e) {
+          this.logOnce('health notice', full(e), n.key);
+          if (!n.user) continue; // the session is the only recipient: retried
+        }
+      }
+      record(n.key);
+    }
+    if (first) {
+      st.healthNotified = [...done].slice(-500);
+      this.store.save();
     }
   }
 
