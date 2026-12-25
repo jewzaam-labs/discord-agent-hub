@@ -1,7 +1,16 @@
 import { recordingLogger } from '../testkit/recording-logger.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyPr, PrFeed, ghFetch, toRawPr, newPrCache, ghGraphql, GhError } from '../src/service/prs.ts';
+import {
+  classifyPr,
+  PrFeed,
+  ghFetch,
+  toRawPr,
+  newPrCache,
+  ghGraphql,
+  GhError,
+  ghIsMerged,
+} from '../src/service/prs.ts';
 import type { RawPr, PrOptions } from '../src/service/prs.ts';
 import type { Run } from '../src/service/review.ts';
 
@@ -268,6 +277,28 @@ test('PrFeed: a PR that leaves the open list and is merged is announced once', a
   assert.deepEqual(f.announced(), ['merged:jewzaam-labs/hub#7']);
 });
 
+test('PrFeed: a PR whose repo got archived leaves the search, is still OPEN on lookup, and is dropped without a merged notice', async () => {
+  const got: string[] = [];
+  let cur: RawPr[] = [pr({})];
+  const run = (async () => ({ code: 0, stdout: 'OPEN\n', stderr: '', timedOut: false })) as unknown as Parameters<
+    typeof ghIsMerged
+  >[1];
+  const f = new PrFeed({
+    ...O,
+    fetch: async () => cur,
+    now: () => NOW,
+    isMerged: (p) => ghIsMerged(p, run),
+    onMerged: (p) => got.push(p.url),
+  });
+  await f.poll();
+  cur = [];
+  await f.poll();
+  await f.poll();
+  assert.deepEqual(got, []);
+  assert.equal(f.cards().length, 0);
+  assert.deepEqual(f.announced(), []);
+});
+
 test('PrFeed: a closed (not merged) PR, a failed merge check and an already announced merge are not announced', async () => {
   const got: number[] = [];
   const logs: string[] = [];
@@ -521,6 +552,7 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
       assert.ok(!q.includes(heavy), heavy);
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 50')));
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('sort:updated-desc')));
+  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('archived:false')));
   // second poll, nothing moved: only the two searches
   gh.calls.length = 0;
   await go();
