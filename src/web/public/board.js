@@ -3,6 +3,7 @@ import {
   fmtCountdown,
   fmtAgo,
   foldApproved,
+  canDismiss,
   hideQueuedReady,
   modelLine,
   prsByThread,
@@ -582,8 +583,8 @@ function prPop(cards, title) {
               : '';
     const acts = h('div', 'pact');
     if (run) acts.append(prAction(c, run));
-    // only a PR the automatic review will never take (manual-review) can be dismissed; reviewable PRs stay until merged or closed
-    if (c.tag === 'manual-review') acts.append(prAction(c, 'dismiss'));
+    // reviewing: Cancel already dismisses, so no second button (canDismiss in format.js is the one rule)
+    if (canDismiss(c)) acts.append(prAction(c, 'dismiss'));
     a.append(acts);
     a.append(body);
     p.append(a);

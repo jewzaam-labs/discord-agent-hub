@@ -6,6 +6,7 @@ import {
   prsByThread,
   ofThread,
   foldApproved,
+  canDismiss,
   hideQueuedReady,
   quotaBar,
   splitAnswer,
@@ -125,5 +126,14 @@ test('hideQueuedReady: a queued Ready PR is dropped, other states and unqueued R
   assert.deepEqual(
     out.map((x) => x.key),
     ['a#2', 'a#3'],
+  );
+});
+
+test('canDismiss: editing, pending and manual-review yes; reviewing (Cancel does it), ready, approved, dismissed no', () => {
+  const y = (state: string, tag = '') => canDismiss({ state, tag });
+  assert.deepEqual([y('editing'), y('pending'), y('ready', 'manual-review')], [true, true, true]);
+  assert.deepEqual(
+    [y('reviewing'), y('ready', 'ready to merge'), y('approved'), y('dismissed')],
+    [false, false, false, false],
   );
 });
