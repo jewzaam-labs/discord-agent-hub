@@ -2484,16 +2484,32 @@ export class Hub implements HubApi {
       dismissed: 'Dismissed',
     };
     const out: string[] = [];
+    let len = 0;
+    let more = 0;
+    // Discord cuts a message at 2000 characters: stop under it and say how many are left
+    const LIMIT = 1700;
     for (const st of Object.keys(titles) as PrCard['state'][]) {
       const g = cards.filter((c) => c.state === st);
       if (!g.length) continue;
-      out.push(
-        ...(out.length ? [''] : []),
-        `**${titles[st]}** (${g.length})`,
-        ...g.map((c) => `- [${c.repo}#${c.number}](<${c.url}>) ${plain(safeText(c.title, 100), 100)} (${c.tag})`),
-      );
+      const head = [...(out.length ? [''] : []), `**${titles[st]}** (${g.length})`];
+      if (more || len + head.join('\n').length > LIMIT) {
+        more += g.length;
+        continue;
+      }
+      out.push(...head);
+      len += head.join('\n').length + 1;
+      for (const c of g) {
+        const line = `- [${c.repo}#${c.number}](<${c.url}>) ${plain(safeText(c.title, 100), 100)} (${c.tag})`;
+        if (more || len + line.length + 1 > LIMIT) more++;
+        else {
+          out.push(line);
+          len += line.length + 1;
+        }
+      }
     }
+    if (more) out.push(`+${more} more (see the board)`);
     if (!out.length) out.push('No pull requests need attention.');
+    if (this.prFeed.incomplete) out.push('', '(list incomplete: more open PRs than the feed reads)');
     if (this.prFeed.lastError) out.push('', `(PR data may be stale: ${safeText(this.prFeed.lastError, 120)})`);
     return out.join('\n');
   }
