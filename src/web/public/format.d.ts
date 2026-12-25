@@ -17,3 +17,4 @@ export function hideQueuedReady<T extends { state: string; queued?: boolean }>(c
 export function foldApproved<T extends { state: string; tag: string; tone: string }>(cards: T[]): T[];
 export function fmtMb(bytes: number): string;
 export function recExt(mime: string): string;
+export function canDismiss(c: { state: string; tag?: string }): boolean;

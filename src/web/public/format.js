@@ -85,6 +85,11 @@ export function foldApproved(cards) {
   );
 }
 
+/** Whether a PR card gets a Dismiss action: editing, pending and manual-review cards. Not dismissed, ready or approved (folded to ready); reviewing has Cancel, which already dismisses. */
+export function canDismiss(c) {
+  return c.state === 'editing' || c.state === 'pending' || c.tag === 'manual-review';
+}
+
 export const fmtMb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';
 /** File extension for a recording's mime type. */
 export function recExt(mime) {
