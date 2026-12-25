@@ -1229,3 +1229,17 @@ test('ghFetch: the page bound sets `truncated` (not an error) and the feed flags
   assert.equal(feed.failures, 0);
   assert.ok(warns.some((w) => /incomplete/.test(w)));
 });
+
+test('ghFetch: `truncated` stays with the cached list when that search fails, and clears when it completes under the bound', async () => {
+  const big = pagedGh(50 * 21 + 1);
+  const small = pagedGh(10);
+  const down = pagedGh(10, () => true);
+  const cache = newPrCache();
+  const poll = (gh: { run: Run }) => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
+  assert.equal((await poll(big)).truncated, true);
+  const out2 = await poll(down);
+  assert.equal(cache.searches.get('authored')?.length, 50 * 20, 'the capped list is reused');
+  assert.equal(out2.truncated, true, 'still flagged');
+  assert.match(out2.errors?.join(';') ?? '', /authored search/);
+  assert.equal((await poll(small)).truncated, undefined);
+});
