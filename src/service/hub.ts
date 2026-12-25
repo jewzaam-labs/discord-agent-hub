@@ -2481,7 +2481,7 @@ export class Hub implements HubApi {
       reviewing: 'Reviewing',
       editing: 'Editing (sent back)',
       approved: 'Approved',
-      dismissed: 'Dismissed',
+      dismissed: 'Manual (dismissed, or no automatic review)',
     };
     const out: string[] = [];
     let len = 0;

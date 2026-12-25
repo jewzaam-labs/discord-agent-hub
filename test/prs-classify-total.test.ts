@@ -35,7 +35,7 @@ test('totality: a PR is in a chip, or in the legitimate NONE set only', () => {
           c.draft === '0' &&
           c.approvedHead === '0' &&
           !asked &&
-          ((c.workflow === '0' && c.autoLabel === '0' && c.label === 'none') || c.review === 'clean'));
+          ((c.autoOwner === '0' && c.autoLabel === '0' && c.label === 'none') || c.review === 'clean'));
       assert.ok(legit, JSON.stringify(c));
     } else assert.ok(STATES.has(r.split('|')[0] ?? ''), r);
   });
@@ -52,13 +52,13 @@ test('a label with a review at the head changes nothing; without one only error 
   configs.forEach((c, i) => {
     const base = without.get(keys[i] ?? '');
     if (c.label === 'none' || base === undefined || base === 'NONE') return;
-    const optedIn = c.workflow === '1' || c.autoLabel === '1';
+    const optedIn = c.autoOwner === '1' || c.autoLabel === '1';
     const speaks = c.review === 'none' && ['error', 'reviewing'].includes(c.label);
     if (optedIn && !speaks) assert.equal(real[i], base, JSON.stringify(c));
   });
 });
 
-test('precedence: dismissed > changes requested > draft > approved > no opt-in > conflict > review', () => {
+test('precedence: dismissed > changes requested > draft > approved > not covered > conflict > review', () => {
   const all: Cfg = Object.fromEntries(
     ['dismissed', 'changesReq', 'draft', 'approvedHead', 'conflict'].map((k) => [k, '1']),
   ) as unknown as Cfg;
@@ -66,7 +66,7 @@ test('precedence: dismissed > changes requested > draft > approved > no opt-in >
     ...all,
     requested: '0',
     everReq: '1',
-    workflow: '1',
+    autoOwner: '1',
     autoLabel: '0',
     label: 'ready',
     review: 'clean',
@@ -97,7 +97,7 @@ test('owner question: reviewing label with a review at the head', () => {
     approvedHead: '0',
     requested: '1',
     everReq: '1',
-    workflow: '1',
+    autoOwner: '1',
     autoLabel: '0',
     label: 'reviewing',
     review: 'clean',

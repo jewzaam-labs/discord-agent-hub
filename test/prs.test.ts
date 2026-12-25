@@ -514,10 +514,7 @@ function fakeGh(
             timelineItems: { nodes: [{ requestedReviewer: { login: 'jewzaam' } }] },
           })),
       };
-    else
-      data = Object.fromEntries(
-        [...q.matchAll(/(w\d+): repository/g)].map((m) => [m[1]!, { object: { __typename: 'Blob' } }]),
-      );
+    else throw new Error(`unexpected query: ${q}`);
     return { code: 0, stdout: JSON.stringify({ data }), stderr: '', timedOut: false };
   };
   return { run, calls };
@@ -536,19 +533,11 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   const kinds = (n: number) =>
     gh.calls
       .slice(n)
-      .map((q) =>
-        q.includes('search(')
-          ? 'search'
-          : q.includes('mergeStateStatus')
-            ? 'merge'
-            : q.includes('reviews(last')
-              ? 'detail'
-              : 'workflow',
-      );
-  assert.deepEqual(kinds(0), ['search', 'search', 'workflow', 'merge', 'detail']);
+      .map((q) => (q.includes('search(') ? 'search' : q.includes('mergeStateStatus') ? 'merge' : 'detail'));
+  assert.deepEqual(kinds(0), ['search', 'search', 'merge', 'detail']);
   // no search query asks for a heavy field; searches are separate requests of at most 20
   for (const q of gh.calls.filter((c) => c.includes('search(')))
-    for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable', 'autoReviewWorkflow'])
+    for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable'])
       assert.ok(!q.includes(heavy), heavy);
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 50')));
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('sort:updated-desc')));
@@ -583,10 +572,7 @@ test('ghFetch: tiered result classifies exactly like the one-query shape (toRawP
   ];
   const out = await ghFetch({ ...U, run: fakeGh(() => variants).run, ...fast, now: () => NOW });
   for (const v of variants) {
-    const want = toRawPr({
-      ...v,
-      repository: { nameWithOwner: 'jewzaam-labs/hub', autoReviewWorkflow: { __typename: 'Blob' } },
-    } as never);
+    const want = toRawPr({ ...v, repository: { nameWithOwner: 'jewzaam-labs/hub' } } as never);
     const got = out.find((p) => p.number === v.number)!;
     // everRequestedFrom comes from the timeline, which the fake serves apart: compare it separately
     const { everRequestedFrom: _a, ...w } = want;
@@ -942,20 +928,33 @@ test('review failure vs an existing review: shown only when newer than the revie
   assert.equal(classifyPr({ ...failedAt(5), agentReview: null }, NOW, O)?.tag, 'review failed');
 });
 
-test('classifyPr: no workflow and no label = manual-review, in Ready for the owner; the label or the workflow makes it automatic', () => {
-  const manual = classifyPr(pr({ autoReview: false, agentReview: null }), NOW, O);
-  assert.deepEqual([manual?.state, manual?.tag, manual?.tone], ['ready', 'manual-review', 'r']);
+const other = { repo: 'someone/hub', agentReview: null }; // an owner outside autoReviewOwners
+
+test('classifyPr: an auto-review owner (jewzaam-labs) is always covered: no label yet = Pending queued, never manual-review', () => {
+  const p = classifyPr(pr({ agentReview: null, labels: [] }), NOW, O);
+  assert.deepEqual([p?.state, p?.tag], ['pending', 'queued']);
   assert.equal(
-    classifyPr(pr({ autoReview: false, agentReview: null, reviewRequestedFrom: [], author: 'x' }), NOW, O),
-    null,
-    'not for the owner',
+    classifyPr(pr({ agentReview: null, repo: 'JewZaam-Labs/hub' }), NOW, O)?.tag,
+    'queued',
+    'case-insensitive',
   );
+});
+
+test('classifyPr: any other owner without a state label (or the legacy label) = manual-review: the Manual bucket (tag no auto review), not Ready', () => {
+  const manual = classifyPr(pr(other), NOW, O);
+  assert.deepEqual([manual?.state, manual?.tag, manual?.tone], ['dismissed', 'no auto review', 'r']);
+  assert.equal(classifyPr(pr({ ...other, reviewRequestedFrom: [], author: 'x' }), NOW, O), null, 'not for the owner');
+  assert.equal(classifyPr(pr({ ...other, labels: ['automated-review'] }), NOW, O)?.state, 'pending');
   assert.equal(
-    classifyPr(pr({ autoReview: false, labels: ['automated-review'], agentReview: null }), NOW, O)?.state,
-    'pending',
+    classifyPr(pr({ ...other, labels: ['automated-review/pending'], reviewLabel: 'pending' }), NOW, O)?.tag,
+    'queued',
   );
-  assert.equal(classifyPr(pr({ autoReview: true, agentReview: null }), NOW, O)?.state, 'pending');
-  assert.equal(classifyPr(pr({ agentReview: null }), NOW, O)?.state, 'pending', 'unknown counts as automatic');
+});
+
+test('classifyPr: autoReviewOwners replaces the default list', () => {
+  const cfg = { ...O, autoReviewOwners: ['Someone'] };
+  assert.equal(classifyPr(pr(other), NOW, cfg)?.tag, 'queued');
+  assert.equal(classifyPr(pr({ agentReview: null }), NOW, cfg)?.tag, 'no auto review');
 });
 
 test('classifyPr: the owner asking for changes puts the PR in Editing even if he was never a requested reviewer', () => {
@@ -1137,8 +1136,8 @@ test('state label precedence: draft, dismissed, approved, changes requested, con
 });
 
 test('a state label opts a PR in to the review lists like the automated-review label', () => {
-  const plain = { ...noRev, autoReview: false };
-  assert.equal(classifyPr(pr(plain), NOW, O)?.tag, 'manual-review');
+  const plain = { ...noRev, repo: 'someone/hub' };
+  assert.equal(classifyPr(pr(plain), NOW, O)?.tag, 'no auto review');
   assert.equal(lab('reviewing', plain)?.state, 'reviewing');
 });
 
@@ -1325,4 +1324,11 @@ test('PrFeed: a vanished PR GitHub reports CLOSED is announced as closed once; m
   cur = [];
   await g.poll();
   assert.deepEqual([merged, closed], [[7], [7]]);
+});
+
+test('classifyPr: Manual bucket holds review-dismissed (tag dismissed, restorable) and manual-review (tag no auto review), neither in Ready', () => {
+  const man = classifyPr(pr({ repo: 'someone/hub', agentReview: null }), NOW, O);
+  const dis = classifyPr(pr({ labels: ['review-dismissed'] }), NOW, O);
+  assert.deepEqual([man?.state, man?.tag], ['dismissed', 'no auto review']);
+  assert.deepEqual([dis?.state, dis?.tag], ['dismissed', 'dismissed']);
 });

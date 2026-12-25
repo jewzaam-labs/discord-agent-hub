@@ -364,6 +364,7 @@ export interface HubSettings {
   githubUser?: string; // whose review requests drive the PR chips
   agentUser?: string; // the account that authors agent PRs
   prOwners: string[]; // users/orgs searched for PRs (default: githubUser and agentUser)
+  autoReviewOwners: string[]; // repository owners whose PRs the automatic review always covers (default: jewzaam-labs)
   // External locations (config.ts fills the defaults; each is checked when the command that needs it runs)
   reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
   memoryScript?: string; // memory.ps1 named in the !dump prompt

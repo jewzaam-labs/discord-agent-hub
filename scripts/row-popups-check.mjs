@@ -57,7 +57,7 @@ const card = (threadId, state, tag, tone, title) => {
 };
 const cards = [
   ...[1, 2, 3, 4, 5].map((i) => card(A, 'ready', 'automated-review', 'g', `fix(web): thread A ready PR ${i}`)),
-  card(A, 'ready', 'manual-review', 'y', 'feat: thread A PR the review skips'),
+  card(A, 'dismissed', 'no auto review', 'y', 'feat: thread A PR the review skips'),
   card(A, 'editing', 'changes requested', 'y', 'refactor: thread A editing'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 1'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 2'),
@@ -119,7 +119,7 @@ for (const [vn, viewport, opts] of VIEWS.filter((v) => !process.env.VIEW || v[0]
 
   const before = await sel();
   const cases = [
-    ['ready', A, 6, 'Ready'],
+    ['ready', A, 5, 'Ready'],
     ['editing', A, 1, 'Editing'],
     ['ready', B, 2, 'Ready'],
     ['pending', B, 2, 'Pending'],
@@ -188,16 +188,26 @@ for (const [vn, viewport, opts] of VIEWS.filter((v) => !process.env.VIEW || v[0]
     .catch(() => fail(`${vn} popup did not pick up a feed update (${'pc'})`));
   await page.keyboard.press('Escape');
 
-  // card action: Queue on the manual-review PR of A turns into a note in place
-  await click(chip('ready', A));
-  await pop.waitFor({ state: 'visible' });
-  await click(pop.locator('.pc', { hasText: 'the review skips' }).locator('.rs'));
-  await pop
-    .locator('.pc', { hasText: 'the review skips' })
-    .locator('.note')
-    .waitFor({ timeout: 5000 })
-    .catch(() => fail(`${vn} card action gave no result note`));
-  await page.keyboard.press('Escape');
+  // card action: Dismiss (two clicks) on the no-auto-review PR in the top-bar Manual popup turns into a note in place
+  const tpop = page.locator('#top .pop');
+  const manual = page.locator('#top .chip:has(small:text("Manual"))');
+  if (opts.isMobile) {
+    // the phone top bar hides Manual like it hid Dismissed
+    if (await manual.first().isVisible()) fail(`${vn} Manual chip visible on phone`);
+  } else if (!(await manual.count())) fail(`${vn} no Manual chip in the top bar`);
+  else {
+    await click(manual.first());
+    await tpop.waitFor({ state: 'visible' });
+    const mc = tpop.locator('.pc', { hasText: 'the review skips' });
+    if (!(await mc.locator('.x').count())) fail(`${vn} Manual card has no Dismiss action`);
+    await click(mc.locator('.x'));
+    await click(mc.locator('.x'));
+    await mc
+      .locator('.note')
+      .waitFor({ timeout: 5000 })
+      .catch(() => fail(`${vn} card action gave no result note`));
+    await page.keyboard.press('Escape');
+  }
 
   // todo toggle from the row popup
   const open = () => hub.snapshot().todos.filter((x) => !x.done && x.threadId === A).length;

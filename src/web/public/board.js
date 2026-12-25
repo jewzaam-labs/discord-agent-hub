@@ -50,7 +50,7 @@ const on = (e, ev, fn) => (e.addEventListener(ev, fn), e);
 const MAX_HUB_UPLOAD = 19 * 1024 * 1024; // the hub takes 20 MiB; 1 MiB margin. Above this: gzip if it then fits, else the drop
 const MIMES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const PR_GROUPS = [
-  ['dismissed', 'Dismissed', 'dism'],
+  ['dismissed', 'Manual', 'dism'],
   ['editing', 'Editing', 'edit'],
   ['pending', 'Pending', 'pend'],
   ['reviewing', 'Reviewing', 'blue'],
@@ -572,7 +572,7 @@ function prPop(cards, title) {
     body.append(t, h('div', 'm', c.title), det);
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
     const acts = h('div', 'pact');
-    if (c.state === 'dismissed') acts.append(prAction(c, 'restore'));
+    if (c.state === 'dismissed' && c.tag === 'dismissed') acts.append(prAction(c, 'restore'));
     // a running review stops only when the label is added, so Dismiss is also the Cancel of a Reviewing card (canDismiss in format.js is the one rule)
     if (canDismiss(c)) acts.append(prAction(c, 'dismiss'));
     a.append(acts);

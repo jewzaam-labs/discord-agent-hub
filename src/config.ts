@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { transcribeDefault } from './service/media.ts';
+import { DEFAULT_AUTO_REVIEW_OWNERS } from './service/prs.ts';
 import type { HubSettings } from './service/types.ts';
 import { parseJsonFile } from './util/store.ts';
 
@@ -206,6 +207,10 @@ export function loadSettings(
   if (po !== undefined && (!Array.isArray(po) || po.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
     throw new Error('config.json: "prOwners" must be an array of GitHub user or organization names');
   const prOwners = (po as string[] | undefined) ?? [githubUser, agentUser].filter((x): x is string => !!x);
+  const ao = root.autoReviewOwners;
+  if (ao !== undefined && (!Array.isArray(ao) || ao.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
+    throw new Error('config.json: "autoReviewOwners" must be an array of GitHub user or organization names');
+  const autoReviewOwners = (ao as string[] | undefined) ?? DEFAULT_AUTO_REVIEW_OWNERS;
   const handoffDir = optPath(root, 'handoffDir', 'handoffDir');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
@@ -238,6 +243,7 @@ export function loadSettings(
     ...(githubUser ? { githubUser } : {}),
     ...(agentUser ? { agentUser } : {}),
     prOwners,
+    autoReviewOwners,
     ...ext,
     ...(handoffDir ? { handoffDir } : {}),
     questionTimeoutMin: optInt(root, 'questionTimeoutMin', 'questionTimeoutMin', 1, 30) ?? 30,
