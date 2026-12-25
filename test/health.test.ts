@@ -133,17 +133,24 @@ test("changes requested: the owner's review only, once per review id, link only 
   );
 });
 
-test('dismissed and untracked PRs get no notices (except the draft note for an untracked draft)', () => {
+test('untracked PRs get no notices (except the draft note for an untracked draft)', () => {
   const bad = {
     mergeable: 'CONFLICTING' as const,
     checks: [{ name: 'b', status: 'completed' as const, conclusion: 'failure' }],
   };
-  assert.deepEqual(keys(raw({ ...bad, labels: ['review-dismissed'] })), []);
   assert.deepEqual(keys(raw(bad), false), []);
-  assert.deepEqual(
-    keys(raw({ ...bad, isDraft: true, reviewRequestedFrom: [], labels: ['review-dismissed'], updatedAt: idle(300) })),
-    [],
-  );
+});
+
+test('dismissed PRs still get every health notice (dismiss only keeps the automated review off)', () => {
+  const L = { labels: ['review-dismissed'] };
+  assert.deepEqual(keys(raw({ ...L, mergeable: 'CONFLICTING' })), ['conflict']);
+  assert.deepEqual(keys(raw({ ...L, mergeStateStatus: 'BEHIND', mergeQueue: false })), ['behind']);
+  assert.deepEqual(keys(raw({ ...L, checks: [{ name: 'b', status: 'completed' as const, conclusion: 'failure' }] })), [
+    'ci',
+  ]);
+  assert.deepEqual(keys(raw({ ...L, changesRequests: [{ login: 'me', id: 'R9', sha: H }] })), ['changes']);
+  assert.deepEqual(keys(raw({ ...L, isDraft: true, reviewRequestedFrom: [], updatedAt: idle(20) })), ['draft']);
+  assert.deepEqual(keys(raw({ ...L, isDraft: true, reviewRequestedFrom: [], updatedAt: idle(300) })), ['draft3h']);
 });
 
 test('PrFeed.health: tracked PRs only (the owner follows them), as of the last poll', async () => {
@@ -285,8 +292,8 @@ test('PR by another author or with no author: no notice of any kind', () => {
   assert.deepEqual(run(raw({ ...bad, author: '' })), []);
 });
 
-test('a manual-review PR (no automatic review, Manual bucket) still gets notices: only the review-dismissed label silences them', () => {
+test('a manual-review PR (no automatic review, Manual bucket) still gets notices, dismissed or not', () => {
   const bad = { repo: 'someone/r', mergeable: 'CONFLICTING' as const };
   assert.deepEqual(keys(raw(bad)), ['conflict']);
-  assert.deepEqual(keys(raw({ ...bad, labels: ['review-dismissed'] })), []);
+  assert.deepEqual(keys(raw({ ...bad, labels: ['review-dismissed'] })), ['conflict']);
 });

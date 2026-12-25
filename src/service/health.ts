@@ -44,7 +44,8 @@ export function healthNotices(
   if (!p.author || !same(p.author, o.agentUser)) return out;
   const pr = `${p.repo}#${p.number}`;
   const head = p.headSha;
-  if (!head || p.labels?.includes('review-dismissed')) return out;
+  // Dismissed PRs still get health notices: dismiss only keeps the automated review off.
+  if (!head) return out;
   const url = prUrl(p);
   if (!url || !HEX.test(head)) return out;
   const sha7 = head.slice(0, 7);
