@@ -66,7 +66,10 @@ export function parseArgs(argv: string[]): Args {
 /** The PR feed with its remembered announcements and the late-bound merge signal. */
 export function makePrFeed(
   settings: ReturnType<typeof loadSettings> & { githubUser: string; agentUser: string },
-  hub: () => { onMerged(p: { repo: string; number: number; url: string }): void } | null,
+  hub: () => {
+    onMerged(p: { repo: string; number: number; url: string }): void;
+    onClosed(p: { repo: string; number: number; url: string }): void;
+  } | null,
   fetch?: () => Promise<RawPr[]>,
   log: Pick<Logger, 'info' | 'warn'> = nullLogger,
 ): PrFeed {
@@ -87,6 +90,7 @@ export function makePrFeed(
     announced: loadAnnounced(settings.stateDir),
     log,
     onMerged: (p) => hub()?.onMerged(p),
+    onClosed: (p) => hub()?.onClosed(p),
     isMerged: (p) => ghIsMerged(p),
   });
 }
