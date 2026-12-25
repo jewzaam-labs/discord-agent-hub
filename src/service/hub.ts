@@ -2605,8 +2605,9 @@ fix critical and important findings`,
 
   /**
    * PR health notices (conflict, behind, CI, draft left alone, changes requested; src/service/health.ts), once per key to the session of the
-   * owning thread. A notice with `user` also posts to that thread (Main when unknown). Recorded after the send went through; a PR whose session
-   * is not live is retried on later polls. The first poll with no record only records, so a deploy does not flood threads with old state.
+   * owning thread. Session-only notices are recorded only after the session was told; with no live session, or a failed send, they are retried
+   * on later polls. A notice with `user` also posts to that thread (Main when unknown) and is recorded once that USER post succeeded (a failed
+   * user post is not recorded and is retried); its session copy is best effort and not retried (re-sending would repeat the owner's post). The first poll with no record only records, so a deploy does not flood threads with old state.
    */
   private async healthNotices(): Promise<void> {
     const feed = this.prFeed;

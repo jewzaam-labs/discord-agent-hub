@@ -203,7 +203,7 @@ From the PR feed (one poll per minute, no extra request per PR), each once, to t
 | Failing CI at the head                 | a check or status that failed, timed out or failed to start; `automated-review*` is ignored; session                      | PR and head              |
 | The owner requested changes            | session, with the review link                                                                                             | review id                |
 
-A session notice is recorded only after the send worked and a PR with no live session is retried on later polls; a failed Discord post is retried too. The dedupe keys are persisted (`findingsNotified`, `errorNotified`, `healthNotified` in `hub.json`, 500 each). A list that is absent in `hub.json` (first start after an update) only records what matches now, so old conflicts are not announced. Names from GitHub (checks, branches) are sanitised and capped.
+A session-only notice is recorded only after the session was told; with no live session, or a failed send, it is retried on later polls. A notice with a user post (the 3 h draft note) is recorded once the user post succeeded (a failed user post is retried); its session copy is best effort and is not retried, so the owner's post is never repeated. The dedupe keys are persisted (`findingsNotified`, `errorNotified`, `healthNotified` in `hub.json`, 500 each). A list that is absent in `hub.json` (first start after an update) only records what matches now, so old conflicts are not announced. Session texts are hub text only: check names and branch names from GitHub never reach the agent session, and the PR link is rebuilt from the repo and number.
 
 ## Inject folder (notices from local automation)
 

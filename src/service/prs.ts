@@ -2,7 +2,7 @@
 import type { PrCard, PrState } from './types.ts';
 import type { Logger } from '../util/logger.ts';
 import { run as realRun } from './review.ts';
-import { healthNotices, reviewLink } from './health.ts';
+import { healthNotices, prUrl, reviewLink } from './health.ts';
 import type { HealthNotice } from './health.ts';
 import type { Run } from './review.ts';
 
@@ -320,11 +320,12 @@ export class PrFeed {
           p.reviewLabel === 'findings' &&
           !p.labels?.includes(DISMISS_LABEL) &&
           p.headSha &&
+          prUrl(p) &&
           p.agentReview?.sha === p.headSha
         )
           findings.push({
             key: `${p.repo}#${p.number}`,
-            url: p.url,
+            url: prUrl(p),
             sha: p.headSha,
             ...(reviewLink(p.agentReview.url) ? { review: p.agentReview.url } : {}),
           });
@@ -335,12 +336,13 @@ export class PrFeed {
           p.reviewErrorAtHead &&
           !p.labels?.includes(DISMISS_LABEL) &&
           p.headSha &&
+          prUrl(p) &&
           p.agentReview?.sha !== p.headSha
         ) {
           const why = (p.reviewErrorWhy ?? p.reviewFailed?.why)?.replace(/\s+/g, ' ').trim();
           errors.push({
             key: `${p.repo}#${p.number}`,
-            url: p.url,
+            url: prUrl(p),
             sha: p.headSha,
             ...(why ? { why: why.length > 140 ? `${why.slice(0, 139)}…` : why } : {}),
           });
@@ -656,6 +658,7 @@ const MERGE_BATCH = 20;
 const MERGE_TTL_MS = 2 * 60_000; // the base can move without the PR changing: merge state is re-read this often at the latest
 const DETAIL_TTL_MS = 15 * 60_000; // resolving a thread need not move updatedAt: a PR's detail is re-read this often at the latest
 const MERGE_QUEUE_TTL_MS = 6 * 3600_000; // fail closed: an unknown answer is treated as 'has a queue'
+const MERGE_QUEUE_UNKNOWN_TTL_MS = 10 * 60_000; // a failed lookup is not repeated on every poll
 const WORKFLOW_TTL_MS = 6 * 3600_000; // shortcut: not invalidated on label/state change; a new workflow file is seen after this
 const RETRY_DELAYS_MS = [1000, 3000]; // jittered +-25%
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -690,7 +693,7 @@ export interface PrFetchCache {
     }
   >;
   workflows: Map<string, { at: number; has: boolean }>;
-  mergeQueues: Map<string, { at: number; has: boolean }>; // 'owner/repo base'
+  mergeQueues: Map<string, { at: number; has?: boolean }>; // 'owner/repo base'; no `has` = the lookup failed (unknown)
 }
 export const newPrCache = (): PrFetchCache => ({
   searches: new Map(),
@@ -769,6 +772,7 @@ export async function ghFetch(
     agentUser: string;
     owners?: string[];
     cache?: PrFetchCache;
+    log?: Pick<Logger, 'warn'>;
   } & GhOpts,
 ): Promise<PrFetchResult> {
   const owners = o.owners ?? [o.githubUser, o.agentUser];
@@ -882,17 +886,21 @@ export async function ghFetch(
     const base = g.baseRefName;
     if (cache.merge.get(id)?.mergeStateStatus !== 'BEHIND' || !REPO.test(g.repository.nameWithOwner) || !base) continue;
     const k = `${g.repository.nameWithOwner} ${base}`;
-    if (now - (cache.mergeQueues.get(k)?.at ?? -Infinity) <= MERGE_QUEUE_TTL_MS) continue;
+    const known = cache.mergeQueues.get(k);
+    if (known && now - known.at <= (known.has === undefined ? MERGE_QUEUE_UNKNOWN_TTL_MS : MERGE_QUEUE_TTL_MS))
+      continue;
     const [owner, name] = g.repository.nameWithOwner.split('/');
     try {
       const data = await ghGraphql(
         `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { mergeQueue(branch: ${JSON.stringify(base)}) { id } } }`,
         o,
       );
-      if (!data.repository) break; // not an answer about this repo: unknown
-      cache.mergeQueues.set(k, { at: now, has: !!data.repository?.mergeQueue });
-    } catch {
-      break; // rate limit or outage: retried on the next poll
+      if (!data.repository) throw new Error('no repository in the answer'); // not an answer about this repo: unknown
+      cache.mergeQueues.set(k, { at: now, has: !!data.repository.mergeQueue });
+    } catch (e) {
+      // unknown (no `has`): no behind notice; not looked up again for a few minutes, other repos still are
+      cache.mergeQueues.set(k, { at: now });
+      o.log?.warn('pr feed', { detail: `merge queue lookup failed for ${k}: ${String((e as Error)?.message ?? e)}` });
     }
   }
 
@@ -936,7 +944,7 @@ export async function ghFetch(
         mergeable: mg?.mergeable ?? 'UNKNOWN',
         mergeStateStatus: mg?.mergeStateStatus ?? 'UNKNOWN',
         ...(mg?.baseOid ? { baseRefOid: mg.baseOid } : {}),
-        ...(mq ? { mergeQueue: mq.has } : {}),
+        ...(mq?.has !== undefined ? { mergeQueue: mq.has } : {}),
         ...d.d,
         repository: { ...g.repository, ...(wf ? { autoReviewWorkflow: wf.has ? { __typename: 'Blob' } : null } : {}) },
       }),

@@ -67,16 +67,23 @@ export function parseArgs(argv: string[]): Args {
 export function makePrFeed(
   settings: ReturnType<typeof loadSettings> & { githubUser: string; agentUser: string },
   hub: () => { onMerged(p: { repo: string; number: number; url: string }): void } | null,
-  fetch: () => Promise<RawPr[]> = (
-    (cache) => () =>
-      ghFetch({ githubUser: settings.githubUser, agentUser: settings.agentUser, owners: settings.prOwners, cache })
-  )(newPrCache()),
+  fetch?: () => Promise<RawPr[]>,
   log: Pick<Logger, 'info' | 'warn'> = nullLogger,
 ): PrFeed {
+  const cache = newPrCache();
   return new PrFeed({
     githubUser: settings.githubUser,
     agentUser: settings.agentUser,
-    fetch,
+    fetch:
+      fetch ??
+      (() =>
+        ghFetch({
+          githubUser: settings.githubUser,
+          agentUser: settings.agentUser,
+          owners: settings.prOwners,
+          cache,
+          log,
+        })),
     announced: loadAnnounced(settings.stateDir),
     log,
     onMerged: (p) => hub()?.onMerged(p),
