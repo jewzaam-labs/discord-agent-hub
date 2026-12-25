@@ -63,3 +63,29 @@ test('real #21: the marker review at the head lands: findings at that head', asy
   assert.equal(out.length, 1);
   assert.equal(out[0]!.sha, HEAD);
 });
+
+test('error status description is read as the failure reason', () => {
+  const g = pr([]);
+  (g as unknown as { commits: unknown }).commits = {
+    nodes: [
+      {
+        commit: {
+          committedDate: '2026-12-24T21:50:00Z',
+          statusCheckRollup: {
+            contexts: {
+              nodes: [
+                {
+                  __typename: 'StatusContext',
+                  context: 'automated-review/error',
+                  state: 'ERROR',
+                  description: 'timeout',
+                },
+              ],
+            },
+          },
+        },
+      },
+    ],
+  };
+  assert.equal(toRawPr(g).reviewErrorWhy, 'timeout');
+});
