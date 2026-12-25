@@ -690,6 +690,8 @@ type Detail = Pick<GqlPr, 'timelineItems' | 'reviews' | 'reviewThreads'>;
 /** What survives between polls. One per feed (makePrFeed makes it); a ghFetch without one starts cold every time. */
 export interface PrFetchCache {
   searches: Map<string, GqlPr[]>;
+  /** Per kind: the stored search list hit MAX_PAGES (stays with the list when a later search of that kind fails). */
+  truncated: Map<string, boolean>;
   details: Map<string, { head: string; updatedAt: string; at: number; d: Detail }>;
   merge: Map<
     string,
@@ -707,6 +709,7 @@ export interface PrFetchCache {
 }
 export const newPrCache = (): PrFetchCache => ({
   searches: new Map(),
+  truncated: new Map(),
   details: new Map(),
   merge: new Map(),
   workflows: new Map(),
@@ -810,9 +813,9 @@ export async function ghFetch(
     ['authored', `author:${o.agentUser}`],
   ];
   let failedSearches = 0;
-  let truncated = false;
   for (const [kind, q] of kinds) {
     const found: GqlPr[] = [];
+    let hitBound = false;
     try {
       let after = '';
       for (let page = 0; ; page++) {
@@ -824,12 +827,13 @@ export async function ghFetch(
         const pi = data.s?.pageInfo as { hasNextPage?: boolean; endCursor?: string } | undefined;
         if (!pi?.hasNextPage || !pi.endCursor || !NODE_ID.test(pi.endCursor)) break;
         if (page + 1 >= MAX_PAGES) {
-          truncated = true;
+          hitBound = true;
           break;
         }
         after = `, after: "${pi.endCursor}"`;
       }
       cache.searches.set(kind, found);
+      cache.truncated.set(kind, hitBound);
     } catch (e) {
       failedSearches++;
       fail(`${kind} search`, e);
@@ -973,7 +977,7 @@ export async function ghFetch(
   }
   if (errors.length) out.errors = errors;
   if (backlog) out.backlog = true;
-  if (truncated) out.truncated = true;
+  if ([...cache.truncated.values()].some(Boolean)) out.truncated = true;
   if (retryAfterMs) out.retryAfterMs = retryAfterMs;
   return out;
 }
