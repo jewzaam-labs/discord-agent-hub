@@ -55,6 +55,9 @@ export interface FileOptions {
 // The hub's gzip copies of oversize files live here: inside the default file root, so they pass the root check.
 export const hubGzDir = (stateDir: string): string => path.join(stateDir, 'out', 'gz');
 
+// Immutable copies of files shown in board chat messages (see Hub.snapshotFile). Inside out/, so the deny list's out/ exemption covers it.
+export const chatFilesDir = (stateDir: string): string => path.join(stateDir, 'out', 'chat-files');
+
 export interface Validated {
   ok: { path: string; name: string; size: number }[];
   rejected: { path: string; reason: string }[];

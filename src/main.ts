@@ -2,7 +2,7 @@
 import { checkClaudeAuth } from './service/auth-alert.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { denyList, hubGzDir } from './discord/files.ts';
+import { chatFilesDir, denyList, hubGzDir } from './discord/files.ts';
 import { configDir, loadConfig, loadSettings, loadToken } from './config.ts';
 import { DiscordAdapter } from './discord/adapter.ts';
 import type { DClient } from './discord/adapter.ts';
@@ -145,7 +145,7 @@ export async function start(
           mainChannelId: cfg.mainChannelId,
           userId: cfg.userId,
           guildId: cfg.guildId,
-          fileRoots: settings.fileRoots,
+          fileRoots: [...settings.fileRoots, chatFilesDir(settings.stateDir)],
           deny: denyList({
             stateDir: settings.stateDir,
             tokenFile: settings.runner.tokenFile,
