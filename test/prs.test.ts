@@ -519,7 +519,8 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   for (const q of gh.calls.filter((c) => c.includes('search(')))
     for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable', 'autoReviewWorkflow'])
       assert.ok(!q.includes(heavy), heavy);
-  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 20')));
+  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 50')));
+  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('sort:updated-desc')));
   // second poll, nothing moved: only the two searches
   gh.calls.length = 0;
   await go();
@@ -1151,4 +1152,80 @@ test('PrFeed.findings: the findings label counts only with a review at the curre
   cur = pr({ reviewLabel: 'findings', agentReview: { sha: SHA, findings: 2 } });
   await f.poll();
   assert.deepEqual(f.findings(), [{ key: 'jewzaam-labs/hub#7', url: cur.url, sha: SHA, mine: true }]);
+});
+
+// ---------- paging: no cap on the open PRs ----------
+/** fakeGh with real search paging: 50 a page (the feed's PAGE), cursor `c<offset>`; `fail` can break a request. */
+function pagedGh(n: number, fail?: (q: string, offset: number) => boolean) {
+  const prs = Array.from({ length: n }, (_, i) => gql({ number: 1000 + 2 * i })); // even: review-requested stub skips none of them in 'authored'
+  const base = fakeGh(() => prs);
+  const run: Run = async (c, args) => {
+    const q = args.at(-1) ?? '';
+    if (!q.includes('search(') || q.includes('review-requested:')) return base.run(c, args);
+    const off = Number(/after: "c(\d+)"/.exec(q)?.[1] ?? 0);
+    if (fail?.(q, off)) return { code: 1, stdout: '', stderr: 'gh: HTTP 502', timedOut: false };
+    const nodes = prs.slice(off, off + 50).map((p) => ({ id: `ID${p.number}`, ...p }));
+    const next = off + 50;
+    const data = { s: { pageInfo: { hasNextPage: next < n, endCursor: `c${next}` }, nodes } };
+    return { code: 0, stdout: JSON.stringify({ data }), stderr: '', timedOut: false };
+  };
+  return { run, prs };
+}
+
+test('ghFetch: 3 pages of open PRs are all listed (no cap); the cold start converges over several polls without errors', async () => {
+  const gh = pagedGh(120);
+  const cache = newPrCache();
+  let out = await ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
+  assert.equal(cache.searches.get('authored')?.length, 120);
+  assert.equal(out.backlog, true);
+  assert.equal(out.truncated, undefined);
+  for (let i = 0; i < 6 && out.length < 120; i++) {
+    assert.equal(out.errors, undefined);
+    out = await ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
+  }
+  assert.equal(out.length, 120);
+  assert.equal(out.backlog, undefined);
+  assert.equal(out.errors, undefined);
+});
+
+test('ghFetch: a failure on page 2 keeps the previous full list, reports an error, and detectMerged does not fire', async () => {
+  let down = false;
+  const gh = pagedGh(120, (_q, off) => down && off === 50);
+  const cache = newPrCache();
+  const merged: number[] = [];
+  const feed = new PrFeed({
+    ...O,
+    now: () => NOW,
+    pollIntervalMs: MIN,
+    fetch: () => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW }),
+    isMerged: async () => true,
+    onMerged: (p) => merged.push(p.number),
+  });
+  for (let i = 0; i < 6; i++) await feed.poll(true);
+  assert.equal(feed.cards().length, 120);
+  down = true;
+  await feed.poll(true);
+  assert.equal(cache.searches.get('authored')?.length, 120, 'the last good list stands');
+  assert.equal(feed.cards().length, 120);
+  assert.match(feed.lastError ?? '', /authored search/);
+  assert.deepEqual(merged, []);
+});
+
+test('ghFetch: the page bound sets `truncated` (not an error) and the feed flags the list incomplete', async () => {
+  const gh = pagedGh(50 * 21 + 1);
+  const cache = newPrCache();
+  const warns: string[] = [];
+  const feed = new PrFeed({
+    ...O,
+    now: () => NOW,
+    pollIntervalMs: MIN,
+    fetch: () => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW }),
+    log: { info: () => {}, warn: (_m: string, f?: { detail?: string }) => void warns.push(String(f?.detail)) },
+  });
+  await feed.poll(true);
+  assert.equal(cache.searches.get('authored')?.length, 50 * 20);
+  assert.equal(feed.incomplete, true);
+  assert.equal(feed.lastError, null);
+  assert.equal(feed.failures, 0);
+  assert.ok(warns.some((w) => /incomplete/.test(w)));
 });

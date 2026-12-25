@@ -233,6 +233,8 @@ const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
 export class PrFeed {
   lastError: string | null = null;
+  /** The last poll hit the page bound: the list is incomplete (not a failure). */
+  incomplete = false;
   /** Consecutive failed polls (a poll that got only part of the data counts); 0 = the last poll was complete. */
   failures = 0;
   /** When the current run of failures began (ms); null while fine. */
@@ -381,6 +383,10 @@ export class PrFeed {
       this.findingsList = findings;
       this.errorsList = errors;
       this.healthList = health;
+      const truncated = !!(prs as PrFetchResult).truncated;
+      if (truncated && !this.incomplete)
+        this.o.log?.warn('pr feed', { detail: `search hit the ${MAX_PAGES}-page bound: the PR list is incomplete` });
+      this.incomplete = truncated;
       const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
       if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
       else {
@@ -412,7 +418,7 @@ export class PrFeed {
     }
   }
 
-  // A PR that was open on the last poll and is gone now: ask GitHub whether it was merged (not just closed or cut by the 30-PR limit).
+  // A PR that was open on the last poll and is gone now: ask GitHub whether it was merged (not just closed; a search failure keeps the cached list, so a partial list never makes a PR look gone).
   // Remembered before the callback runs, so a throwing consumer cannot make it fire twice. A restart forgets what was open: a merge
   // during the downtime is not announced.
   private async detectMerged(prs: RawPr[]): Promise<void> {
@@ -646,13 +652,15 @@ export function toRawPr(g: GqlPr): RawPr {
 
 // Open PRs that request githubUser's review or are authored by agentUser, in the configured owners (docs/operations.md, "PR feed").
 // Cost model: GitHub 502s on heavy queries and the GraphQL budget (5000 points/h) is shared, so a poll is several SMALL requests, in sequence:
-//   tier 1: one search per kind (review-requested, authored), <= PAGE PRs a page, <= MAX_PAGES pages, cheap fields only;
+//   tier 1: one search per kind (review-requested, authored), sorted updated-desc, PAGE PRs a page, pages followed until hasNextPage is false
+//           (safety bound MAX_PAGES: past it the list is flagged `truncated`, never cut silently), cheap fields only;
 //   tier 2: reviews / threads / timeline of the PRs whose head or updatedAt moved (or whose detail is older than DETAIL_TTL_MS), DETAIL_BATCH per
-//           request, at most MAX_DETAIL_REQUESTS per poll (the rest is picked up by the next poll);
+//           request, at most MAX_DETAIL_REQUESTS per poll (the rest is picked up by the next poll, newest first, so a cold start with many PRs converges
+//           over a few polls);
 //   workflow lookup: once per repo, cached WORKFLOW_TTL_MS.
 // Every request is retried on a transient failure; progress is kept in the cache, so a failed part leaves the rest of the poll intact.
-const PAGE = 20;
-const MAX_PAGES = 2;
+const PAGE = 50; // GitHub allows 100; 50 keeps a page light given LIST_FIELDS and the 502 history
+const MAX_PAGES = 20; // runaway bound: 1000 PRs per kind
 const DETAIL_BATCH = 4;
 const MAX_DETAIL_REQUESTS = 6;
 const WORKFLOW_BATCH = 10;
@@ -705,8 +713,14 @@ export const newPrCache = (): PrFetchCache => ({
   mergeQueues: new Map(),
 });
 /** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
-export type PrFetchResult = RawPr[] & { errors?: string[]; retryAfterMs?: number; backlog?: boolean };
+export type PrFetchResult = RawPr[] & {
+  errors?: string[];
+  retryAfterMs?: number;
+  backlog?: boolean;
+  truncated?: boolean;
+};
 // `backlog`: more PRs changed than one poll reads; not a failure, the next regular poll continues.
+// `truncated`: a search hit MAX_PAGES, the list is incomplete; not a failure either, the feed logs it and `!prs` says so.
 
 interface GhOpts {
   run?: Run;
@@ -796,18 +810,23 @@ export async function ghFetch(
     ['authored', `author:${o.agentUser}`],
   ];
   let failedSearches = 0;
+  let truncated = false;
   for (const [kind, q] of kinds) {
     const found: GqlPr[] = [];
     try {
       let after = '';
-      for (let page = 0; page < MAX_PAGES; page++) {
+      for (let page = 0; ; page++) {
         const data = await ghGraphql(
-          `query { s: search(query: "is:pr is:open ${users} ${q}", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
+          `query { s: search(query: "is:pr is:open ${users} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
           o,
         );
         found.push(...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter((g): g is GqlPr => !!g?.number));
         const pi = data.s?.pageInfo as { hasNextPage?: boolean; endCursor?: string } | undefined;
         if (!pi?.hasNextPage || !pi.endCursor || !NODE_ID.test(pi.endCursor)) break;
+        if (page + 1 >= MAX_PAGES) {
+          truncated = true;
+          break;
+        }
         after = `, after: "${pi.endCursor}"`;
       }
       cache.searches.set(kind, found);
@@ -954,6 +973,7 @@ export async function ghFetch(
   }
   if (errors.length) out.errors = errors;
   if (backlog) out.backlog = true;
+  if (truncated) out.truncated = true;
   if (retryAfterMs) out.retryAfterMs = retryAfterMs;
   return out;
 }

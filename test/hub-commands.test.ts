@@ -815,3 +815,25 @@ test('restoreReview: removes the review-dismissed label, rejects non-PR urls, re
     text: 'Restore failed: nope',
   });
 });
+
+test('!prs stays under 2000 characters and says how many more', async (t) => {
+  const cards = Array.from({ length: 60 }, (_, i) => ({
+    key: `o/r#${i}`,
+    url: `https://github.com/o/r/pull/${i}`,
+    repo: 'o/r',
+    number: i,
+    title: 'A fairly long pull request title to take up space',
+    state: 'ready',
+    tag: 'automated-review',
+    tone: 'g',
+    detail: '',
+    updatedAt: 1,
+  }));
+  const feed = { cards: () => cards, lastError: null, incomplete: true, announced: () => [], poll: async () => {} };
+  const h = makeHub({ hub: { prFeed: feed as never } });
+  t.after(h.cleanup);
+  const r = txt(await say(h, 'main', '!prs'));
+  assert.ok(r.length < 2000, String(r.length));
+  assert.match(r, /\+\d+ more/);
+  assert.match(r, /list incomplete/);
+});
