@@ -1,3 +1,5 @@
+import { safeHref } from './markdown.js';
+
 // Pure board helpers (no DOM) so node:test can import them.
 
 /** Two largest units, no zero padding; below an hour always minutes + seconds. */
@@ -95,4 +97,14 @@ export const fmtMb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';
 export function recExt(mime) {
   const m = String(mime || '').toLowerCase();
   return m.includes('mp4') ? '.m4a' : m.includes('ogg') ? '.ogg' : '.webm';
+}
+
+/** The URLs a top-bar PR chip opens on middle click: its cards' links, only https GitHub PR pages, in card order. */
+export function chipUrls(cards) {
+  const out = [];
+  for (const c of cards) {
+    const u = safeHref(c.url);
+    if (u && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(u)) out.push(u);
+  }
+  return out;
 }

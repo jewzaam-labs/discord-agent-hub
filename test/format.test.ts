@@ -8,6 +8,7 @@ import {
   foldApproved,
   canDismiss,
   hideQueuedReady,
+  chipUrls,
   quotaBar,
   splitAnswer,
   stripIcons,
@@ -135,5 +136,20 @@ test('canDismiss: editing, pending, reviewing (the only way to stop a review) ye
   assert.deepEqual(
     [y('ready', 'ready to merge'), y('approved'), y('dismissed', 'dismissed'), y('dismissed', 'no auto review')],
     [false, false, false, false],
+  );
+});
+
+test('chipUrls keeps only https GitHub PR urls', () => {
+  const ok = 'https://github.com/acme/widgets/pull/7';
+  assert.deepEqual(
+    chipUrls([
+      { url: ok },
+      { url: 'javascript:alert(1)' },
+      { url: 'http://github.com/acme/widgets/pull/8' },
+      { url: 'https://evil.example/acme/widgets/pull/9' },
+      { url: 'https://github.com/acme/widgets/issues/1' },
+      {},
+    ]),
+    [ok],
   );
 });

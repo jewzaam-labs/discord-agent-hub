@@ -18,3 +18,4 @@ export function foldApproved<T extends { state: string; tag: string; tone: strin
 export function fmtMb(bytes: number): string;
 export function recExt(mime: string): string;
 export function canDismiss(c: { state: string; tag?: string }): boolean;
+export function chipUrls(cards: { url?: string }[]): string[];
