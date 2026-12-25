@@ -85,9 +85,9 @@ export function foldApproved(cards) {
   );
 }
 
-/** Whether a PR card gets a Dismiss action: editing, pending, reviewing and no-auto-review cards (a running review stops only when the label is added). Not dismissed, ready or approved (folded to ready). */
+/** Whether a PR card gets a Dismiss action: editing, pending and reviewing cards (a running review stops only when the label is added). Not dismissed (it gets Restore), 'no auto review' (no action), ready or approved (folded to ready). */
 export function canDismiss(c) {
-  return c.state === 'editing' || c.state === 'pending' || c.state === 'reviewing' || c.tag === 'no auto review';
+  return c.state === 'editing' || c.state === 'pending' || c.state === 'reviewing';
 }
 
 export const fmtMb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';

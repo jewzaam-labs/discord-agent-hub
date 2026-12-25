@@ -58,6 +58,7 @@ const card = (threadId, state, tag, tone, title) => {
 const cards = [
   ...[1, 2, 3, 4, 5].map((i) => card(A, 'ready', 'automated-review', 'g', `fix(web): thread A ready PR ${i}`)),
   card(A, 'dismissed', 'no auto review', 'y', 'feat: thread A PR the review skips'),
+  card(A, 'dismissed', 'dismissed', '', 'feat: thread A dismissed on purpose'),
   card(A, 'editing', 'changes requested', 'y', 'refactor: thread A editing'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 1'),
   card(B, 'ready', 'automated-review', 'g', 'fix: thread B ready PR 2'),
@@ -188,7 +189,7 @@ for (const [vn, viewport, opts] of VIEWS.filter((v) => !process.env.VIEW || v[0]
     .catch(() => fail(`${vn} popup did not pick up a feed update (${'pc'})`));
   await page.keyboard.press('Escape');
 
-  // card action: Dismiss (two clicks) on the no-auto-review PR in the top-bar Manual popup turns into a note in place
+  // card action: Manual popup: the no-auto-review card has no action, the dismissed card has Restore
   const tpop = page.locator('#top .pop');
   const manual = page.locator('#top .chip:has(small:text("Manual"))');
   if (opts.isMobile) {
@@ -199,13 +200,13 @@ for (const [vn, viewport, opts] of VIEWS.filter((v) => !process.env.VIEW || v[0]
     await click(manual.first());
     await tpop.waitFor({ state: 'visible' });
     const mc = tpop.locator('.pc', { hasText: 'the review skips' });
-    if (!(await mc.locator('.x').count())) fail(`${vn} Manual card has no Dismiss action`);
-    await click(mc.locator('.x'));
-    await click(mc.locator('.x'));
-    await mc
-      .locator('.note')
-      .waitFor({ timeout: 5000 })
-      .catch(() => fail(`${vn} card action gave no result note`));
+    if (!(await mc.count())) fail(`${vn} no-auto-review card missing in Manual`);
+    else if (await mc.locator('.x, .rs').count()) fail(`${vn} no-auto-review card has an action button`);
+    await shot('manual-popup');
+    const dc = tpop.locator('.pc', { hasText: 'dismissed on purpose' });
+    if (!(await dc.count())) fail(`${vn} dismissed card missing in Manual`);
+    else if (!/restore/i.test((await dc.locator('.rs').allInnerTexts()).join(' ')))
+      fail(`${vn} dismissed card has no Restore`);
     await page.keyboard.press('Escape');
   }
 
