@@ -88,4 +88,24 @@ test('error status description is read as the failure reason', () => {
     ],
   };
   assert.equal(toRawPr(g).reviewErrorWhy, 'timeout');
+  assert.equal(toRawPr(g).reviewErrorAtHead, true);
+});
+
+test('error status with an empty description still marks the head', () => {
+  const g = pr([]);
+  (g as unknown as { commits: unknown }).commits = {
+    nodes: [
+      {
+        commit: {
+          committedDate: '2026-12-24T21:50:00Z',
+          statusCheckRollup: {
+            contexts: { nodes: [{ __typename: 'StatusContext', context: 'automated-review/error', state: 'FAILURE' }] },
+          },
+        },
+      },
+    ],
+  };
+  const r = toRawPr(g);
+  assert.equal(r.reviewErrorAtHead, true);
+  assert.equal(r.reviewErrorWhy, undefined);
 });

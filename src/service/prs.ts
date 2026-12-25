@@ -38,7 +38,9 @@ export interface RawPr {
   reviewRunningForced?: boolean;
   // The review task (or the hub, when it could not start it) ended the running status with error/failure: its description says why.
   reviewFailed?: { why: string; at: string };
-  // Description of the head-bound `automated-review/error` commit status (the reason name), when present.
+  // The head commit carries the `automated-review/error` status in state ERROR/FAILURE: the head-bound error signal (the label is per PR).
+  reviewErrorAtHead?: boolean;
+  // Description of that status (the reason name), when it has one.
   reviewErrorWhy?: string;
   // The repo has .github/workflows/automated-review.yml on its default branch; undefined = unknown (treated as yes).
   // shortcut: a workflow under another file name is not seen, add it to the query when a repo needs it.
@@ -320,9 +322,11 @@ export class PrFeed {
           p.agentReview?.sha === p.headSha
         )
           findings.push({ key: `${p.repo}#${p.number}`, url: p.url, sha: p.headSha });
-        // error is valid for the head only while no review of that head exists (a review at the head outranks every label)
+        // the label is per PR: it speaks for this head only with the head-bound error status too (else it is stale after a push);
+        // a review at the head outranks both
         if (
           p.reviewLabel === 'error' &&
+          p.reviewErrorAtHead &&
           !p.labels?.includes(DISMISS_LABEL) &&
           p.headSha &&
           p.agentReview?.sha !== p.headSha
@@ -434,7 +438,7 @@ export class PrFeed {
     return this.findingsList;
   }
 
-  /** PRs carrying `automated-review/error` with no review at their current head (not dismissed), as of the last poll; `why` is the failure reason when known. */
+  /** PRs with the `automated-review/error` label and error status at their current head, no review there (not dismissed), as of the last poll; `why` is the failure reason when known. */
   errors(): { key: string; url: string; sha: string; why?: string }[] {
     return this.errorsList;
   }
@@ -514,6 +518,7 @@ export function toRawPr(g: GqlPr): RawPr {
   let forcedRun = false;
   let failed: RawPr['reviewFailed'];
   let errorWhy: string | undefined;
+  let errorAtHead = false;
   for (const c of commit?.statusCheckRollup?.contexts.nodes ?? []) {
     if (!c) continue;
     if (c.__typename === 'CheckRun')
@@ -533,8 +538,10 @@ export function toRawPr(g: GqlPr): RawPr {
       } else if (c.state === 'ERROR' || c.state === 'FAILURE')
         failed = { why: c.description || 'review failed', at: c.createdAt ?? '' };
     } else if (c.__typename === 'StatusContext') {
-      if (c.context === 'automated-review/error' && (c.state === 'ERROR' || c.state === 'FAILURE'))
+      if (c.context === 'automated-review/error' && (c.state === 'ERROR' || c.state === 'FAILURE')) {
+        errorAtHead = true;
         errorWhy = c.description || undefined;
+      }
       checks.push({
         name: c.context,
         status: c.state === 'PENDING' || c.state === 'EXPECTED' ? 'in_progress' : 'completed',
@@ -592,6 +599,7 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(forcedRun ? { reviewRunningForced: true } : {}),
     ...(queuedSince ? { reviewQueuedSince: queuedSince } : {}),
     ...(failed ? { reviewFailed: failed } : {}),
+    ...(errorAtHead ? { reviewErrorAtHead: true } : {}),
     ...(errorWhy ? { reviewErrorWhy: errorWhy } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels,
