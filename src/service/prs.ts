@@ -255,7 +255,10 @@ export class PrFeed {
     onChange?: () => void;
     /** A PR that left the open list and GitHub reports as merged (once per PR; remembered in `announced`). */
     onMerged?: (p: { repo: string; number: number; url: string; title: string }) => void;
-    isMerged?: (p: { repo: string; number: number; url: string }) => Promise<boolean>;
+    /** The lookup for a vanished PR: true = merged, 'closed' = closed without merging, false = anything else (still open: the list was only incomplete). */
+    isMerged?: (p: { repo: string; number: number; url: string }) => Promise<boolean | 'closed'>;
+    /** A PR that left the open list and GitHub reports as CLOSED, not merged (once per PR; remembered in `announced`). */
+    onClosed?: (p: { repo: string; number: number; url: string; title: string }) => void;
     announced?: string[];
     log?: Pick<Logger, 'info' | 'warn'>;
   };
@@ -428,21 +431,21 @@ export class PrFeed {
     const gone = [...this.open].filter(([k]) => !now.has(k));
     this.open = now;
     for (const [k, p] of gone) {
-      const key = `merged:${k}`;
-      if (this.seen.has(key) || !this.o.isMerged || !this.o.onMerged) continue;
-      let merged = false;
+      if (this.seen.has(`merged:${k}`) || this.seen.has(`closed:${k}`) || !this.o.isMerged) continue;
+      let end: boolean | 'closed' = false;
       try {
-        merged = await this.o.isMerged(p);
+        end = await this.o.isMerged(p);
       } catch (e) {
         this.o.log?.warn('pr feed', { detail: `merge check failed for ${k}: ${String((e as Error)?.message ?? e)}` });
       }
-      if (!merged) continue;
-      this.seen.add(key);
+      const cb = end === true ? this.o.onMerged : end === 'closed' ? this.o.onClosed : undefined;
+      if (!cb) continue;
+      this.seen.add(`${end === true ? 'merged' : 'closed'}:${k}`);
       if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string);
       try {
-        this.o.onMerged(p);
+        cb(p);
       } catch (e) {
-        this.o.log?.warn('pr feed', { detail: `merged callback failed: ${String((e as Error)?.stack ?? e)}` });
+        this.o.log?.warn('pr feed', { detail: `merged/closed callback failed: ${String((e as Error)?.stack ?? e)}` });
       }
     }
   }
@@ -982,10 +985,11 @@ export async function ghFetch(
   return out;
 }
 
-/** Whether GitHub says this PR is merged (one GraphQL point; only asked for a PR that just left the open list). */
-export async function ghIsMerged(p: { url: string }, run: Run = realRun): Promise<boolean> {
+/** What GitHub says became of a PR that left the open list: true = MERGED, 'closed' = CLOSED unmerged, false = open or unknown (one GraphQL point; only asked for such a PR). */
+export async function ghIsMerged(p: { url: string }, run: Run = realRun): Promise<boolean | 'closed'> {
   const r = await run('gh', ['pr', 'view', p.url, '--json', 'state', '--jq', '.state'], { timeoutMs: 30_000 });
   if (r.timedOut || r.code !== 0)
     throw new Error(`gh pr view failed: ${r.stderr.trim().split('\n')[0]?.slice(0, 200) || `exit ${r.code}`}`);
-  return r.stdout.trim() === 'MERGED';
+  const s = r.stdout.trim();
+  return s === 'MERGED' ? true : s === 'CLOSED' ? 'closed' : false;
 }

@@ -1243,3 +1243,54 @@ test('ghFetch: `truncated` stays with the cached list when that search fails, an
   assert.match(out2.errors?.join(';') ?? '', /authored search/);
   assert.equal((await poll(small)).truncated, undefined);
 });
+
+test('PrFeed: a vanished PR GitHub reports CLOSED is announced as closed once; merged still says merged; failure retries; open says nothing', async () => {
+  const merged: number[] = [];
+  const closed: number[] = [];
+  let answer: boolean | 'closed' | Error = 'closed';
+  let cur: RawPr[] = [pr({})];
+  const f = new PrFeed({
+    ...O,
+    fetch: async () => cur,
+    now: () => NOW,
+    isMerged: async () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+    onMerged: (p) => merged.push(p.number),
+    onClosed: (p) => closed.push(p.number),
+    log: { info: () => {}, warn: () => {} },
+  });
+  const vanish = async () => {
+    cur = [pr({})];
+    await f.poll();
+    cur = [];
+    await f.poll();
+  };
+  answer = new Error('gh down');
+  await vanish();
+  assert.deepEqual([merged, closed, f.announced()], [[], [], []], 'lookup failure tells nothing and is not remembered');
+  answer = false;
+  await vanish();
+  assert.deepEqual([merged, closed], [[], []], 'still open (the list was only incomplete)');
+  answer = 'closed';
+  await vanish();
+  await f.poll();
+  assert.deepEqual([merged, closed], [[], [7]]);
+  assert.deepEqual(f.announced(), ['closed:jewzaam-labs/hub#7']);
+  await vanish();
+  assert.deepEqual(closed, [7], 'once');
+  const g = new PrFeed({
+    ...O,
+    fetch: async () => cur,
+    now: () => NOW,
+    isMerged: async () => true,
+    onMerged: (p) => merged.push(p.number),
+    onClosed: (p) => closed.push(p.number),
+  });
+  cur = [pr({})];
+  await g.poll();
+  cur = [];
+  await g.poll();
+  assert.deepEqual([merged, closed], [[7], [7]]);
+});

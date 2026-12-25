@@ -2680,16 +2680,23 @@ fix critical and important findings`,
 
   /** PrFeed `onMerged` callback (main wires it): tells the session that authored the PR that it was merged (a no-op turn when nothing is left to do). */
   onMerged(p: { repo: string; number: number; url: string }): void {
-    this.track(this.mergedNotice(p));
+    this.track(this.endNotice(p, 'merged'));
     this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
     this.store.save();
   }
 
-  private async mergedNotice(p: { repo: string; number: number; url: string }): Promise<void> {
+  /** PrFeed `onClosed` callback: the same for a PR closed without merging. */
+  onClosed(p: { repo: string; number: number; url: string }): void {
+    this.track(this.endNotice(p, 'closed without merging'));
+    this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
+    this.store.save();
+  }
+
+  private async endNotice(p: { repo: string; number: number; url: string }, what: string): Promise<void> {
     const origin = this.store.state.prOrigin[`${p.repo}#${p.number}`];
     const meta = origin ? this.live(origin) : null;
     if (!meta) return; // nobody known to have authored it: nothing to tell
-    const msg = `PR ${p.url} was merged.`;
+    const msg = `PR ${p.url} was ${what}.`;
     try {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {

@@ -821,3 +821,19 @@ test('!pr-owner moves a PR to a thread, back to the hub, and refuses what it can
   assert.match(await run(b, '!pr-owner o/r#6 99999'), /is not here, main or an open thread id/);
   assert.match(await run(b, '!pr-owner nonsense'), /is not a PR url or repo#n/);
 });
+
+test('a PR closed without merging is told to the authoring session once; no origin thread: nobody', async (t) => {
+  const h = await started(t);
+  const id = await h.thread('author');
+  await final(h, id, 'Opened https://github.com/o/r/pull/5 for you');
+  h.hub.onClosed({ repo: 'o/r', number: 5, url: 'https://github.com/o/r/pull/5' });
+  await h.settle();
+  assert.equal(
+    h.runner.sent.filter((s) => s.key === id).at(-1)!.text,
+    'PR https://github.com/o/r/pull/5 was closed without merging.',
+  );
+  const sent = h.runner.sent.length;
+  h.hub.onClosed({ repo: 'o/r', number: 99, url: 'https://github.com/o/r/pull/99' });
+  await h.settle();
+  assert.equal(h.runner.sent.length, sent);
+});
