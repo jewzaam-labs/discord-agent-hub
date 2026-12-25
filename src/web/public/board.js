@@ -5,6 +5,7 @@ import {
   foldApproved,
   canDismiss,
   hideQueuedReady,
+  chipUrls,
   modelLine,
   prsByThread,
   ofThread,
@@ -359,6 +360,28 @@ function prRefreshBtn() {
   on(b, 'click', (e) => (e.stopPropagation(), refreshPrs()));
   return b;
 }
+const MIDDLE_HINT = 'Middle click: open all in tabs';
+// Middle click on el opens cards' PRs in tabs; the mousedown default (autoscroll) and the event itself (row click, drag) are stopped.
+function middleOpen(el, cards) {
+  on(el, 'mousedown', (e) => e.button === 1 && (e.preventDefault(), e.stopPropagation()));
+  on(el, 'auxclick', (e) => e.button === 1 && (e.stopPropagation(), openChipTabs(cards)));
+}
+let chipNote = ''; // shown as a warn chip when the browser blocked some of the tabs
+let chipNoteTimer = 0;
+function openChipTabs(cards) {
+  const urls = chipUrls(cards);
+  // 'noopener' would make window.open return null even on success, hiding a blocked popup: drop the opener link afterwards instead
+  const blocked = urls.filter((u) => {
+    const w = window.open(u, '_blank');
+    if (w) w.opener = null;
+    return !w;
+  }).length;
+  if (!blocked) return;
+  chipNote = blocked + ' of ' + urls.length + ' tabs blocked: allow popups for this site';
+  clearTimeout(chipNoteTimer);
+  chipNoteTimer = setTimeout(() => ((chipNote = ''), renderTop()), 8000);
+  renderTop();
+}
 function renderTop() {
   if (!state) return;
   const top = $('top');
@@ -374,10 +397,14 @@ function renderTop() {
       e.stopPropagation();
       togglePop(key);
     });
+    // middle click: open every PR this chip counts in a new tab (no popup, no autoscroll)
+    chip.title = MIDDLE_HINT;
+    middleOpen(chip, cards);
     on(chip, 'mouseenter', () => hoverIn(key));
     on(chip, 'mouseleave', hoverOut);
     top.append(chip);
   }
+  if (chipNote) top.append(h('div', 'chip warn', chipNote));
   const hl = state.health;
   if (hl && (!hl.runner || !hl.discord)) {
     top.append(h('div', 'chip warn', !hl.runner ? 'runner offline' : 'discord offline'));
@@ -1007,7 +1034,8 @@ function prTags(byThread, id) {
   if (!t) return [];
   return PR_TAGS.filter(([k]) => t[k].length).map(([k, label, tone, help]) => {
     const el = rowChip('+' + t[k].length + ' ' + label, tone, k, id);
-    el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n');
+    el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n') + '\n' + MIDDLE_HINT;
+    middleOpen(el, t[k]);
     return el;
   });
 }
