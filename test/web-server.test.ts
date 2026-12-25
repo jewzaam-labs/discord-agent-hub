@@ -72,12 +72,9 @@ const hub: HubApi = {
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
-  startReview: async (u) => (calls.push('start:' + u), { ok: true, text: 'Review starting.' }),
   refreshPrs: async () => (calls.push('refresh'), { ok: true, throttled: false, updatedAt: 5, error: null }),
   dismissReview: async (u) => (calls.push('dismiss:' + u), { ok: true, text: 'Dismissed.' }),
-  queueReview: async (u) => (calls.push('queue:' + u), { ok: true, text: 'Queued for review.' }),
   restoreReview: async (u) => (calls.push('restore:' + u), { ok: true, text: 'Restored.' }),
-  cancelReview: async (u) => (calls.push('cancel:' + u), { ok: true, text: 'Review cancelled.' }),
   reopen: async (t) => (calls.push('reopen:' + t), { ok: t === 't1', text: t === 't1' ? 'reopened' : 'no' }),
   newThreadFromBoard: async (title) => (calls.push('new:' + title), { ok: true, text: 'ready', threadId: 't9' }),
 };
@@ -828,10 +825,10 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.equal((await post('/api/prefs', { imageScale: 'x' }, session)).status, 400);
   calls.length = 0;
   const url = 'https://github.com/o/r.x/pull/12';
-  const rc = await post('/api/review/cancel', { url }, session);
-  assert.equal(rc.status, 200);
-  assert.equal(rc.json.text, 'Review cancelled.');
-  assert.deepEqual(calls, ['cancel:' + url]);
+  // the hub no longer runs reviews: these routes are gone
+  for (const gone of ['cancel', 'start', 'queue'])
+    assert.equal((await post('/api/review/' + gone, { url }, session)).status, 404, gone);
+  assert.deepEqual(calls, []);
   for (const bad of [
     'https://github.com/o/r/issues/1',
     'http://github.com/o/r/pull/1',
@@ -839,18 +836,11 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
     url + '\n-x',
     'x',
   ])
-    assert.equal((await post('/api/review/cancel', { url: bad }, session)).status, 400, bad);
-  assert.equal((await post('/api/review/cancel', {}, session)).status, 400);
-  assert.deepEqual(calls, ['cancel:' + url]);
-  const rs = await post('/api/review/start', { url }, session);
-  assert.equal(rs.json.text, 'Review starting.');
-  assert.equal((await post('/api/review/start', { url: url + '/files' }, session)).status, 400);
-  assert.deepEqual(calls.at(-1), 'start:' + url);
+    assert.equal((await post('/api/review/dismiss', { url: bad }, session)).status, 400, bad);
+  assert.equal((await post('/api/review/dismiss', {}, session)).status, 400);
   assert.equal((await post('/api/review/dismiss', { url }, session)).json.text, 'Dismissed.');
   assert.equal((await post('/api/review/dismiss', { url: 'x' }, session)).status, 400);
   assert.deepEqual(calls.at(-1), 'dismiss:' + url);
-  assert.equal((await post('/api/review/queue', { url }, session)).json.text, 'Queued for review.');
-  assert.deepEqual(calls.at(-1), 'queue:' + url);
   assert.equal((await post('/api/review/restore', { url }, session)).json.text, 'Restored.');
   assert.deepEqual(calls.at(-1), 'restore:' + url);
   // manual PR refresh: needs the session; the hub's result goes back as is

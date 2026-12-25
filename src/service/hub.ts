@@ -1,6 +1,5 @@
 // The state and command service: owns threads, schedules, to-dos and the board model; drives the runner and the chat port.
 // Everything else (Discord adapter, web server, main) is a client of this class. See docs/architecture/design.md sections 2, 6, 7, 8, 12, 13.
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,7 +32,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import { DISMISS_LABEL, ERROR_LABEL, type PrFeed } from './prs.ts';
+import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -259,15 +258,13 @@ export interface HubOptions {
     ffmpeg?: string; // path of ffmpeg for the voice download (tests)
     joinRun?: review.Run; // runs ffmpeg or tar for the voice download (tests)
     checkout?: typeof review.checkout;
-    gh?: review.Run; // gh for the !review <PR url> label calls (default: the real one)
+    gh?: review.Run; // gh for the Dismiss / Restore label calls (default: the real one)
     putToDrop?: typeof putToDrop;
     rulesFiles?: rules.RulesConfig;
     homeDir?: string;
     sayRetryMs?: number; // base backoff between tries of a failed final post (default 1000)
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
-    run?: review.Run; // runs the review-cancel script (default: the real one)
-    spawnDetached?: (cmd: string, args: string[]) => Promise<void>; // starts the review script without waiting for it (default: spawnDetached below)
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
   };
 }
@@ -307,18 +304,6 @@ export function extractFiles(t: string): { text: string; requested: string[] } {
 }
 
 const PR_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
-
-/** Starts a process that outlives the call; resolves once it is running, rejects when it cannot start (ENOENT, EACCES, ...). */
-export function spawnDetached(cmd: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const c = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
-    c.once('error', reject); // stays attached: an 'error' with no listener would crash the hub
-    c.once('spawn', () => {
-      c.unref();
-      resolve();
-    });
-  });
-}
 
 /** One segment of a chunked browser recording: its audio file. */
 interface VoicePart {
@@ -1560,107 +1545,6 @@ export class Hub implements HubApi {
     return threadId ? { ok: true, text, threadId } : { ok: false, text };
   }
 
-  /** Cancelling a Reviewing PR dismisses it first (the `review-dismissed` label), then kills the running review: the laptop's cancel only kills, and without the label the PR is requeued on the next tick. */
-  async cancelReview(url: string): Promise<{ ok: boolean; text: string }> {
-    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
-    if (!m) return { ok: false, text: 'Cancel failed: not a pull request url.' };
-    const err = await this.addDismissLabel(m[1]!, m[2]!);
-    if (err) return { ok: false, text: `Cancel failed: could not dismiss the PR: ${err}` };
-    const res = await this.killReview(url);
-    await this.pollPrs(); // the card leaves the lists now, not at the next poll
-    return res;
-  }
-
-  /** Runs the laptop's cancel script (kills the running review); the PR is already dismissed by then. */
-  private async killReview(url: string): Promise<{ ok: boolean; text: string }> {
-    const script =
-      this.settings.reviewCancelScript ??
-      path.join(this.settings.sourceRoot, '_claude', 'tools', 'pr-autoreview-cancel.ps1');
-    if (!fs.existsSync(script))
-      return {
-        ok: false,
-        text: `PR dismissed, but cancel failed: script not found at ${script}, set reviewCancelScript in config.json.`,
-      };
-    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, url];
-    const r = await (this.deps.run ?? review.run)('powershell', args, { timeoutMs: 60_000 });
-    const out = r.stdout.trim();
-    if (r.code === 0 && out === 'stopped') return { ok: true, text: 'Review cancelled and PR dismissed.' };
-    if (r.code === 0 && out === 'not-running')
-      return { ok: true, text: 'PR dismissed; no running review for that PR.' };
-    const why = r.timedOut ? 'timed out' : (r.stderr.trim() || out || `exit ${r.code}`).split('\n')[0]!.slice(0, 100);
-    return { ok: false, text: `PR dismissed, but cancel failed: ${why}` };
-  }
-
-  /** The board's "Queue": labels the PR automated-review AND forces the review now (the same as Start now), so the click is never left to the tick's scan order, back-off or slot queue. */
-  async queueReview(url: string): Promise<{ ok: boolean; text: string }> {
-    const r = review.parseReviewArg(url);
-    if (!r?.n) return { ok: false, text: 'Queue failed: not a pull request url.' };
-    const x = await this.addReviewLabel(`${r.owner}/${r.repo}`, r.n);
-    if (!x.ok) return { ok: false, text: `Queue failed: could not label ${r.owner}/${r.repo}#${r.n}: ${x.error}` };
-    const s = await this.startReview(`https://github.com/${r.owner}/${r.repo}/pull/${r.n}`);
-    return s.ok ? { ok: true, text: 'Queued for review.' } : s;
-  }
-
-  /** Puts a pending `automated-review/running` status "queued by owner" on the PR head: the board shows the click at once and keeps showing it until the review task replaces it with running / error. Best effort. */
-  private async markForced(url: string, state: 'pending' | 'error', description: string): Promise<void> {
-    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
-    if (!m) return;
-    const gh = this.deps.gh ?? review.run;
-    // gh stderr is URLs and messages, never a token; only its first line, capped, goes to the log (at most once a minute per PR)
-    const fail = (r: { code: number | null; stderr: string; timedOut?: boolean }, what: string): void => {
-      if (!this.logGate(`review status|${url}|${what}`)) return;
-      const detail = (r.timedOut ? 'timed out' : r.stderr.trim().split('\n')[0] || `exit ${r.code}`).slice(0, 200);
-      this.log.warn('review status', { id: url, detail: `${what}: ${detail}` });
-    };
-    try {
-      const head = await gh('gh', ['api', `repos/${m[1]}/pulls/${m[2]}`, '--jq', '.head.sha'], { timeoutMs: 30_000 });
-      const sha = head.stdout.trim();
-      if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha))
-        return fail(head.code === 0 ? { ...head, stderr: 'no head sha in the reply' } : head, 'head lookup');
-      const post = await gh(
-        'gh',
-        [
-          'api',
-          '-X',
-          'POST',
-          `repos/${m[1]}/statuses/${sha}`,
-          '-f',
-          `state=${state}`,
-          '-f',
-          'context=automated-review/running',
-          '-f',
-          `description=${description.slice(0, 140)}`,
-        ],
-        { timeoutMs: 30_000 },
-      );
-      if (post.code !== 0) fail(post, 'status post');
-    } catch (e) {
-      fail({ code: null, stderr: short(e) }, 'gh call');
-    }
-  }
-
-  /** The k3s orchestrator retries an `error` head only when a person removes the label: Queue / Start now do that. Best effort, never throws; a missing label (404) is the normal case. */
-  private async removeErrorLabel(url: string): Promise<void> {
-    const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
-    if (!m) return;
-    try {
-      const r = await (this.deps.gh ?? review.run)(
-        'gh',
-        ['api', '-X', 'DELETE', `repos/${m[1]}/issues/${m[2]}/labels/${encodeURIComponent(ERROR_LABEL)}`],
-        { timeoutMs: 30_000 },
-      );
-      if (r.code === 0 || /404|Not Found|Label does not exist/i.test(r.stderr)) return;
-      if (this.logGate(`review status|${url}|error label`))
-        this.log.warn('review status', {
-          id: url,
-          detail: `error label removal: ${(r.timedOut ? 'timed out' : r.stderr.trim().split('\n')[0] || `exit ${r.code}`).slice(0, 200)}`,
-        });
-    } catch (e) {
-      if (this.logGate(`review status|${url}|error label`))
-        this.log.warn('review status', { id: url, detail: `error label removal: ${short(e)}` });
-    }
-  }
-
   /** Brings a dismissed PR back: removes the `review-dismissed` label (the label is the state). */
   async restoreReview(url: string): Promise<{ ok: boolean; text: string }> {
     const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -1714,27 +1598,6 @@ export class Hub implements HubApi {
     if (err) return { ok: false, text: `Dismiss failed: ${err}` };
     await this.pollPrs(); // the card leaves the lists now, not at the next poll
     return { ok: true, text: 'Dismissed.' };
-  }
-
-  async startReview(url: string): Promise<{ ok: boolean; text: string }> {
-    const script =
-      this.settings.reviewStartScript ?? path.join(this.settings.sourceRoot, '_claude', 'tools', 'pr-autoreview.ps1');
-    if (!fs.existsSync(script))
-      return { ok: false, text: `Start failed: script not found at ${script}, set reviewStartScript in config.json.` };
-    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Pr', url];
-    await this.removeErrorLabel(url);
-    await this.markForced(url, 'pending', 'queued by owner, review starting');
-    // a review runs for many minutes: started detached, its progress shows on the PR card through the feed
-    try {
-      await (this.deps.spawnDetached ?? spawnDetached)('powershell', args);
-    } catch (e) {
-      this.log.error('review start', { detail: short(e) });
-      await this.markForced(url, 'error', `start failed: ${short(e)}`);
-      await this.pollPrs();
-      return { ok: false, text: `Start failed: ${short(e).slice(0, 100)}` };
-    }
-    await this.pollPrs(); // the card shows "queued by you" now, not at the next poll
-    return { ok: true, text: 'Review starting.' };
   }
 
   async reopen(threadId: string): Promise<{ ok: boolean; text: string }> {
@@ -2320,49 +2183,12 @@ export class Hub implements HubApi {
     );
   }
 
-  // !review <PR url>: opt the PR in to the machine's automatic review with the `automated-review` label (created in the repo when missing).
-  private async labelPr(r: review.ReviewTarget): Promise<string> {
-    const repo = `${r.owner}/${r.repo}`;
-    const x = await this.addReviewLabel(repo, r.n!);
-    return x.ok
-      ? `${repo}#${r.n} labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop.${r.text ? ` The text after the URL was ignored: the automatic review takes no instructions.` : ''}`
-      : `!review failed: could not label ${repo}#${r.n}: ${x.error}`;
-  }
-
-  /** Creates the `automated-review` label in the repo when missing and puts it on the PR (the opt-in to the automatic review). */
-  private async addReviewLabel(repo: string, n: number | string): Promise<{ ok: true } | { ok: false; error: string }> {
-    const gh = this.deps.gh ?? review.run;
-    // fails when the label already exists: fine, the next call decides
-    await gh(
-      'gh',
-      [
-        'label',
-        'create',
-        'automated-review',
-        '-R',
-        repo,
-        '--color',
-        '0e8a16',
-        '--description',
-        'Opt this PR in to automatic review',
-      ],
-      { timeoutMs: 30_000 },
-    );
-    const x = await gh(
-      'gh',
-      ['api', '-X', 'POST', `repos/${repo}/issues/${n}/labels`, '-f', 'labels[]=automated-review'],
-      {
-        timeoutMs: 30_000,
-      },
-    );
-    return x.code === 0 ? { ok: true } : { ok: false, error: (x.stderr.trim() || `gh exited ${x.code}`).slice(0, 200) };
-  }
-
   private async reviewCmd(arg: string): Promise<string> {
     const r = review.parseReviewArg(arg);
     if (!r)
       return '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]';
-    if (r.n) return this.labelPr(r);
+    if (r.n)
+      return '!review takes a repository URL: automated PR reviews run in the external orchestrator, the hub only shows their state.';
     const pack = path.join(this.reviewScriptsDir(), 'pack-findings.ps1');
     if (!fs.existsSync(pack))
       return `!review failed: pack-findings.ps1 not found at ${pack}, set reviewScriptsDir in config.json.`;

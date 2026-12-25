@@ -10,7 +10,7 @@ Rules for where actions go on the board and how they look. They are drawn from p
 | Thread list header                                    | Right end, next to the "Threads" label                               | Square icon buttons (`ib`)            | 🔍 find, ✉ unread only, open folder new group, + new thread |
 | Thread list, Hub (main) row                           | Right end of the row, directly below the "+" button of the header    | Square icon button (`ib`)             | closed folder collapse all groups                           |
 | Thread list row                                       | Not on the row itself: right-click menu (long-press on touch)        | Menu items                            | Rename, Open in Discord, Move to top, Move to bottom, Close |
-| Popover rows (top chips: Schedules, To-dos, PR cards) | **Left column** of the row, fixed width (74 px), before the row text | Text action with a leading symbol     | ✕ Cancel, ↺ Restore, ↺ Retry, ▶ Start now                   |
+| Popover rows (top chips: Schedules, To-dos, PR cards) | **Left column** of the row, fixed width (74 px), before the row text | Text action with a leading symbol     | ✕ Cancel, ↺ Restore, ↺ Retry                                |
 | Composer                                              | Inside the composer box, right side                                  | Icon buttons, then the primary button | 🎙 record, Send                                              |
 | Recording bar                                         | Inside the bar, after the timer                                      | Small text buttons (`rb`)             | ⏸ Pause, ✕ Cancel, ✓ Done (sends)                           |
 | Message                                               | On hover, top right of the message                                   | Small overlay button                  | Mark unread                                                 |
@@ -19,22 +19,22 @@ Rules for where actions go on the board and how they look. They are drawn from p
 ## Colour and symbol
 
 - **Stops or removes something:** red (`--bad`). Uses the ✕ symbol in text actions. Examples: Stop, Close, Cancel, Sign out.
-- **Starts, restores or retries:** accent blue (`--acc`). Uses ▶ or ↺. Examples: Start now, Restore, Retry.
+- **Starts, restores or retries:** accent blue (`--acc`). Uses ▶ or ↺. Examples: Restore, Retry.
 - **Neutral actions:** the default button colour. Examples: Pause, Compact, Move to top.
 - One primary (filled) button per area at most: Send in the composer, Create in the new-thread box.
 
 ## Confirmation
 
-- **Irreversible, or kills running work:** two clicks. The first click changes the label to "Click again…" for 4 seconds (the `twoClick` helper). Examples: Close a thread, Cancel a running review, Sign out.
+- **Irreversible, or kills running work:** two clicks. The first click changes the label to "Click again…" for 4 seconds (the `twoClick` helper). Examples: Close a thread, Dismiss a PR, Sign out.
 - **Discards recorded input:** a modal with an explicit choice. Example: discarding a voice recording.
 - **A voice recording streams in pieces:** the recorder cuts at silence (1 s quiet after at least 10 s of audio, or at 120 s) and sends each piece to the hub while you keep talking; the hub keeps them and, when you press Done, transcribes the whole recording in one pass (so the transcriber keeps its look-back context across pieces). Each piece stays on this device until the hub has it, and the piece being recorded is saved every 5 seconds (a crash or a closed tab loses the last few seconds at most). The hub deletes a recording nobody finished after 6 hours idle (see docs/operations.md). If a piece cannot be sent, nothing is dropped: a dialog offers Send, Save as file (one file per piece) or Discard (two clicks); it also appears on the next page load after a closed tab or crash.
-- **Reversible or harmless:** one click, no confirmation. Examples: cancelling a schedule (it can be restored), Start now, Pause, Move to top.
+- **Reversible or harmless:** one click, no confirmation. Examples: cancelling a schedule (it can be restored), Restore, Pause, Move to top.
 
 ## Results
 
-- The result appears **where the action was**: it replaces the action text in place (e.g. "Review cancelled.", "⚠ No running review for that PR."). It does not go to the chat of whichever thread is open.
+- The result appears **where the action was**: it replaces the action text in place (e.g. "Dismissed.", "⚠ Dismiss failed: ..."). It does not go to the chat of whichever thread is open.
 - A failure starts with ⚠ and says why in one short line.
-- State shown elsewhere (chips, dots, counts) updates when the hub pushes the next state. The one exception is an action whose outcome is certain (Queue, Start now, Dismiss, Restore): the board moves the card at once so the owner sees it worked, and the next push replaces it with the real state.
+- State shown elsewhere (chips, dots, counts) updates when the hub pushes the next state. The one exception is an action whose outcome is certain (Dismiss, Restore): the board moves the card at once so the owner sees it worked, and the next push replaces it with the real state.
 
 ## Links
 

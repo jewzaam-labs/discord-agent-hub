@@ -177,6 +177,15 @@ test('loadSettings: external locations are optional, absolute paths', () => {
   );
 });
 
+test('loadSettings: the removed reviewStartScript / reviewCancelScript keys in an old config.json are ignored', () => {
+  const rel = { reviewStartScript: 'rel.ps1', reviewCancelScript: '/x/c.ps1' };
+  withDir({ ...ids, ...rel }, (dir) => {
+    const s = loadSettings(dir, {}) as unknown as Record<string, unknown>;
+    assert.equal(s.reviewStartScript, undefined);
+    assert.equal(s.reviewCancelScript, undefined);
+  });
+});
+
 test('loadSettings: warns when a fileRoot contains the home folder or the source root', (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   withDir({ fileRoots: [path.resolve(os.homedir(), '..')] }, (dir) => loadSettings(dir));

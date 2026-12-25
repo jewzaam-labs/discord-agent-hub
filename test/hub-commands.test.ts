@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { HELP } from '../src/service/commands.ts';
-import { DUMP_PROMPT, spawnDetached } from '../src/service/hub.ts';
+import { DUMP_PROMPT } from '../src/service/hub.ts';
 import { normalizeState } from '../src/service/state.ts';
 import type { AuthPort } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -675,47 +674,13 @@ const labelHub = (t: { after: (f: () => void) => void }, results: { code: number
   return { h, calls };
 };
 
-test('!review <PR url>: creates the label, adds it, no thread or checkout', async (t) => {
+test('!review <PR url>: says reviews run in the orchestrator; no gh call, no thread or checkout', async (t) => {
   const { h, calls } = labelHub(t, []);
   const r = await say(h, 'main', '!review https://github.com/o/r/pull/7 ignored text');
-  assert.equal(
-    txt(r),
-    'o/r#7 labelled automated-review: the automatic review picks it up within about 10 minutes (once it is ready, not a draft). Remove the label to stop. The text after the URL was ignored: the automatic review takes no instructions.',
-  );
-  assert.deepEqual(
-    calls.map((c) => [c.cmd, ...c.args]),
-    [
-      [
-        'gh',
-        'label',
-        'create',
-        'automated-review',
-        '-R',
-        'o/r',
-        '--color',
-        '0e8a16',
-        '--description',
-        'Opt this PR in to automatic review',
-      ],
-      ['gh', 'api', '-X', 'POST', 'repos/o/r/issues/7/labels', '-f', 'labels[]=automated-review'],
-    ],
-  );
-  assert.ok(calls.every((c) => c.timeoutMs === 30_000));
+  assert.match(txt(r), /takes a repository URL: automated PR reviews run in the external orchestrator/);
+  assert.equal(calls.length, 0);
   assert.equal(h.chat.threads.length, 0);
   assert.equal(h.runner.sent.length, 0);
-});
-
-test('!review <PR url>: a failing label create (label exists) is ignored; a failing add is reported', async (t) => {
-  const ok = labelHub(t, [{ code: 1, stderr: 'already exists' }, { code: 0 }]);
-  assert.match(
-    txt(await say(ok.h, 'main', '!review https://github.com/o/r/pull/7')),
-    /^o\/r#7 labelled automated-review.*Remove the label to stop\.$/,
-  );
-  const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: ` ${'x'.repeat(300)}` }]);
-  assert.equal(
-    txt(await say(bad.h, 'main', '!review https://github.com/o/r/pull/8')),
-    `!review failed: could not label o/r#8: ${'x'.repeat(200)}`,
-  );
 });
 
 test('list order: new and reopened threads go to the top, close removes, set order sticks and ignores unknown ids', async (t) => {
@@ -810,109 +775,6 @@ test('the board gets the Discord server id for thread links (null without one)',
   assert.equal(b.hub.snapshot().discordGuildId, '555');
 });
 
-test('cancelReview: runs the cancel script and maps its output', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cancel-')), 'c.ps1');
-  fs.writeFileSync(script, '');
-  const url = 'https://github.com/o/r/pull/3';
-  let res = { code: 0 as number | null, stdout: 'stopped\r\n', stderr: '', timedOut: false };
-  const seen: { cmd: string; args: string[]; ms?: number }[] = [];
-  const h = makeHub({
-    settings: { reviewCancelScript: script },
-    hub: {
-      deps: {
-        gh: async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }),
-        run: async (cmd, args, o) => (seen.push({ cmd, args, ms: o?.timeoutMs }), res),
-      },
-    },
-  });
-  t.after(h.cleanup);
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'Review cancelled and PR dismissed.' });
-  assert.equal(seen[0]!.cmd, 'powershell');
-  assert.deepEqual(seen[0]!.args.slice(-3), ['-File', script, url]);
-  assert.equal(seen[0]!.ms, 60_000);
-  res = { ...res, stdout: 'not-running\n' };
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: true, text: 'PR dismissed; no running review for that PR.' });
-  res = { code: 1, stdout: '', stderr: 'boom\nmore', timedOut: false };
-  assert.deepEqual(await h.hub.cancelReview(url), { ok: false, text: 'PR dismissed, but cancel failed: boom' });
-  res = { code: 0, stdout: 'huh', stderr: '', timedOut: false };
-  assert.equal((await h.hub.cancelReview(url)).ok, false);
-  const missing = makeHub({
-    settings: { reviewCancelScript: '/nope/c.ps1' },
-    hub: { deps: { gh: async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }), run: async () => res } },
-  });
-  t.after(missing.cleanup);
-  const m = await missing.hub.cancelReview(url);
-  assert.equal(m.ok, false);
-  assert.match(m.text, /not found at \/nope\/c\.ps1, set reviewCancelScript/);
-});
-
-test('cancelReview: labels review-dismissed before the script runs; a failed label returns the error and never runs the script', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cancel-')), 'c.ps1');
-  fs.writeFileSync(script, '');
-  const url = 'https://github.com/o/r/pull/3';
-  const mk = (labelCode: number) => {
-    const order: string[] = [];
-    const h = makeHub({
-      settings: { reviewCancelScript: script },
-      hub: {
-        deps: {
-          gh: async (_c, args) => {
-            order.push('gh:' + args.slice(0, 2).join(' '));
-            const code = args[0] === 'api' ? labelCode : 0;
-            return { code, stdout: '', stderr: code ? 'boom\nmore' : '', timedOut: false };
-          },
-          run: async () => (order.push('script'), { code: 0, stdout: 'stopped\n', stderr: '', timedOut: false }),
-        },
-      },
-    });
-    t.after(h.cleanup);
-    return { h, order };
-  };
-  const ok = mk(0);
-  assert.deepEqual(await ok.h.hub.cancelReview(url), { ok: true, text: 'Review cancelled and PR dismissed.' });
-  assert.deepEqual(ok.order.slice(0, 3), ['gh:label create', 'gh:api -X', 'script']);
-  const bad = mk(1);
-  assert.deepEqual(await bad.h.hub.cancelReview(url), {
-    ok: false,
-    text: 'Cancel failed: could not dismiss the PR: boom',
-  });
-  assert.ok(!bad.order.includes('script'));
-  assert.equal((await bad.h.hub.cancelReview('https://github.com/o/r/issues/3')).ok, false);
-});
-
-test('startReview: starts the review script detached with -Pr <url>', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'start-')), 'r.ps1');
-  fs.writeFileSync(script, '');
-  const url = 'https://github.com/o/r/pull/4';
-  const seen: { cmd: string; args: string[] }[] = [];
-  let fail = false;
-  const h = makeHub({
-    settings: { reviewStartScript: script },
-    hub: {
-      deps: {
-        spawnDetached: async (cmd, args) => {
-          if (fail) throw new Error('spawn EACCES');
-          seen.push({ cmd, args });
-        },
-      },
-    },
-  });
-  t.after(h.cleanup);
-  assert.deepEqual(await h.hub.startReview(url), { ok: true, text: 'Review starting.' });
-  assert.equal(seen[0]!.cmd, 'powershell');
-  assert.deepEqual(seen[0]!.args.slice(-4), ['-File', script, '-Pr', url]);
-  fail = true;
-  assert.deepEqual(await h.hub.startReview(url), { ok: false, text: 'Start failed: spawn EACCES' });
-  const missing = makeHub({ settings: { reviewStartScript: '/nope/r.ps1' } });
-  t.after(missing.cleanup);
-  assert.match((await missing.hub.startReview(url)).text, /not found at \/nope\/r\.ps1, set reviewStartScript/);
-});
-
-test('spawnDetached: resolves once the process runs, rejects when it cannot start', async () => {
-  await spawnDetached(process.execPath, ['-e', '']);
-  await assert.rejects(spawnDetached('no-such-command-xyz', []), /ENOENT/);
-});
-
 test('the snapshot carries the last user message, truncated, for the board hover preview', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
@@ -933,106 +795,13 @@ test('dismissReview: labels the PR review-dismissed (creating the label), reject
     '-f',
     'labels[]=review-dismissed',
   ]);
+  assert.equal(ok.calls.length, 2, 'dismissing (also a Reviewing PR) only sets the label: no script, no other call');
   assert.equal((await ok.h.hub.dismissReview('https://github.com/o/r/issues/7')).ok, false);
   const bad = labelHub(t, [{ code: 0 }, { code: 1, stderr: 'boom\nmore' }]);
   assert.deepEqual(await bad.h.hub.dismissReview('https://github.com/o/r/pull/8'), {
     ok: false,
     text: 'Dismiss failed: boom',
   });
-});
-
-test('queueReview: labels the PR, marks the head queued by owner and forces the review now (-Pr); failures are reported on the card', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-')), 'r.ps1');
-  fs.writeFileSync(script, '');
-  const sha = 'a'.repeat(40);
-  const calls: string[][] = [];
-  const spawned: string[][] = [];
-  let failLabel = false;
-  let failSpawn = false;
-  const h = makeHub({
-    settings: { reviewStartScript: script },
-    hub: {
-      deps: {
-        gh: async (_cmd, args) => {
-          calls.push(args);
-          const label = args.some((a) => a.endsWith('/labels'));
-          if (label && failLabel) return { code: 1, stdout: '', stderr: 'nope\nmore', timedOut: false };
-          const head = args[1] === 'repos/o/r/pulls/7';
-          return { code: 0, stdout: head ? sha + '\n' : '', stderr: '', timedOut: false };
-        },
-        spawnDetached: async (_cmd, args) => {
-          if (failSpawn) throw new Error('spawn EACCES');
-          spawned.push(args);
-        },
-        checkout: async () => assert.fail('a PR url is never checked out'),
-      },
-    },
-  });
-  t.after(h.cleanup);
-  assert.deepEqual(await h.hub.queueReview('https://github.com/o/r/pull/7'), { ok: true, text: 'Queued for review.' });
-  assert.ok(calls.some((a) => a.includes('labels[]=automated-review')));
-  const mark = calls.find((a) => a.includes(`repos/o/r/statuses/${sha}`))!;
-  assert.ok(mark.includes('state=pending') && mark.includes('description=queued by owner, review starting'));
-  assert.deepEqual(
-    spawned[0]!.slice(-2),
-    ['-Pr', 'https://github.com/o/r/pull/7'],
-    'the click is a forced review, not a hope for the tick',
-  );
-  assert.equal((await h.hub.queueReview('https://github.com/o/r')).ok, false);
-  failSpawn = true;
-  assert.equal((await h.hub.queueReview('https://github.com/o/r/pull/7')).ok, false);
-  assert.ok(calls.some((a) => a.includes('state=error') && a.some((x) => x.startsWith('description=start failed'))));
-  failLabel = true;
-  assert.match(
-    (await h.hub.queueReview('https://github.com/o/r/pull/8')).text,
-    /^Queue failed: could not label o\/r#8: nope/,
-  );
-});
-
-test('queueReview: a failing head lookup or status POST is logged once a minute and never throws', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-')), 'r.ps1');
-  fs.writeFileSync(script, '');
-  let failHead = false;
-  let failPost = false;
-  const h = makeHub({
-    settings: { reviewStartScript: script },
-    hub: {
-      deps: {
-        gh: async (_cmd, args) => {
-          if (args.includes('DELETE')) return { code: 0, stdout: '', stderr: '', timedOut: false }; // error-label removal: not under test here
-          if (args[1] === 'repos/o/r/pulls/7')
-            return failHead
-              ? { code: 1, stdout: '', stderr: 'HTTP 502 https://api.github.com\nmore', timedOut: false }
-              : { code: 0, stdout: 'a'.repeat(40), stderr: '', timedOut: false };
-          return failPost
-            ? { code: 1, stdout: '', stderr: 'x'.repeat(300), timedOut: false }
-            : { code: 0, stdout: '', stderr: '', timedOut: false };
-        },
-        spawnDetached: async () => {},
-      },
-    },
-  });
-  t.after(h.cleanup);
-  const url = 'https://github.com/o/r/pull/7';
-  const recs = () => h.logs.filter((l) => l[0] === 'review status');
-  failHead = true;
-  assert.equal((await h.hub.startReview(url)).ok, true, 'best effort: the review still starts');
-  assert.deepEqual(
-    recs().map((l) => l.slice(1)),
-    [[url, 'head lookup: HTTP 502 https://api.github.com']],
-  );
-  await h.hub.startReview(url);
-  assert.equal(recs().length, 1, 'repeat within a minute is throttled');
-  h.clock.advance(61_000);
-  await h.hub.startReview(url);
-  assert.equal(recs().length, 2);
-  failHead = false;
-  failPost = true;
-  assert.equal((await h.hub.startReview(url)).ok, true);
-  assert.equal(recs().length, 3);
-  assert.equal(String(recs()[2]![2]), 'status post: ' + 'x'.repeat(200));
-  await h.hub.startReview(url);
-  assert.equal(recs().length, 3, 'post failure throttled too');
 });
 
 test('restoreReview: removes the review-dismissed label, rejects non-PR urls, reports a failed removal', async (t) => {
@@ -1045,33 +814,4 @@ test('restoreReview: removes the review-dismissed label, rejects non-PR urls, re
     ok: false,
     text: 'Restore failed: nope',
   });
-});
-
-test('startReview / queueReview remove the automated-review/error label (the cluster retries only then); a failure never throws', async (t) => {
-  const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'errlabel-')), 'r.ps1');
-  fs.writeFileSync(script, '');
-  const calls: string[][] = [];
-  let reply = { code: 0, stderr: '' };
-  const h = makeHub({
-    settings: { reviewStartScript: script },
-    hub: {
-      deps: {
-        gh: async (_cmd, args) => {
-          calls.push(args);
-          const del = args.includes('DELETE');
-          return { code: del ? reply.code : 0, stdout: '', stderr: del ? reply.stderr : '', timedOut: false };
-        },
-        spawnDetached: async () => {},
-      },
-    },
-  });
-  t.after(h.cleanup);
-  const url = 'https://github.com/o/r/pull/4';
-  assert.equal((await h.hub.startReview(url)).ok, true);
-  const del = calls.filter((a) => a.includes('DELETE'));
-  assert.deepEqual(del[0], ['api', '-X', 'DELETE', 'repos/o/r/issues/4/labels/automated-review%2Ferror']);
-  reply = { code: 1, stderr: 'gh: Label does not exist (HTTP 404)' };
-  assert.equal((await h.hub.startReview(url)).ok, true, 'a missing label is normal');
-  reply = { code: 1, stderr: 'boom' };
-  assert.equal((await h.hub.startReview(url)).ok, true, 'a failed removal does not fail the start');
 });

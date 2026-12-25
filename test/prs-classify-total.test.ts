@@ -72,7 +72,6 @@ test('precedence: dismissed > changes requested > draft > approved > no opt-in >
     review: 'clean',
     running: 'none',
     rc: 'none',
-    queuedBy: 'none',
     failed: 'none',
   };
   assert.equal(outcome(base), 'dismissed|dismissed');
@@ -105,7 +104,6 @@ test('owner question: reviewing label with a review at the head', () => {
     conflict: '0',
     running: 'none',
     rc: 'none',
-    queuedBy: 'none',
     failed: 'none',
   };
   assert.equal(outcome(c), 'ready|automated-review');

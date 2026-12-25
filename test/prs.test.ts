@@ -878,21 +878,8 @@ test('a pending automated-review/running status on the head means Reviewing, wit
   assert.notEqual(classifyPr(done, NOW, O)?.state, 'reviewing');
 });
 
-test('forced review (owner Queue / Start now): queued by you, a forced re-review shows running, a failure shows its reason', () => {
+test('a failed running status shows its reason', () => {
   const at = (state: string, description: string) => withStatusFor(state, description);
-  const queued = at('PENDING', 'queued by owner, review starting');
-  assert.equal(queued.reviewRunningSince, undefined);
-  const c = classifyPr({ ...queued, agentReview: null, approvals: [] }, NOW, O);
-  assert.deepEqual([c?.state, c?.tag], ['pending', 'queued by you']);
-  const lost = classifyPr({ ...queued, reviewQueuedSince: iso(40 * MIN), agentReview: null, approvals: [] }, NOW, O);
-  assert.equal(lost?.tag, 'queued', 'a forced request that never started falls back to the plain queue');
-  const forced = at('PENDING', 'forced review running');
-  const reviewed = { agentReview: { sha: forced.headSha, findings: 0 }, approvals: [] };
-  assert.equal(
-    classifyPr({ ...forced, ...reviewed }, NOW, O)?.state,
-    'reviewing',
-    'forced re-review of a reviewed head',
-  );
   const failed = at('ERROR', 'recipe stalled (no file activity for 30 min)');
   const f = classifyPr({ ...failed, agentReview: null, approvals: [] }, NOW, O);
   assert.deepEqual([f?.state, f?.tag, f?.tone], ['pending', 'review failed', 'r']);
@@ -920,9 +907,6 @@ test('review failure vs an existing review: shown only when newer than the revie
   );
   assert.deepEqual([newHead?.state, newHead?.tag], ['pending', 'queued']);
   assert.equal(classifyPr({ ...failedAt(5), agentReview: null }, NOW, O)?.tag, 'review failed');
-  const queued = { ...base, reviewFailed: undefined, reviewQueuedSince: iso(2 * MIN), approvals: [] };
-  assert.equal(classifyPr({ ...queued, agentReview: rev(30) }, NOW, O)?.tag, 'queued by you');
-  assert.notEqual(classifyPr({ ...queued, agentReview: rev(1) }, NOW, O)?.tag, 'queued by you');
 });
 
 test('classifyPr: no workflow and no label = manual-review, in Ready for the owner; the label or the workflow makes it automatic', () => {
@@ -1102,11 +1086,10 @@ test('state label without a review at the head, or after a push', () => {
   }
 });
 
-test('state labels leave the legacy signals alone: running status and forced queue beat the label', () => {
+test('state labels leave the running status alone: it beats the label', () => {
   const running = { ...noRev, reviewRunningSince: iso(4 * MIN) };
   assert.equal(lab('error', running)?.tag, 'running 4m');
   assert.equal(lab('pending', running)?.state, 'reviewing');
-  assert.equal(lab('error', { ...noRev, reviewQueuedSince: iso(MIN) })?.tag, 'queued by you');
 });
 
 test('state label precedence: draft, dismissed, approved, changes requested, conflict', () => {
