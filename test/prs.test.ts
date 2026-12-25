@@ -672,12 +672,40 @@ test('ghGraphql: retries 502/503/504, truncated JSON, resets and timeouts twice 
   );
 });
 
-test('classifyPr: approval by another user, or by the owner on an older commit, is not approved', () => {
-  const base = { reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: [ok()] };
+test('classifyPr: only the owner approval counts, at any commit (GitHub dismisses it when a push changes the diff)', () => {
+  const base = {
+    reviewDecision: 'APPROVED',
+    mergeStateStatus: 'CLEAN',
+    mergeable: 'MERGEABLE' as const,
+    checks: [ok()],
+  };
   const other = classifyPr(pr({ ...base, approvals: [{ login: 'mallory', sha: SHA }] }), NOW, O);
   assert.notEqual(other?.state, 'approved');
-  const stale = classifyPr(pr({ ...base, approvals: [{ login: 'jewzaam', sha: 'b'.repeat(40) }] }), NOW, O);
-  assert.notEqual(stale?.state, 'approved');
+  const older = classifyPr(pr({ ...base, approvals: [{ login: 'jewzaam', sha: 'b'.repeat(40) }] }), NOW, O);
+  assert.deepEqual([older?.state, older?.tag, older?.green], ['approved', 'ready to merge', true]);
+});
+
+// jewzaam-labs/setup-k3s#208 on 2026-12-24: approved at 9db106a, rebased to b59920b (approval kept), clean automated review at b59920b,
+// no review request left, not queued. It was shown in no list.
+test('classifyPr: setup-k3s#208 (approval at the pre-rebase head, review request gone) is approved', () => {
+  const head = 'b59920b'.padEnd(40, '0');
+  const p = pr({
+    repo: 'jewzaam-labs/setup-k3s',
+    number: 208,
+    headSha: head,
+    reviewDecision: 'APPROVED',
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviewRequestedFrom: [],
+    labels: ['automated-review', 'automated-review/ready'],
+    reviewLabel: 'ready',
+    agentReview: { sha: head, findings: 0 },
+    approvals: [{ login: 'jewzaam', sha: '9db106a'.padEnd(40, '0') }],
+    checks: [ok()],
+  });
+  const c = classifyPr(p, NOW, O);
+  assert.deepEqual([c?.state, c?.tag, c?.green], ['approved', 'ready to merge', true]);
+  assert.equal(classifyPr({ ...p, checks: [{ ...ok(), conclusion: 'failure' }] }, NOW, O)?.green, false);
 });
 
 test('toRawPr: approvals keep each author latest APPROVED review with its commit', () => {

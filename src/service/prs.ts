@@ -121,8 +121,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // was made after that review (owner 2026-12-17: re-requested and resolved = Ready, setup-k3s#152).
   const changesByOwner = !requested && !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
   const known = requested || changesByOwner || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
-  const approvedByOwner =
-    p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha);
+  const approvedByOwner = p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser));
   if (!known && !approvedByOwner) return null;
   // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
   if (p.labels?.includes(DISMISS_LABEL))
@@ -134,8 +133,10 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   if (p.isDraft) return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
   const sha7 = p.headSha.slice(0, 7);
 
-  // Only the owner's approval of the current head counts; another user's (or a stale) approval must not trigger a merge.
-  if (p.reviewDecision === 'APPROVED' && p.approvals?.some((a) => same(a.login, o.githubUser) && a.sha === p.headSha)) {
+  // Only the owner's approval counts (another user's must not trigger a merge). Not tied to the head: the ruleset dismisses an approval on a
+  // push that changes the diff and keeps it on a rebase, so GitHub's reviewDecision plus his non-dismissed approval is trusted
+  // (owner 2026-12-24, setup-k3s#208).
+  if (approvedByOwner) {
     const blocking = blockingReason(p, o);
     const req = o.requiredChecks?.length ? o.requiredChecks : null;
     const checks = req ? p.checks.filter((c) => req.includes(c.name)) : p.checks;
