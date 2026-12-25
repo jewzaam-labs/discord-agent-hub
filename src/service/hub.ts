@@ -23,6 +23,7 @@ import {
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
+import { plain } from '../util/plain.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
@@ -2663,7 +2664,7 @@ export class Hub implements HubApi {
       out.push(
         ...(out.length ? [''] : []),
         `**${titles[st]}** (${g.length})`,
-        ...g.map((c) => `- [${c.repo}#${c.number}](<${c.url}>) ${safeText(c.title, 100)} (${c.tag})`),
+        ...g.map((c) => `- [${c.repo}#${c.number}](<${c.url}>) ${plain(safeText(c.title, 100), 100)} (${c.tag})`),
       );
     }
     if (!out.length) out.push('No pull requests need attention.');
@@ -2730,14 +2731,15 @@ export class Hub implements HubApi {
       await this.reviewNotices(
         'errorNotified',
         feed.errors(),
-        (f) => `automated review failed at ${f.sha.slice(0, 7)}.${f.why ? ` ${f.why}` : ''}`,
+        (f) => `automated review failed at ${f.sha.slice(0, 7)}.`,
       );
   }
 
+  /** The reason (external status text) goes to the owner's Discord post only, sanitised and quoted; the session gets hub text alone. */
   private async reviewNotices(
     field: 'findingsNotified' | 'errorNotified',
     list: { key: string; url: string; sha: string; why?: string }[],
-    what: (f: { sha: string; why?: string }) => string,
+    what: (f: { sha: string }) => string,
   ): Promise<void> {
     const st = this.store.state;
     const first = st[field] === undefined;
@@ -2750,7 +2752,9 @@ export class Hub implements HubApi {
     };
     if (first) return record(fresh); // nothing is announced for what was already there
     for (const f of fresh) {
-      const text = `[${f.key}](${f.url}): ${what(f)}`;
+      const base = `[${f.key}](${f.url}): ${what(f)}`;
+      const reason = plain(f.why ?? '', 140);
+      const text = reason ? `${base} Reason: \`${reason}\`` : base;
       const owner = this.live(st.prOrigin[f.key] ?? '');
       const target = owner ? owner.id : 'main';
       try {
@@ -2763,7 +2767,7 @@ export class Hub implements HubApi {
       record([f]);
       if (owner)
         await this.safe('findings notice', () =>
-          this.toSession(owner, `[automated, review] ${text}`, { raw: true, typing: true }),
+          this.toSession(owner, `[automated, review] ${base}`, { raw: true, typing: true }),
         );
     }
   }
