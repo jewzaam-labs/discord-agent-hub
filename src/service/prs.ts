@@ -2,6 +2,8 @@
 import type { PrCard, PrState } from './types.ts';
 import type { Logger } from '../util/logger.ts';
 import { run as realRun } from './review.ts';
+import { healthNotices, reviewLink } from './health.ts';
+import type { HealthNotice } from './health.ts';
 import type { Run } from './review.ts';
 
 export interface RawPr {
@@ -15,6 +17,9 @@ export interface RawPr {
   updatedAt: string;
   pushedAt?: string;
   baseRef?: string;
+  baseOid?: string; // the base branch's head commit (a stacked PR's base can move while its head stays)
+  // The base branch uses a merge queue (cached lookup, only made for a PR that is behind); undefined = not asked or unknown.
+  mergeQueue?: boolean;
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus?: string;
   reviewDecision?: string | null;
@@ -48,9 +53,11 @@ export interface RawPr {
     conclusion: string | null;
     startedAt?: string | null;
   }[];
-  agentReview?: { sha: string; findings: number; at?: string } | null; // at: when the review was submitted
+  agentReview?: { sha: string; findings: number; at?: string; url?: string } | null; // at: when the review was submitted
   // each reviewer's latest APPROVED review: who and on which commit
   approvals?: { login: string; sha: string }[];
+  // each reviewer's latest decisive review when it is CHANGES_REQUESTED: who, the review's node id (dedupe key), url and commit
+  changesRequests?: { login: string; id: string; url?: string; sha: string }[];
   sentBackAt?: string | null;
 }
 
@@ -251,7 +258,8 @@ export class PrFeed {
     log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
-  private findingsList: { key: string; url: string; sha: string }[] = [];
+  private findingsList: { key: string; url: string; sha: string; review?: string }[] = [];
+  private healthList: HealthNotice[] = [];
   private errorsList: { key: string; url: string; sha: string; why?: string }[] = [];
   private seen: Set<string>;
   private conflictLogged = new Set<string>();
@@ -305,6 +313,7 @@ export class PrFeed {
       const conflicting = new Set<string>();
       const findings: PrFeed['findingsList'] = [];
       const errors: PrFeed['errorsList'] = [];
+      const health: HealthNotice[] = [];
       for (const p of prs) {
         // the label is per PR, not per head: after a push it is stale until a review of the new head exists (same signal as classifyPr's hasReview)
         if (
@@ -313,7 +322,12 @@ export class PrFeed {
           p.headSha &&
           p.agentReview?.sha === p.headSha
         )
-          findings.push({ key: `${p.repo}#${p.number}`, url: p.url, sha: p.headSha });
+          findings.push({
+            key: `${p.repo}#${p.number}`,
+            url: p.url,
+            sha: p.headSha,
+            ...(reviewLink(p.agentReview.url) ? { review: p.agentReview.url } : {}),
+          });
         // the label is per PR: it speaks for this head only with the head-bound error status too (else it is stale after a push);
         // a review at the head outranks both
         if (
@@ -340,6 +354,7 @@ export class PrFeed {
             });
         }
         const c = classifyPr(p, now, this.o);
+        health.push(...healthNotices(p, now, this.o, !!c));
         if (!c) continue;
         cards.push({
           key: `${p.repo}#${p.number}`,
@@ -361,6 +376,7 @@ export class PrFeed {
       this.list = cards;
       this.findingsList = findings;
       this.errorsList = errors;
+      this.healthList = health;
       const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
       if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
       else {
@@ -426,13 +442,18 @@ export class PrFeed {
   }
 
   /** PRs carrying `automated-review/findings` at their current head (not dismissed), as of the last poll. */
-  findings(): { key: string; url: string; sha: string }[] {
+  findings(): { key: string; url: string; sha: string; review?: string }[] {
     return this.findingsList;
   }
 
   /** PRs with the `automated-review/error` label and error status at their current head, no review there (not dismissed), as of the last poll; `why` is the failure reason when known. */
   errors(): { key: string; url: string; sha: string; why?: string }[] {
     return this.errorsList;
+  }
+
+  /** Notices for the authoring agent (conflict, behind, CI, draft left alone, changes requested), as of the last poll; dismissed PRs have none. */
+  health(): HealthNotice[] {
+    return this.healthList;
   }
 
   announced(): string[] {
@@ -451,10 +472,10 @@ const LIST_FIELDS = `id number url title isDraft labels(first: 20) { nodes { nam
   reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt description } } } } } } }`;
-const MERGE_FIELDS = `id mergeable mergeStateStatus`;
+const MERGE_FIELDS = `id mergeable mergeStateStatus baseRefOid`;
 const DETAIL_FIELDS = `id
   timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
-  reviews(last: 30) { nodes { body submittedAt state author { login } commit { oid } } }
+  reviews(last: 30) { nodes { id url body submittedAt state author { login } commit { oid } } }
   reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
 
 interface GqlPr {
@@ -468,6 +489,8 @@ interface GqlPr {
   updatedAt: string;
   mergeable: RawPr['mergeable'];
   mergeStateStatus: string;
+  baseRefOid?: string;
+  mergeQueue?: boolean;
   reviewDecision: string | null;
   mergeQueueEntry?: { id: string } | null;
   autoMergeRequest?: { enabledAt: string | null } | null;
@@ -483,6 +506,8 @@ interface GqlPr {
   };
   reviews?: {
     nodes: ({
+      id?: string;
+      url?: string;
       body: string;
       submittedAt: string | null;
       state?: string;
@@ -546,7 +571,12 @@ export function toRawPr(g: GqlPr): RawPr {
     const open = (g.reviewThreads?.nodes ?? []).filter(
       (t) => t && !t.isResolved && FINDING.test(t.comments.nodes[0]?.body ?? ''),
     ).length;
-    agentReview = { sha: last.commit.oid, findings: inBody + open, at: last.submittedAt ?? undefined };
+    agentReview = {
+      sha: last.commit.oid,
+      findings: inBody + open,
+      at: last.submittedAt ?? undefined,
+      ...(last.url ? { url: last.url } : {}),
+    };
   }
   // Latest decisive review per author (comments do not change a verdict); keep the approving ones.
   const latest = new Map<string, NonNullable<(typeof reviews)[number]>>();
@@ -559,6 +589,11 @@ export function toRawPr(g: GqlPr): RawPr {
   for (const r of byTime) latest.set(r.author!.login.toLowerCase(), r);
   const changesRequestedBy = [...latest.values()].flatMap((r) =>
     r.state === 'CHANGES_REQUESTED' ? [r.author!.login] : [],
+  );
+  const changesRequests = [...latest.values()].flatMap((r) =>
+    r.state === 'CHANGES_REQUESTED' && r.id && r.commit
+      ? [{ login: r.author!.login, id: r.id, ...(r.url ? { url: r.url } : {}), sha: r.commit.oid }]
+      : [],
   );
   const approvals = [...latest.values()].flatMap((r) =>
     r.state === 'APPROVED' && r.commit ? [{ login: r.author!.login, sha: r.commit.oid }] : [],
@@ -576,6 +611,8 @@ export function toRawPr(g: GqlPr): RawPr {
     updatedAt: g.updatedAt,
     pushedAt: commit?.committedDate, // shortcut: the commit date stands in for the push time (Commit.pushedDate was removed); upgrade with a pushed event
     baseRef: g.baseRefName,
+    ...(g.baseRefOid ? { baseOid: g.baseRefOid } : {}),
+    ...(g.mergeQueue !== undefined ? { mergeQueue: g.mergeQueue } : {}),
     mergeable: g.mergeable,
     mergeStateStatus: g.mergeStateStatus,
     reviewDecision: g.reviewDecision,
@@ -589,6 +626,7 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
     ...(stateLabels.length > 1 ? { reviewLabelConflict: true } : {}),
     changesRequestedBy,
+    changesRequests,
     everRequestedFrom: (g.timelineItems?.nodes ?? []).flatMap((n) =>
       n?.requestedReviewer?.login ? [n.requestedReviewer.login] : [],
     ),
@@ -617,6 +655,7 @@ const WORKFLOW_BATCH = 10;
 const MERGE_BATCH = 20;
 const MERGE_TTL_MS = 2 * 60_000; // the base can move without the PR changing: merge state is re-read this often at the latest
 const DETAIL_TTL_MS = 15 * 60_000; // resolving a thread need not move updatedAt: a PR's detail is re-read this often at the latest
+const MERGE_QUEUE_TTL_MS = 6 * 3600_000; // fail closed: an unknown answer is treated as 'has a queue'
 const WORKFLOW_TTL_MS = 6 * 3600_000; // shortcut: not invalidated on label/state change; a new workflow file is seen after this
 const RETRY_DELAYS_MS = [1000, 3000]; // jittered +-25%
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -641,15 +680,24 @@ export interface PrFetchCache {
   details: Map<string, { head: string; updatedAt: string; at: number; d: Detail }>;
   merge: Map<
     string,
-    { head: string; updatedAt: string; at: number; mergeable: RawPr['mergeable']; mergeStateStatus: string }
+    {
+      head: string;
+      updatedAt: string;
+      at: number;
+      mergeable: RawPr['mergeable'];
+      mergeStateStatus: string;
+      baseOid?: string;
+    }
   >;
   workflows: Map<string, { at: number; has: boolean }>;
+  mergeQueues: Map<string, { at: number; has: boolean }>; // 'owner/repo base'
 }
 export const newPrCache = (): PrFetchCache => ({
   searches: new Map(),
   details: new Map(),
   merge: new Map(),
   workflows: new Map(),
+  mergeQueues: new Map(),
 });
 /** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
 export type PrFetchResult = RawPr[] & { errors?: string[]; retryAfterMs?: number; backlog?: boolean };
@@ -809,6 +857,7 @@ export async function ghFetch(
         id: string;
         mergeable: RawPr['mergeable'];
         mergeStateStatus: string;
+        baseRefOid?: string;
       } | null)[]) {
         const g = m && open.get(m.id);
         if (m && g)
@@ -818,11 +867,32 @@ export async function ghFetch(
             at: now,
             mergeable: m.mergeable,
             mergeStateStatus: m.mergeStateStatus,
+            ...(m.baseRefOid ? { baseOid: m.baseRefOid } : {}),
           });
       }
     } catch (e) {
       fail('merge state', e);
       break;
+    }
+  }
+
+  // merge queue of the base branch, only for PRs that are behind (the behind notice is not sent on a queue); cached per repo and base, no `fail`:
+  // an unknown answer just means no notice
+  for (const [id, g] of open) {
+    const base = g.baseRefName;
+    if (cache.merge.get(id)?.mergeStateStatus !== 'BEHIND' || !REPO.test(g.repository.nameWithOwner) || !base) continue;
+    const k = `${g.repository.nameWithOwner} ${base}`;
+    if (now - (cache.mergeQueues.get(k)?.at ?? -Infinity) <= MERGE_QUEUE_TTL_MS) continue;
+    const [owner, name] = g.repository.nameWithOwner.split('/');
+    try {
+      const data = await ghGraphql(
+        `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { mergeQueue(branch: ${JSON.stringify(base)}) { id } } }`,
+        o,
+      );
+      if (!data.repository) break; // not an answer about this repo: unknown
+      cache.mergeQueues.set(k, { at: now, has: !!data.repository?.mergeQueue });
+    } catch {
+      break; // rate limit or outage: retried on the next poll
     }
   }
 
@@ -859,11 +929,14 @@ export async function ghFetch(
     if (!d) continue; // never read yet (its detail failed): shown from the next poll that gets it
     const wf = cache.workflows.get(g.repository.nameWithOwner);
     const mg = cache.merge.get(id);
+    const mq = cache.mergeQueues.get(`${g.repository.nameWithOwner} ${g.baseRefName}`);
     out.push(
       toRawPr({
         ...g,
         mergeable: mg?.mergeable ?? 'UNKNOWN',
         mergeStateStatus: mg?.mergeStateStatus ?? 'UNKNOWN',
+        ...(mg?.baseOid ? { baseRefOid: mg.baseOid } : {}),
+        ...(mq ? { mergeQueue: mq.has } : {}),
         ...d.d,
         repository: { ...g.repository, ...(wf ? { autoReviewWorkflow: wf.has ? { __typename: 'Blob' } : null } : {}) },
       }),

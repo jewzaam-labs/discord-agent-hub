@@ -45,6 +45,7 @@ export interface PersistedState {
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
   groups: ThreadGroup[]; // owner's thread groups, in display order
   errorNotified?: string[]; // same for automated-review/error notices
+  healthNotified?: string[]; // kind-prefixed keys of the PR health notices already sent (src/service/health.ts); absent = first poll only records
   findingsNotified?: string[]; // 'owner/repo#n@sha' whose automated-review findings were announced; absent = never polled (the first poll only records)
   loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
 }
@@ -126,6 +127,8 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
   s.todos = list<TodoItem>(raw['todos'], 'to-do(s)', goodTodo) ?? s.todos;
   if (typeof raw['lastSeq'] === 'number') s.lastSeq = raw['lastSeq'];
   if (Array.isArray(raw['announcedPrs'])) s.announcedPrs = raw['announcedPrs'].filter((x) => typeof x === 'string');
+  if (Array.isArray(raw['healthNotified']))
+    s.healthNotified = raw['healthNotified'].filter((x) => typeof x === 'string');
   if (Array.isArray(raw['errorNotified'])) s.errorNotified = raw['errorNotified'].filter((x) => typeof x === 'string');
   if (Array.isArray(raw['findingsNotified']))
     s.findingsNotified = raw['findingsNotified'].filter((x) => typeof x === 'string');
