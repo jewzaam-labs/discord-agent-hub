@@ -6,6 +6,7 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
+import { chatFilesDir } from '../discord/files.ts';
 import type { ChatMessage, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
 import { parseSettings } from '../web/public/settings.js';
 
@@ -376,8 +377,24 @@ export class HubStore {
     if (this.droppedChats.has(m.threadId)) return; // the thread was closed: late events must not recreate its chat
     const c = this.chat(m.threadId);
     c.push(m);
-    if (c.length > CHAT_RING) c.splice(0, c.length - CHAT_RING);
+    if (c.length > CHAT_RING) this.dropSnapshots(m.threadId, c.splice(0, c.length - CHAT_RING));
     this.touchChat(m.threadId);
+  }
+
+  // A pruned message takes its file snapshots with it: each lives alone in <chat-files>/<thread>/<unique folder>/.
+  private dropSnapshots(threadId: string, msgs: ChatMessage[]): void {
+    if (!SAFE_ID.test(threadId)) return;
+    const base = path.join(chatFilesDir(this.dir), threadId);
+    for (const m of msgs)
+      for (const f of m.files ?? []) {
+        const d = path.dirname(f.path);
+        if (path.dirname(d) !== base) continue; // a legacy or upload path: not ours to delete
+        try {
+          fs.rmSync(d, { recursive: true, force: true });
+        } catch (e) {
+          this.log.warn('snapshot delete failed', { id: threadId, detail: (e as Error).message });
+        }
+      }
   }
 
   updateChat(threadId: string, id: string, patch: Partial<ChatMessage>): ChatMessage | null {
@@ -392,7 +409,10 @@ export class HubStore {
     this.droppedChats.add(threadId);
     this.chats.delete(threadId);
     this.dirtyChats.delete(threadId);
-    if (SAFE_ID.test(threadId)) fs.rmSync(this.chatFile(threadId), { force: true });
+    if (SAFE_ID.test(threadId)) {
+      fs.rmSync(this.chatFile(threadId), { force: true });
+      fs.rmSync(path.join(chatFilesDir(this.dir), threadId), { recursive: true, force: true });
+    }
   }
 
   private touchChat(threadId: string): void {

@@ -20,7 +20,7 @@ import {
   warnMessage,
 } from './auth-alert.ts';
 import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
-import { MAX_REQUEST_BYTES, denyList, hubGzDir, validate } from '../discord/files.ts';
+import { MAX_REQUEST_BYTES, chatFilesDir, denyList, hubGzDir, validate } from '../discord/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
 import { plain } from '../util/plain.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
@@ -1060,8 +1060,9 @@ export class Hub implements HubApi {
           continue;
         }
         total += f.size;
-        attach.push(f);
-        chatFiles.push({ name: f.name, path: f.path, size: f.size });
+        const s = this.snapshotFile(id, f);
+        attach.push(s); // Discord and the board get the same bytes: the hub's copy
+        chatFiles.push({ name: f.name, path: s.path, size: s.size });
         continue;
       }
       const b = await this.bigFile(meta, f, total, tmpDirs);
@@ -1174,6 +1175,31 @@ export class Hub implements HubApi {
   }
 
   // A file above Discord's limit: the drop first, then a gzip copy that fits, else a note.
+  // The board shows a message's file long after the session may have overwritten or deleted the original: copy it once, now.
+  // One folder per file keeps its name (Discord and the download use it). A failed copy keeps the original path (the message is never lost).
+  private snapshotFile(
+    threadId: string,
+    f: { path: string; name: string; size: number },
+  ): { path: string; name: string; size: number } {
+    try {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(threadId)) throw new Error('unsafe thread id');
+      const base = path.join(chatFilesDir(this.settings.stateDir), threadId);
+      ensureOwnerOnlyDir(base);
+      const dir = fs.mkdtempSync(path.join(base, 'f-'));
+      const dest = path.join(dir, f.name);
+      fs.copyFileSync(f.path, dest);
+      const size = fs.statSync(dest).size;
+      if (size === 0 || size > DISCORD_FILE_LIMIT) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw new Error('size changed');
+      }
+      return { path: dest, name: f.name, size };
+    } catch (e) {
+      this.log.warn('file snapshot failed, using the original path', { id: threadId, detail: full(e) });
+      return f;
+    }
+  }
+
   private async bigFile(
     meta: ThreadMeta,
     f: { path: string; name: string; size: number },
@@ -1693,6 +1719,13 @@ export class Hub implements HubApi {
       real = fs.realpathSync(f.path);
     } catch {
       return { error: `${f.name} no longer exists on the hub machine (${f.path})` };
+    }
+    // A hub snapshot: only a file inside this thread's own snapshot folder is served (no validate: it is the hub's own copy).
+    try {
+      const rel = path.relative(fs.realpathSync(path.join(chatFilesDir(this.settings.stateDir), threadId)), real);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return { path: real, name: f.name };
+    } catch {
+      // no snapshot folder for this thread: a legacy record
     }
     const inside = (root: string): boolean => {
       try {
