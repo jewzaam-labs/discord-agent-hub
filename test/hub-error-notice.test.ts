@@ -5,12 +5,13 @@ import { PrFeed, type RawPr } from '../src/service/prs.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
-type E = { key: string; url: string; sha: string; why?: string };
+type E = { key: string; url: string; sha: string; mine: boolean; why?: string };
 const URL5 = 'https://github.com/o/r/pull/5';
-const e = (sha: string, why?: string, n = 5): E => ({
+const e = (sha: string, why?: string, n = 5, mine = true): E => ({
   key: `o/r#${n}`,
   url: `https://github.com/o/r/pull/${n}`,
   sha,
+  mine,
   ...(why ? { why } : {}),
 });
 
@@ -100,6 +101,7 @@ const raw = (over: Partial<RawPr>): RawPr =>
     number: 5,
     url: URL5,
     title: 't',
+    author: 'bot',
     headSha: 'f'.repeat(40),
     updatedAt: new Date().toISOString(),
     reviewRequestedFrom: [],

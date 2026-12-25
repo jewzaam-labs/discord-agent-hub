@@ -5,9 +5,14 @@ import { PrFeed, type RawPr } from '../src/service/prs.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
-type F = { key: string; url: string; sha: string };
+type F = { key: string; url: string; sha: string; mine: boolean };
 const URL5 = 'https://github.com/o/r/pull/5';
-const f = (sha: string, n = 5): F => ({ key: `o/r#${n}`, url: `https://github.com/o/r/pull/${n}`, sha });
+const f = (sha: string, n = 5, mine = true): F => ({
+  key: `o/r#${n}`,
+  url: `https://github.com/o/r/pull/${n}`,
+  sha,
+  mine,
+});
 
 // A fake feed whose findings can change between polls (the hub polls at start and every minute).
 async function setup(t: { after(fn: () => unknown): void }, first: F[]) {
@@ -85,6 +90,7 @@ const raw = (over: Partial<RawPr>): RawPr =>
     number: 5,
     url: URL5,
     title: 't',
+    author: 'bot',
     headSha: 'f'.repeat(40),
     updatedAt: new Date().toISOString(),
     reviewRequestedFrom: [],
@@ -103,7 +109,7 @@ test('PrFeed.findings: label findings at the head; dismissed and other labels ar
   ];
   const feed = new PrFeed({ githubUser: 'me', agentUser: 'bot', fetch: async () => prs });
   await feed.poll();
-  assert.deepEqual(feed.findings(), [{ key: 'o/r#5', url: URL5, sha: 'f'.repeat(40) }]);
+  assert.deepEqual(feed.findings(), [{ key: 'o/r#5', url: URL5, sha: 'f'.repeat(40), mine: true }]);
 });
 
 test('findings: a stale label (no review at the new head) is not announced or recorded; the review landing announces once', async (t) => {
@@ -163,4 +169,14 @@ test('findings: a failed send is not recorded; the next poll retries and records
   assert.equal(notices(h).length, 1, 'then once');
   await h.hub.stop();
   assert.deepEqual(rec(), [`o/r#5@${'9'.repeat(40)}`]);
+});
+
+test('findings: a PR by another author gets the owner post but no session message', async (t) => {
+  const { h, poll } = await setup(t, []);
+  const id = await owned(h);
+  const before = h.runner.sent.length;
+  await poll([f('b'.repeat(40), 5, false)]);
+  assert.equal(notices(h).length, 1, 'the owner is told');
+  assert.equal(h.runner.sent.length, before, 'the session is not');
+  assert.equal(id.length > 0, true);
 });

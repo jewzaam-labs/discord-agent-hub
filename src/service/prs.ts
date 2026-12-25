@@ -258,9 +258,9 @@ export class PrFeed {
     log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
-  private findingsList: { key: string; url: string; sha: string; review?: string }[] = [];
+  private findingsList: { key: string; url: string; sha: string; mine: boolean; review?: string }[] = [];
   private healthList: HealthNotice[] = [];
-  private errorsList: { key: string; url: string; sha: string; why?: string }[] = [];
+  private errorsList: { key: string; url: string; sha: string; mine: boolean; why?: string }[] = [];
   private seen: Set<string>;
   private conflictLogged = new Set<string>();
   private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
@@ -327,6 +327,7 @@ export class PrFeed {
             key: `${p.repo}#${p.number}`,
             url: prUrl(p),
             sha: p.headSha,
+            mine: same(p.author, this.o.agentUser),
             ...(reviewLink(p.agentReview.url) ? { review: p.agentReview.url } : {}),
           });
         // the label is per PR: it speaks for this head only with the head-bound error status too (else it is stale after a push);
@@ -344,6 +345,7 @@ export class PrFeed {
             key: `${p.repo}#${p.number}`,
             url: prUrl(p),
             sha: p.headSha,
+            mine: same(p.author, this.o.agentUser),
             ...(why ? { why: why.length > 140 ? `${why.slice(0, 139)}…` : why } : {}),
           });
         }
@@ -444,12 +446,12 @@ export class PrFeed {
   }
 
   /** PRs carrying `automated-review/findings` at their current head (not dismissed), as of the last poll. */
-  findings(): { key: string; url: string; sha: string; review?: string }[] {
+  findings(): { key: string; url: string; sha: string; mine: boolean; review?: string }[] {
     return this.findingsList;
   }
 
   /** PRs with the `automated-review/error` label and error status at their current head, no review there (not dismissed), as of the last poll; `why` is the failure reason when known. */
-  errors(): { key: string; url: string; sha: string; why?: string }[] {
+  errors(): { key: string; url: string; sha: string; mine: boolean; why?: string }[] {
     return this.errorsList;
   }
 

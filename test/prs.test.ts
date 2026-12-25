@@ -1150,5 +1150,5 @@ test('PrFeed.findings: the findings label counts only with a review at the curre
   assert.deepEqual(f.findings(), [], 'stale label, no review at the head');
   cur = pr({ reviewLabel: 'findings', agentReview: { sha: SHA, findings: 2 } });
   await f.poll();
-  assert.deepEqual(f.findings(), [{ key: 'jewzaam-labs/hub#7', url: cur.url, sha: SHA }]);
+  assert.deepEqual(f.findings(), [{ key: 'jewzaam-labs/hub#7', url: cur.url, sha: SHA, mine: true }]);
 });

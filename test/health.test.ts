@@ -24,7 +24,7 @@ const raw = (over: Partial<RawPr> = {}): RawPr => ({
   labels: [],
   ...over,
 });
-const run = (p: RawPr, tracked = true) => healthNotices(p, NOW, { githubUser: 'me' }, tracked);
+const run = (p: RawPr, tracked = true) => healthNotices(p, NOW, { githubUser: 'me', agentUser: 'bot' }, tracked);
 const keys = (p: RawPr, tracked = true) => run(p, tracked).map((n) => n.key.split(':')[0]);
 const idle = (m: number) => new Date(NOW - m * MIN).toISOString();
 
@@ -100,7 +100,7 @@ test('session texts never carry external free text (check, branch, url fields)',
     url: `https://evil.example/${evil}`,
     baseRef: evil,
     mergeable: 'CONFLICTING',
-    checks: [{ name: evil, status: 'completed', conclusion: 'failure' }],
+    checks: [{ name: evil, status: 'completed' as const, conclusion: 'failure' }],
   });
   for (const x of [p, { ...p, mergeable: 'MERGEABLE' as const, mergeStateStatus: 'BEHIND', mergeQueue: false }]) {
     const all = run(x).map((n) => n.session);
@@ -269,4 +269,18 @@ test('ghFetch: a failed queue lookup is logged once per repo and base, skips onl
   assert.equal(warns.length, 1);
   await ghFetch({ ...U, cache, run: g.run, log: log as never, ...fast, now: () => NOW + 11 * MIN });
   assert.equal(count(), 3, 'retried after the TTL (only the unknown repo)');
+});
+
+test('PR by another author or with no author: no notice of any kind', () => {
+  const bad = {
+    mergeable: 'CONFLICTING' as const,
+    isDraft: true,
+    reviewRequestedFrom: [],
+    updatedAt: idle(200),
+    checks: [{ name: 'ci', status: 'completed' as const, conclusion: 'failure' }],
+    changesRequests: [{ login: 'me', id: 'r1', sha: H }],
+  };
+  assert.ok(run(raw(bad)).length > 0, 'the agent own PR does get notices');
+  assert.deepEqual(run(raw({ ...bad, author: 'someone' })), []);
+  assert.deepEqual(run(raw({ ...bad, author: '' })), []);
 });

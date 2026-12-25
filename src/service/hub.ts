@@ -2568,7 +2568,7 @@ fix critical and important findings`,
   /** The reason (external status text) goes to the owner's Discord post only, sanitised and quoted; the session gets hub text alone. */
   private async reviewNotices(
     field: 'findingsNotified' | 'errorNotified',
-    list: { key: string; url: string; sha: string; why?: string; review?: string }[],
+    list: { key: string; url: string; sha: string; mine: boolean; why?: string; review?: string }[],
     what: (f: { sha: string }) => string,
     session?: (f: { url: string; sha: string; review?: string }) => string,
   ): Promise<void> {
@@ -2596,7 +2596,7 @@ fix critical and important findings`,
       }
       this.addChat({ threadId: target, role: 'system', text });
       record([f]);
-      if (owner)
+      if (owner && f.mine)
         await this.safe('findings notice', () =>
           this.toSession(owner, `[automated, review] ${session ? session(f) : base}`, { raw: true, typing: true }),
         );

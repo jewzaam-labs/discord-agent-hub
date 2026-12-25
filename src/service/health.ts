@@ -33,8 +33,15 @@ export const reviewLink = (u: string | undefined): string => (u && GH_URL.test(u
 export const prUrl = (p: { repo: string; number: number }): string =>
   REPO.test(p.repo) && Number.isInteger(p.number) ? `https://github.com/${p.repo}/pull/${p.number}` : '';
 
-export function healthNotices(p: RawPr, now: number, o: { githubUser: string }, tracked: boolean): HealthNotice[] {
+export function healthNotices(
+  p: RawPr,
+  now: number,
+  o: { githubUser: string; agentUser: string },
+  tracked: boolean,
+): HealthNotice[] {
   const out: HealthNotice[] = [];
+  // Only the authoring agent's own PRs: the texts tell the session to rebase, force-push, mark ready; a missing author fails closed.
+  if (!p.author || !same(p.author, o.agentUser)) return out;
   const pr = `${p.repo}#${p.number}`;
   const head = p.headSha;
   if (!head || p.labels?.includes('review-dismissed')) return out;
