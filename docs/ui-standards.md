@@ -86,7 +86,7 @@ Every chip in a thread row (model, alarm/todo count, bg, edit/review/ready, unre
 
 ## Top-bar controls on a phone
 
-The phone top bar is deliberate and stays as it is: at max-width 760px it hides Dismissed, Schedules/TODOs and CPU/MEM to save space, and the remaining PR chips (Editing, Pending, Reviewing, Ready) stay in one row at their normal size with their normal popover placement. Do not re-show, wrap or enlarge them.
+The phone top bar is deliberate and stays as it is: at max-width 760px it hides Manual (the former Dismissed chip), Schedules/TODOs and CPU/MEM to save space, and the remaining PR chips (Editing, Pending, Reviewing, Ready) stay in one row at their normal size with their normal popover placement. Do not re-show, wrap or enlarge them.
 
 Schedules and TODOs are reached from the Owner popup (profile bar at the bottom of the thread-list screen). At phone width it has two extra entries at the top, "Schedules" and "TODOs", each with its open count (the same counts as the desktop chips); on desktop the popup is unchanged. Tapping an entry closes the popup and opens the existing popover as a bottom sheet: full width, at most 75% of the screen height, page dimmed behind it, a 44px close button at the top right, and a tap on the dimmed page also closes it. Rows and actions in the sheet (todo checkbox, Cancel, Restore) are at least 44px high and need no hover. The sheet is attached to `#top` on a phone, not to the hidden `.sg` chips, so it does not depend on them being visible. No CPU/MEM or Dismissed on a phone.
 

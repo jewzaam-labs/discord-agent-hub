@@ -22,7 +22,7 @@ export type DimName =
   | 'approvedHead'
   | 'requested'
   | 'everReq'
-  | 'workflow'
+  | 'autoOwner'
   | 'autoLabel'
   | 'label'
   | 'review'
@@ -41,7 +41,7 @@ export const DIMS: [DimName, string[]][] = [
   ['approvedHead', B], // reviewDecision APPROVED and the owner has a non-dismissed approval (any commit)
   ['requested', B], // owner is a requested reviewer now
   ['everReq', B], // owner was ever requested (timeline)
-  ['workflow', B], // repo has the automated-review workflow (autoReview true; false = known absent)
+  ['autoOwner', B], // the repository owner is in autoReviewOwners (automatic review always covers it)
   ['autoLabel', B], // PR carries the `automated-review` label
   ['label', ['none', 'pending', 'reviewing', 'ready', 'findings', 'error']], // the automated-review/<state> label
   ['review', ['none', 'clean', 'findings']], // agent review at the current head: none / without / with findings
@@ -62,7 +62,7 @@ export function build(c: Cfg): RawPr {
   const since = { fresh: 5, stale: 180 }[c.running];
   const failedAt = { new: 5, old: 25 }[c.failed];
   return {
-    repo: 'o/r',
+    repo: on('autoOwner') ? 'jewzaam-labs/r' : 'o/r',
     number: 1,
     url: 'u',
     title: 't',
@@ -78,7 +78,6 @@ export function build(c: Cfg): RawPr {
     everRequestedFrom: on('everReq') ? ['jewzaam'] : [],
     changesRequestedBy: on('changesReq') ? ['jewzaam'] : [],
     labels,
-    autoReview: on('workflow'),
     ...(c.label !== 'none' ? { reviewLabel: c.label as 'pending' } : {}),
     ...(since ? { reviewRunningSince: iso(since) } : {}),
     ...(failedAt ? { reviewFailed: { why: 'x', at: iso(failedAt) } } : {}),
@@ -128,14 +127,14 @@ export const RULES: Rule[] = [
   { when: { draft: ['1'] }, out: 'editing|draft', note: '' },
   { when: { approvedHead: ['1'] }, out: 'approved|*', note: 'tag = blocking reason or "ready to merge"' },
   {
-    when: { workflow: ['0'], autoLabel: ['0'], label: ['none'], requested: ['1'] },
-    out: 'ready|manual-review',
-    note: 'no opt-in: left to the owner',
+    when: { autoOwner: ['0'], autoLabel: ['0'], label: ['none'], requested: ['1'] },
+    out: 'dismissed|no auto review',
+    note: 'not covered (other owner, no label): left to the owner',
   },
   {
-    when: { workflow: ['0'], autoLabel: ['0'], label: ['none'], requested: ['0'] },
+    when: { autoOwner: ['0'], autoLabel: ['0'], label: ['none'], requested: ['0'] },
     out: 'NONE',
-    note: 'legit (pre-existing): known only from the timeline, request dropped, automatic review not enabled',
+    note: 'legit (pre-existing): known only from the timeline, request dropped, automatic review not shown to cover it',
   },
   { when: { review: REV, conflict: ['1'] }, out: 'editing|conflict', note: 'reviewed head, base moved' },
   {
@@ -254,14 +253,14 @@ export function renderRules(): string {
   return [head, `|${' --- |'.repeat(names.length + 3)}`, ...rows].join('\n');
 }
 
-/** The owner's question: label x review at the head, other inputs at their plain values (requested, workflow present, nothing running). */
+/** The owner's question: label x review at the head, other inputs at their plain values (requested, auto-review owner, nothing running). */
 export function renderLabelTable(): string {
   const base: Cfg = Object.fromEntries(DIMS.map(([n, v]) => [n, v[0]])) as Cfg;
   const labels = DIMS.find(([n]) => n === 'label')?.[1] ?? [];
   const rows: string[] = [];
   for (const label of labels)
     for (const review of ['none', 'clean', 'findings']) {
-      const c = { ...base, requested: '1', everReq: '1', workflow: '1', label, review };
+      const c = { ...base, requested: '1', everReq: '1', autoOwner: '1', label, review };
       rows.push(`| ${label} | ${review} | ${outCell(outcome(c))} | ${outCell(outcome({ ...c, requested: '0' }))} |`);
     }
   return [
@@ -277,7 +276,7 @@ export const ORDER_TEXT = [
   'Owner requested changes and was not re-requested: editing / changes requested.',
   'Draft: editing / draft.',
   'Owner approved (GitHub says APPROVED, his approval not dismissed; any commit): approved.',
-  'No opt-in (no workflow, no `automated-review` label, no state label): ready / manual-review if requested, else **NONE**.',
+  'Not covered by the automatic review (owner not in `autoReviewOwners`, no `automated-review` label, no state label): manual (no auto review) if requested, else **NONE**.',
   'Agent review at the head and a merge conflict: editing / conflict.',
   'Running status fresh (no review at head) or the check run in progress: reviewing / running.',
   'Running status ended with an error (newer than the review): pending / review failed.',
@@ -300,14 +299,14 @@ export function renderDoc(): string {
     '### Label and review at the head',
     '',
     'A state label never decides while an agent review exists at the head: the review does. Without one, only `error` and `reviewing` speak for the head; `pending`, `ready` and `findings` are stale and show Pending / queued.',
-    'Plain case: owner requested, workflow present, no conflict, nothing running, no check.',
+    'Plain case: owner requested, repository owner in `autoReviewOwners`, no conflict, nothing running, no check.',
     '',
     renderLabelTable(),
     '',
     '### Full enumeration',
     '',
     `Columns are the inputs (0/1 unless a name is given); \`*\` is a don't-care. Generated by \`scripts/classify-table.mjs\`, which runs the real \`classifyPr\` over all ${checked.toLocaleString('en')} combinations of these inputs and fails if any row disagrees (so every \`*\` is proven). Rows are first-match, in the order above.`,
-    'Inputs: `dismissed` label review-dismissed; `changesReq` owner latest review is changes-requested; `draft`; `approvedHead` owner approved (any commit); `requested` owner is a requested reviewer now; `everReq` owner was ever requested; `workflow` repo has the workflow; `autoLabel` PR has the `automated-review` label; `label` the `automated-review/<state>` label (several = ignored = none); `review` agent review at the head (none, clean, findings); `conflict` merge conflict; `running` pending running status (fresh, stale = over 2 h); `rc` the `automated-review` check; `failed` running status ended in error (new/old relative to the review).',
+    'Inputs: `dismissed` label review-dismissed; `changesReq` owner latest review is changes-requested; `draft`; `approvedHead` owner approved (any commit); `requested` owner is a requested reviewer now; `everReq` owner was ever requested; `autoOwner` the repository owner is in `autoReviewOwners`; `autoLabel` PR has the `automated-review` label; `label` the `automated-review/<state>` label (several = ignored = none); `review` agent review at the head (none, clean, findings); `conflict` merge conflict; `running` pending running status (fresh, stale = over 2 h); `rc` the `automated-review` check; `failed` running status ended in error (new/old relative to the review).',
     'Not read by `classifyPr`: author, title, pushedAt for any rule except the check start time, other reviewers, `reviewLabelConflict` (the feed drops the label then, so it equals `label` none).',
     '',
     renderRules(),

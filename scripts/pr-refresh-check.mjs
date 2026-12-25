@@ -31,9 +31,9 @@ const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 
 const raw = (n, over = {}) => ({
-  repo: 'acme/widgets',
+  repo: 'jewzaam-labs/widgets',
   number: n,
-  url: `https://github.com/acme/widgets/pull/${n}`,
+  url: `https://github.com/jewzaam-labs/widgets/pull/${n}`,
   title: `Widget change ${n}`,
   author: 'agent',
   isDraft: false,

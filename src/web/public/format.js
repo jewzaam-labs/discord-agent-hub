@@ -57,7 +57,7 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
 }
 
 // PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, pending = queued, reviewing = being
-// worked on, ready = waiting for the owner). Dismissed is left out. A PR whose opening thread is not known belongs to Main.
+// worked on, ready = waiting for the owner). Dismissed and no-auto-review (the Manual bucket) are left out. A PR whose opening thread is not known belongs to Main.
 export function prsByThread(cards) {
   const out = {};
   for (const c of cards) {
@@ -85,9 +85,9 @@ export function foldApproved(cards) {
   );
 }
 
-/** Whether a PR card gets a Dismiss action: editing, pending, reviewing and manual-review cards (a running review stops only when the label is added). Not dismissed, ready or approved (folded to ready). */
+/** Whether a PR card gets a Dismiss action: editing, pending, reviewing and no-auto-review cards (a running review stops only when the label is added). Not dismissed, ready or approved (folded to ready). */
 export function canDismiss(c) {
-  return c.state === 'editing' || c.state === 'pending' || c.state === 'reviewing' || c.tag === 'manual-review';
+  return c.state === 'editing' || c.state === 'pending' || c.state === 'reviewing' || c.tag === 'no auto review';
 }
 
 export const fmtMb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';

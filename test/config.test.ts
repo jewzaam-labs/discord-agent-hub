@@ -87,6 +87,7 @@ test('loadSettings: defaults with no file or only the IDs', () => {
       assert.equal(s.githubUser, undefined);
       assert.equal(s.agentUser, undefined);
       assert.deepEqual(s.prOwners, []);
+      assert.deepEqual(s.autoReviewOwners, ['jewzaam-labs']);
       assert.equal(s.quotaFile, undefined);
       assert.deepEqual(s.fileRoots, [path.join(s.stateDir, 'out')]);
       assert.equal(s.sourceRoot, path.join(os.homedir(), 'source'));
@@ -118,6 +119,7 @@ test('loadSettings: every key is read', () => {
     githubUser: 'a',
     agentUser: 'b',
     prOwners: ['a', 'b-org'],
+    autoReviewOwners: ['x', 'Y-org'],
     quotaFile: abs,
     autoCompactPct: 70,
     questionTimeoutMin: 30,
@@ -158,6 +160,8 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ githubUser: 3 }, /githubUser/],
     [{ prOwners: 'a' }, /prOwners/],
     [{ prOwners: ['x" OR'] }, /prOwners/],
+    [{ autoReviewOwners: 'a' }, /autoReviewOwners/],
+    [{ autoReviewOwners: ['x" OR'] }, /autoReviewOwners/],
     [[], /JSON object/],
   ];
   for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));

@@ -382,6 +382,7 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     githubUser: 'owner',
     agentUser: 'agent',
     prOwners: ['owner', 'agent'],
+    autoReviewOwners: [],
     ...o.settings,
   };
   const runner = new FakeRunner();

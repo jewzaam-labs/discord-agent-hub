@@ -43,9 +43,6 @@ export interface RawPr {
   reviewErrorAtHead?: boolean;
   // Description of that status (the reason name), when it has one.
   reviewErrorWhy?: string;
-  // The repo has .github/workflows/automated-review.yml on its default branch; undefined = unknown (treated as yes).
-  // shortcut: a workflow under another file name is not seen, add it to the query when a repo needs it.
-  autoReview?: boolean;
   // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
   checks: {
     name: string;
@@ -70,7 +67,12 @@ export interface PrOptions {
   githubUser: string;
   agentUser: string;
   requiredChecks?: string[];
+  /** Repository owners whose PRs the automatic review always covers (default DEFAULT_AUTO_REVIEW_OWNERS); case-insensitive. */
+  autoReviewOwners?: string[];
 }
+
+/** Owner rule 2026-12-25: in jewzaam-labs the automatic review always runs; for any other owner only a state label shows it does. */
+export const DEFAULT_AUTO_REVIEW_OWNERS = ['jewzaam-labs'];
 
 export interface Classified {
   state: PrState;
@@ -87,7 +89,7 @@ const RUNNING_CONTEXT = 'automated-review/running';
 const RUNNING_MAX_MS = 2 * 3600_000;
 /** A PR carrying this label is dismissed from the review lists (and skipped by the automatic review). State lives on GitHub. */
 export const DISMISS_LABEL = 'review-dismissed';
-/** The label that opts a PR in to the automatic review; a PR in a repo with the workflow is opted in already. */
+/** The legacy label that opts a PR in to the automatic review (no longer set; still read). */
 export const AUTO_LABEL = 'automated-review';
 const PASSING = new Set(['success', 'neutral', 'skipped']);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -152,10 +154,13 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
     return { state: 'approved', tag: blocking ?? 'ready to merge', tone: 'pu', detail: `sha ${sha7}`, blocking, green };
   }
 
-  // The automatic review skips a PR with neither the workflow nor the label: it is for the owner to look at.
-  if (!(p.labels?.includes(AUTO_LABEL) || p.autoReview !== false || p.reviewLabel))
+  // The automatic review covers every PR of an auto-review owner; any other PR only once it carries a state label (or the legacy label),
+  // else it is for the owner to look at.
+  const repoOwner = p.repo.split('/')[0] ?? '';
+  const covered = (o.autoReviewOwners ?? DEFAULT_AUTO_REVIEW_OWNERS).some((x) => same(x, repoOwner));
+  if (!(covered || p.labels?.includes(AUTO_LABEL) || p.reviewLabel))
     return requested
-      ? { state: 'ready', tag: 'manual-review', tone: 'r', detail: `updated ${ago(now - updated)}` }
+      ? { state: 'dismissed', tag: 'no auto review', tone: 'r', detail: `updated ${ago(now - updated)}` }
       : null;
 
   const rc = p.checks.find((c) => c.name === REVIEW_CHECK);
@@ -509,7 +514,7 @@ interface GqlPr {
   autoMergeRequest?: { enabledAt: string | null } | null;
   labels?: { nodes: ({ name: string } | null)[] };
   author: { login: string } | null;
-  repository: { nameWithOwner: string; autoReviewWorkflow?: { __typename: string } | null };
+  repository: { nameWithOwner: string };
   reviewRequests: { nodes: ({ requestedReviewer: { login?: string; slug?: string } | null } | null)[] };
   timelineItems?: { nodes: ({ requestedReviewer?: { login?: string } | null } | null)[] };
   commits: {
@@ -634,7 +639,6 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(failed ? { reviewFailed: failed } : {}),
     ...(errorAtHead ? { reviewErrorAtHead: true } : {}),
     ...(errorWhy ? { reviewErrorWhy: errorWhy } : {}),
-    autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels,
     ...(stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
     ...(stateLabels.length > 1 ? { reviewLabelConflict: true } : {}),
@@ -660,19 +664,16 @@ export function toRawPr(g: GqlPr): RawPr {
 //   tier 2: reviews / threads / timeline of the PRs whose head or updatedAt moved (or whose detail is older than DETAIL_TTL_MS), DETAIL_BATCH per
 //           request, at most MAX_DETAIL_REQUESTS per poll (the rest is picked up by the next poll, newest first, so a cold start with many PRs converges
 //           over a few polls);
-//   workflow lookup: once per repo, cached WORKFLOW_TTL_MS.
 // Every request is retried on a transient failure; progress is kept in the cache, so a failed part leaves the rest of the poll intact.
 const PAGE = 50; // GitHub allows 100; 50 keeps a page light given LIST_FIELDS and the 502 history
 const MAX_PAGES = 20; // runaway bound: 1000 PRs per kind
 const DETAIL_BATCH = 4;
 const MAX_DETAIL_REQUESTS = 6;
-const WORKFLOW_BATCH = 10;
 const MERGE_BATCH = 20;
 const MERGE_TTL_MS = 2 * 60_000; // the base can move without the PR changing: merge state is re-read this often at the latest
 const DETAIL_TTL_MS = 15 * 60_000; // resolving a thread need not move updatedAt: a PR's detail is re-read this often at the latest
 const MERGE_QUEUE_TTL_MS = 6 * 3600_000; // fail closed: an unknown answer is treated as 'has a queue'
 const MERGE_QUEUE_UNKNOWN_TTL_MS = 10 * 60_000; // a failed lookup is not repeated on every poll
-const WORKFLOW_TTL_MS = 6 * 3600_000; // shortcut: not invalidated on label/state change; a new workflow file is seen after this
 const RETRY_DELAYS_MS = [1000, 3000]; // jittered +-25%
 const REQUEST_TIMEOUT_MS = 30_000;
 const NODE_ID = /^[A-Za-z0-9_=-]+$/;
@@ -707,7 +708,6 @@ export interface PrFetchCache {
       baseOid?: string;
     }
   >;
-  workflows: Map<string, { at: number; has: boolean }>;
   mergeQueues: Map<string, { at: number; has?: boolean }>; // 'owner/repo base'; no `has` = the lookup failed (unknown)
 }
 export const newPrCache = (): PrFetchCache => ({
@@ -715,7 +715,6 @@ export const newPrCache = (): PrFetchCache => ({
   truncated: new Map(),
   details: new Map(),
   merge: new Map(),
-  workflows: new Map(),
   mergeQueues: new Map(),
 });
 /** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
@@ -850,28 +849,6 @@ export async function ghFetch(
   for (const list of cache.searches.values())
     for (const g of list) open.set(g.id ?? `${g.repository.nameWithOwner}#${g.number}`, g);
 
-  // the repo's workflow file: once per repo and TTL
-  const repos = [...new Set([...open.values()].map((g) => g.repository.nameWithOwner))].filter((r) => REPO.test(r));
-  const need = repos.filter(
-    (r) => !cache.workflows.has(r) || now - (cache.workflows.get(r)?.at ?? 0) > WORKFLOW_TTL_MS,
-  );
-  for (let i = 0; i < need.length; i += WORKFLOW_BATCH) {
-    const part = need.slice(i, i + WORKFLOW_BATCH);
-    const body = part
-      .map((r, j) => {
-        const [owner, name] = r.split('/');
-        return `w${j}: repository(owner: "${owner}", name: "${name}") { object(expression: "HEAD:.github/workflows/automated-review.yml") { __typename } }`;
-      })
-      .join('\n');
-    try {
-      const data = await ghGraphql(`query { ${body} }`, o);
-      part.forEach((r, j) => cache.workflows.set(r, { at: now, has: !!data[`w${j}`]?.object }));
-    } catch (e) {
-      fail('workflow lookup', e);
-      break;
-    }
-  }
-
   // merge state, apart from the list (slow field); each PR's last good value is kept when a request fails
   const mergeStale = [...open.entries()].filter(([id, g]) => {
     const m = cache.merge.get(id);
@@ -963,7 +940,6 @@ export async function ghFetch(
   for (const [id, g] of open) {
     const d = cache.details.get(id);
     if (!d) continue; // never read yet (its detail failed): shown from the next poll that gets it
-    const wf = cache.workflows.get(g.repository.nameWithOwner);
     const mg = cache.merge.get(id);
     const mq = cache.mergeQueues.get(`${g.repository.nameWithOwner} ${g.baseRefName}`);
     out.push(
@@ -974,7 +950,6 @@ export async function ghFetch(
         ...(mg?.baseOid ? { baseRefOid: mg.baseOid } : {}),
         ...(mq?.has !== undefined ? { mergeQueue: mq.has } : {}),
         ...d.d,
-        repository: { ...g.repository, ...(wf ? { autoReviewWorkflow: wf.has ? { __typename: 'Blob' } : null } : {}) },
       }),
     );
   }

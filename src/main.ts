@@ -77,6 +77,7 @@ export function makePrFeed(
   return new PrFeed({
     githubUser: settings.githubUser,
     agentUser: settings.agentUser,
+    autoReviewOwners: settings.autoReviewOwners,
     fetch:
       fetch ??
       (() =>

@@ -215,7 +215,7 @@ function gh(opts: { queue: boolean; failQueue?: boolean; failName?: string; stat
           timelineItems: { nodes: [] },
         })),
       };
-    else data = { w0: { object: null } };
+    else throw new Error(`unexpected query: ${q}`);
     return { code: 0, stdout: JSON.stringify({ data }), stderr: '', timedOut: false };
   };
   return { run, calls };
@@ -283,4 +283,10 @@ test('PR by another author or with no author: no notice of any kind', () => {
   assert.ok(run(raw(bad)).length > 0, 'the agent own PR does get notices');
   assert.deepEqual(run(raw({ ...bad, author: 'someone' })), []);
   assert.deepEqual(run(raw({ ...bad, author: '' })), []);
+});
+
+test('a manual-review PR (no automatic review, Manual bucket) still gets notices: only the review-dismissed label silences them', () => {
+  const bad = { repo: 'someone/r', mergeable: 'CONFLICTING' as const };
+  assert.deepEqual(keys(raw(bad)), ['conflict']);
+  assert.deepEqual(keys(raw({ ...bad, labels: ['review-dismissed'] })), []);
 });
