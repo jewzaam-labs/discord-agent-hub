@@ -820,7 +820,7 @@ export async function ghFetch(
       let after = '';
       for (let page = 0; ; page++) {
         const data = await ghGraphql(
-          `query { s: search(query: "is:pr is:open ${users} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
+          `query { s: search(query: "is:pr is:open archived:false ${users} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
           o,
         );
         found.push(...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter((g): g is GqlPr => !!g?.number));
