@@ -26,7 +26,7 @@ export const COMMANDS: [string, string, string][] = [
   [
     'review',
     ' <PR or repo url> [text]',
-    'PR url: label it automated-review so the automatic review picks it up; repo[/tree/<branch>] url: review it in its own thread, reported there; [text] guides it',
+    'repo[/tree/<branch>] url: review it in its own thread, reported there; [text] guides it (PR reviews run in the external orchestrator)',
   ],
   ['rule', ' <text>', 'new thread curates a global rule (add/change/remove); asks if unclear'],
   ['sessions', '', 'threads with live or resumable sessions: state, model, last activity'],

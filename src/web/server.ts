@@ -542,22 +542,13 @@ data: ${JSON.stringify(e.prefs)}
       if (!r.ok) throw new HttpError(400, r.text);
       return send(res, 200, r);
     }
-    if (
-      p === '/api/review/cancel' ||
-      p === '/api/review/start' ||
-      p === '/api/review/dismiss' ||
-      p === '/api/review/queue' ||
-      p === '/api/review/restore'
-    ) {
+    if (p === '/api/review/dismiss' || p === '/api/review/restore') {
       const url = str(b.url, 200);
       if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(url))
         throw new HttpError(400, 'invalid url');
       const act = {
-        '/api/review/start': hub.startReview,
         '/api/review/dismiss': hub.dismissReview,
-        '/api/review/queue': hub.queueReview,
         '/api/review/restore': hub.restoreReview,
-        '/api/review/cancel': hub.cancelReview,
       }[p]!;
       return send(res, 200, await act.call(hub, url));
     }

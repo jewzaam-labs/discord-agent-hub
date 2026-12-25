@@ -129,11 +129,8 @@ test('hideQueuedReady: a queued Ready PR is dropped, other states and unqueued R
   );
 });
 
-test('canDismiss: editing, pending and manual-review yes; reviewing (Cancel does it), ready, approved, dismissed no', () => {
+test('canDismiss: editing, pending, reviewing (the only way to stop a review) and manual-review yes; ready, approved, dismissed no', () => {
   const y = (state: string, tag = '') => canDismiss({ state, tag });
-  assert.deepEqual([y('editing'), y('pending'), y('ready', 'manual-review')], [true, true, true]);
-  assert.deepEqual(
-    [y('reviewing'), y('ready', 'ready to merge'), y('approved'), y('dismissed')],
-    [false, false, false, false],
-  );
+  assert.deepEqual([y('editing'), y('pending'), y('reviewing'), y('ready', 'manual-review')], [true, true, true, true]);
+  assert.deepEqual([y('ready', 'ready to merge'), y('approved'), y('dismissed')], [false, false, false]);
 });

@@ -571,19 +571,9 @@ function prPop(cards, title) {
     }
     body.append(t, h('div', 'm', c.title), det);
     // row action in the left column, as in the Schedules popover (docs/ui-standards.md); the result replaces it in place
-    const run =
-      c.state === 'dismissed'
-        ? 'restore'
-        : c.tag === 'manual-review'
-          ? 'queue'
-          : c.state === 'reviewing'
-            ? 'cancel'
-            : c.state === 'pending'
-              ? 'start'
-              : '';
     const acts = h('div', 'pact');
-    if (run) acts.append(prAction(c, run));
-    // reviewing: Cancel already dismisses, so no second button (canDismiss in format.js is the one rule)
+    if (c.state === 'dismissed') acts.append(prAction(c, 'restore'));
+    // a running review stops only when the label is added, so Dismiss is also the Cancel of a Reviewing card (canDismiss in format.js is the one rule)
     if (canDismiss(c)) acts.append(prAction(c, 'dismiss'));
     a.append(acts);
     a.append(body);
@@ -592,12 +582,10 @@ function prPop(cards, title) {
   return p;
 }
 
-// Cancel kills work that cannot be restored and Dismiss cannot be undone from here: two clicks. Start now is harmless: one click. The card updates on the next feed poll.
+// Dismiss cannot be undone from here: two clicks. Restore is harmless: one click. The card updates on the next feed poll.
 // The board shows the state the action is certain to cause at once, so the owner does not wonder "did it work?"; the hub's next
-// push (it refreshes the feed right after queue, dismiss and restore) replaces it with the real one. Cancel has no certain outcome.
+// push (it refreshes the feed right after dismiss and restore) replaces it with the real one.
 const EXPECT = {
-  queue: { state: 'pending', tag: 'queued', tone: 'b' },
-  start: { state: 'reviewing', tag: 'starting', tone: 'b' },
   dismiss: { state: 'dismissed', tag: 'dismissed', tone: '' },
 };
 function expectPr(url, run) {
@@ -607,20 +595,8 @@ function expectPr(url, run) {
   renderTop();
 }
 function prAction(c, run) {
-  const stop = run === 'cancel' || run === 'dismiss';
-  const el = h(
-    'span',
-    stop ? 'x' : 'rs',
-    run === 'cancel'
-      ? '✕ Cancel'
-      : run === 'dismiss'
-        ? '✕ Dismiss'
-        : run === 'queue'
-          ? '▶ Queue'
-          : run === 'restore'
-            ? '↺ Restore'
-            : '▶ Start now',
-  );
+  const stop = run === 'dismiss';
+  const el = h('span', stop ? 'x' : 'rs', stop ? '✕ Dismiss' : '↺ Restore');
   const guard = (e) => (e.preventDefault(), e.stopPropagation()); // the card is a link to the PR
   const done = async () => {
     const note = on(h('span', 'note', '…'), 'click', guard);

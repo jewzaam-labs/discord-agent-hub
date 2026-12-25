@@ -182,7 +182,11 @@ export async function checkout(
   };
   try {
     let branch = t.branch;
-    if (t.n) return { ok: false, error: 'pull request URLs are not checked out (!review labels them)' };
+    if (t.n)
+      return {
+        ok: false,
+        error: 'pull request URLs are not checked out (automated reviews run in the external orchestrator)',
+      };
     if (!branch) {
       const v = await sh('gh', ['repo', 'view', slug, '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'], {
         timeoutMs: 60_000,

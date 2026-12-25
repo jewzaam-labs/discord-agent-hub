@@ -275,12 +275,7 @@ export interface HubApi {
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
   /** Reopens a thread closed with !close: unarchives it; its next message resumes the same Claude session. */
   reopen(threadId: string): Promise<{ ok: boolean; text: string }>;
-  /** Stops the running automated review of a PR (runs the reviewCancelScript). */
-  cancelReview(url: string): Promise<{ ok: boolean; text: string }>;
-  /** Starts the automated review of a queued PR now, beside the machine's review tick (runs the reviewStartScript detached). */
-  startReview(url: string): Promise<{ ok: boolean; text: string }>;
   dismissReview(url: string): Promise<{ ok: boolean; text: string }>;
-  queueReview(url: string): Promise<{ ok: boolean; text: string }>;
   restoreReview(url: string): Promise<{ ok: boolean; text: string }>;
   /** The board's refresh button / !prs refresh: re-polls the PR feed now (throttled, one in flight) and returns when it is done. */
   refreshPrs(): Promise<{ ok: boolean; throttled: boolean; updatedAt: number | null; error: string | null }>;
@@ -373,8 +368,6 @@ export interface HubSettings {
   reviewScriptsDir?: string; // holds pack-findings.ps1 (vendored in scripts/)
   memoryScript?: string; // memory.ps1 named in the !dump prompt
   registryScript?: string; // registry.ps1 named in the !dump prompt
-  reviewCancelScript?: string; // pr-autoreview-cancel.ps1 run by the board's Cancel button
-  reviewStartScript?: string; // pr-autoreview.ps1, run with -Pr <url> by the board's Start now button
   handoffDir?: string; // folder for !compact handoff notes (default <sourceRoot>/work/handoff)
   questionTimeoutMin?: number; // minutes an agent's question stays open (1..30, default 30; the hard cap is QUESTION_MAX_MS)
   questionTimeoutSec?: number; // test override only (env HUB_QUESTION_TIMEOUT_SEC): seconds, never above the cap
