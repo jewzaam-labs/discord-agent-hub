@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chunk } from '../util/chunk.ts';
+import { plain } from '../util/plain.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { parse } from '../service/commands.ts';
 import * as media from '../service/media.ts';
@@ -162,13 +163,6 @@ const isGone = (e: unknown): boolean => {
   return x?.status === 404 || x?.code === 10003;
 };
 const msgOf = (e: unknown): string => String((e as Error | undefined)?.message ?? e).slice(0, 300);
-// text from outside (user agents, file names) shown in a message: no mentions, markup or control characters
-const plain = (s: string, n: number): string =>
-  s
-    .replace(/[\u0000-\u001f\u007f`<>@*_~|\\[\]()#]/g, ' ')
-    .replace(/:\/\//g, ':/ /')
-    .trim()
-    .slice(0, n);
 
 // Coarse browser/OS label from fixed tokens only; the raw user agent is attacker-controlled and never shown.
 const uaLabel = (ua: string): string => {
