@@ -2717,22 +2717,40 @@ export class Hub implements HubApi {
     this.publish();
   }
 
-  /** Tells the owning thread (Main when none) once per (PR, head) that the automated review found issues. The first poll with no record only records. */
+  /** Tells the owning thread (Main when none) once per (PR, head) that the automated review found issues or failed. The first poll with no record only records. */
   private async findingsNotices(): Promise<void> {
     const feed = this.prFeed;
     if (!feed?.findings || feed.updatedAt === null) return; // no successful poll yet: nothing is known
+    await this.reviewNotices(
+      'findingsNotified',
+      feed.findings(),
+      (f) => `automated review found issues at ${f.sha.slice(0, 7)}.`,
+    );
+    if (feed.errors)
+      await this.reviewNotices(
+        'errorNotified',
+        feed.errors(),
+        (f) => `automated review failed at ${f.sha.slice(0, 7)}.${f.why ? ` ${f.why}` : ''}`,
+      );
+  }
+
+  private async reviewNotices(
+    field: 'findingsNotified' | 'errorNotified',
+    list: { key: string; url: string; sha: string; why?: string }[],
+    what: (f: { sha: string; why?: string }) => string,
+  ): Promise<void> {
     const st = this.store.state;
-    const first = st.findingsNotified === undefined;
-    const done = new Set(st.findingsNotified ?? []);
-    const fresh = feed.findings().filter((f) => !done.has(`${f.key}@${f.sha}`));
+    const first = st[field] === undefined;
+    const done = new Set(st[field] ?? []);
+    const fresh = list.filter((f) => !done.has(`${f.key}@${f.sha}`));
     const record = (fs: { key: string; sha: string }[]) => {
       for (const f of fs) done.add(`${f.key}@${f.sha}`);
-      st.findingsNotified = [...done].slice(-500);
+      st[field] = [...done].slice(-500);
       this.store.save();
     };
     if (first) return record(fresh); // nothing is announced for what was already there
     for (const f of fresh) {
-      const text = `[${f.key}](${f.url}): automated review found issues at ${f.sha.slice(0, 7)}.`;
+      const text = `[${f.key}](${f.url}): ${what(f)}`;
       const owner = this.live(st.prOrigin[f.key] ?? '');
       const target = owner ? owner.id : 'main';
       try {

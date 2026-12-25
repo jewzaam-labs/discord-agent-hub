@@ -38,6 +38,8 @@ export interface RawPr {
   reviewRunningForced?: boolean;
   // The review task (or the hub, when it could not start it) ended the running status with error/failure: its description says why.
   reviewFailed?: { why: string; at: string };
+  // Description of the head-bound `automated-review/error` commit status (the reason name), when present.
+  reviewErrorWhy?: string;
   // The repo has .github/workflows/automated-review.yml on its default branch; undefined = unknown (treated as yes).
   // shortcut: a workflow under another file name is not seen, add it to the query when a repo needs it.
   autoReview?: boolean;
@@ -257,6 +259,7 @@ export class PrFeed {
   };
   private list: PrCard[] = [];
   private findingsList: { key: string; url: string; sha: string }[] = [];
+  private errorsList: { key: string; url: string; sha: string; why?: string }[] = [];
   private seen: Set<string>;
   private conflictLogged = new Set<string>();
   private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
@@ -308,6 +311,7 @@ export class PrFeed {
       const cards: PrCard[] = [];
       const conflicting = new Set<string>();
       const findings: PrFeed['findingsList'] = [];
+      const errors: PrFeed['errorsList'] = [];
       for (const p of prs) {
         // the label is per PR, not per head: after a push it is stale until a review of the new head exists (same signal as classifyPr's hasReview)
         if (
@@ -317,6 +321,21 @@ export class PrFeed {
           p.agentReview?.sha === p.headSha
         )
           findings.push({ key: `${p.repo}#${p.number}`, url: p.url, sha: p.headSha });
+        // error is valid for the head only while no review of that head exists (a review at the head outranks every label)
+        if (
+          p.reviewLabel === 'error' &&
+          !p.labels?.includes(DISMISS_LABEL) &&
+          p.headSha &&
+          p.agentReview?.sha !== p.headSha
+        ) {
+          const why = (p.reviewErrorWhy ?? p.reviewFailed?.why)?.replace(/\s+/g, ' ').trim();
+          errors.push({
+            key: `${p.repo}#${p.number}`,
+            url: p.url,
+            sha: p.headSha,
+            ...(why ? { why: why.length > 140 ? `${why.slice(0, 139)}…` : why } : {}),
+          });
+        }
         if (p.reviewLabelConflict) {
           const k = `${p.repo}#${p.number}`;
           conflicting.add(k);
@@ -346,6 +365,7 @@ export class PrFeed {
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
       this.findingsList = findings;
+      this.errorsList = errors;
       const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
       if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
       else {
@@ -413,6 +433,11 @@ export class PrFeed {
   /** PRs carrying `automated-review/findings` at their current head (not dismissed), as of the last poll. */
   findings(): { key: string; url: string; sha: string }[] {
     return this.findingsList;
+  }
+
+  /** PRs carrying `automated-review/error` with no review at their current head (not dismissed), as of the last poll; `why` is the failure reason when known. */
+  errors(): { key: string; url: string; sha: string; why?: string }[] {
+    return this.errorsList;
   }
 
   announced(): string[] {
@@ -489,6 +514,7 @@ export function toRawPr(g: GqlPr): RawPr {
   let queuedSince: string | undefined;
   let forcedRun = false;
   let failed: RawPr['reviewFailed'];
+  let errorWhy: string | undefined;
   for (const c of commit?.statusCheckRollup?.contexts.nodes ?? []) {
     if (!c) continue;
     if (c.__typename === 'CheckRun')
@@ -507,13 +533,16 @@ export function toRawPr(g: GqlPr): RawPr {
         }
       } else if (c.state === 'ERROR' || c.state === 'FAILURE')
         failed = { why: c.description || 'review failed', at: c.createdAt ?? '' };
-    } else if (c.__typename === 'StatusContext')
+    } else if (c.__typename === 'StatusContext') {
+      if (c.context === 'automated-review/error' && (c.state === 'ERROR' || c.state === 'FAILURE'))
+        errorWhy = c.description || undefined;
       checks.push({
         name: c.context,
         status: c.state === 'PENDING' || c.state === 'EXPECTED' ? 'in_progress' : 'completed',
         conclusion:
           c.state === 'SUCCESS' ? 'success' : c.state === 'PENDING' || c.state === 'EXPECTED' ? null : 'failure',
       });
+    }
   }
   // Latest automated review; its findings are the "#### C0:"/"#### I1:" headers in the body plus open threads that start with one.
   const reviews = g.reviews?.nodes ?? [];
@@ -564,6 +593,7 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(forcedRun ? { reviewRunningForced: true } : {}),
     ...(queuedSince ? { reviewQueuedSince: queuedSince } : {}),
     ...(failed ? { reviewFailed: failed } : {}),
+    ...(errorWhy ? { reviewErrorWhy: errorWhy } : {}),
     autoReview: g.repository.autoReviewWorkflow === undefined ? undefined : !!g.repository.autoReviewWorkflow,
     labels,
     ...(stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
