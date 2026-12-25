@@ -89,6 +89,7 @@ const raw = (over: Partial<RawPr>): RawPr =>
     checks: [],
     labels: [],
     reviewLabel: 'error',
+    reviewErrorAtHead: true,
     ...over,
   }) as RawPr;
 const errorsOf = async (prs: RawPr[]) => {
@@ -115,4 +116,20 @@ test('PrFeed.errors: only without a review at the head; dismissed and other labe
   assert.ok(got[0]!.why!.startsWith('boom x') && got[0]!.why!.endsWith('…'));
   assert.equal(got[2]!.why, 'timeout');
   assert.equal(got[1]!.why, undefined);
+});
+
+test('PrFeed.errors: needs the head-bound error status; a stale label on a new head is silent', async () => {
+  const got = await errorsOf([
+    raw({ number: 5, reviewErrorAtHead: undefined, reviewErrorWhy: 'old' }), // stale label, new head, no status
+    raw({ number: 6, reviewErrorAtHead: true, reviewErrorWhy: 'timeout' }), // label + status: notice with reason
+    raw({ number: 7, reviewErrorAtHead: true, reviewLabel: 'pending' }), // status at head, label already swapped
+    raw({ number: 8, reviewErrorAtHead: true }), // empty description: notice without a reason
+  ]);
+  assert.deepEqual(
+    got.map((x) => [x.key, x.why]),
+    [
+      ['o/r#6', 'timeout'],
+      ['o/r#8', undefined],
+    ],
+  );
 });
