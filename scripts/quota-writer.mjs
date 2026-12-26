@@ -1,4 +1,4 @@
-// Writes the hub's quotaFile ({percentLeft, resetsAt, label, windowHours}) from Anthropic's OAuth usage endpoint.
+// Writes the hub's quotaFile ({percentLeft, resetsAt, label, windowHours, fiveHour?}) from Anthropic's OAuth usage endpoint.
 // Usage: node scripts/quota-writer.mjs <quotaFile> [bucket]   (bucket default: seven_day)
 // The bearer token is read from ~/.claude/.credentials.json (claudeAiOauth.accessToken) by this process only;
 // it is never printed, logged or written anywhere. Endpoint and header follow jewzaam/claude-quota-exporter.
@@ -6,13 +6,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { quotaFileOf } from './quota-shape.mjs';
 
 const [out, bucket = 'seven_day'] = process.argv.slice(2);
 if (!out) {
   console.error('usage: quota-writer.mjs <quotaFile> [bucket]');
   process.exit(2);
 }
-const WINDOW_HOURS = { seven_day: 168, five_hour: 5 };
 // Watchdog: on 2026-12-20 the scheduled run sat idle for minutes and the task's IgnoreNew skipped every later run, so quota.json went stale. A worker
 // thread kills this process after WATCHDOG_MS (a stall inside a synchronous call blocks this thread's timers) and logs the stage reached.
 const WATCHDOG_MS = 120_000; // a healthy run is a few seconds now that the cost scan is gone: 2 minutes is a stall
@@ -58,20 +58,15 @@ if (!res.ok) {
   process.exit(1);
 }
 Atomics.store(progress, 0, 2);
-const b = (await res.json())?.[bucket];
-if (typeof b?.utilization !== 'number') {
+const q = quotaFileOf(await res.json(), bucket);
+if (!q) {
   console.error(`bucket ${bucket}: no numeric utilization`);
   process.exit(1);
 }
-const q = {
-  percentLeft: Math.round((100 - b.utilization) * 10) / 10,
-  resetsAt: b.resets_at ?? null,
-  label: bucket === 'seven_day' ? '7-day' : bucket.replace(/_/g, ' '),
-  // length of the window in hours, so the board can place "now" inside it (the usage endpoint only gives the reset time)
-  ...(WINDOW_HOURS[bucket] ? { windowHours: WINDOW_HOURS[bucket] } : {}),
-};
 const tmp = `${out}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(q));
 fs.renameSync(tmp, out);
 Atomics.store(progress, 0, 3);
-console.log(`${q.label}: ${q.percentLeft}% left`);
+console.log(
+  `${q.label}: ${q.percentLeft}% left` + (q.fiveHour ? `, ${q.fiveHour.label}: ${q.fiveHour.percentLeft}% left` : ''),
+);

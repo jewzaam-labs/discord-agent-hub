@@ -113,28 +113,37 @@ button:disabled {
   color: var(--bad);
   font-size: 12px;
 }
-.sep {
-  width: 1px;
-  height: 28px;
-  background: var(--line);
-  margin: 0 6px;
-}
 .use.stale {
   opacity: 0.55;
 }
+/* the quota (list footer, every width): one row per window, label then bar; percentages and reset times are in the tooltip */
 .use {
   cursor: default;
-  width: 280px;
-  display: block;
   font-size: 12px;
   color: var(--mut);
 }
+.use .qr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 12px;
+}
+.use .qr + .qr {
+  margin-top: 3px;
+}
+.use .qr b {
+  width: 18px;
+  flex: none;
+  font-size: 12px;
+  color: var(--tx);
+}
 .use .bar {
   position: relative;
+  flex: 1;
+  min-width: 0;
   height: 5px;
   background: #262c38;
   border-radius: 3px;
-  margin-top: 4px;
 }
 .use .bar s,
 .use .bar i {
@@ -155,10 +164,6 @@ button:disabled {
 .use .bar i.over {
   background: var(--bad);
   border-radius: 0 3px 3px 0;
-}
-.use b {
-  font-size: 12px;
-  color: var(--tx);
 }
 .pop {
   position: absolute;
@@ -1172,12 +1177,15 @@ button:disabled {
   position: relative;
   border-top: 1px solid var(--line);
   padding: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 #me {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  flex: none;
   padding: 6px 8px;
   border-radius: 9px;
   text-align: left;
@@ -1496,8 +1504,6 @@ button:disabled {
   }
   #top .sp,
   #top .rfb, /* no room: the four PR chips already overflow a 390px bar; Refresh is in the Owner menu */
-  #top .sep,
-  #top .use,
   #top .sg,
   #top .host {
     display: none;
@@ -1669,30 +1675,8 @@ button:disabled {
 }
 
 #mq {
-  display: none;
-}
-@media (max-width: 760px) {
-  #prof {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  #me {
-    width: auto;
-    flex: none;
-  }
-  #mq {
-    display: block;
-    flex: 1;
-    min-width: 0;
-  }
-  #mq .use {
-    display: block;
-    width: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
+  flex: 1;
+  min-width: 0;
 }
 
 /* thread groups: a header row per group; threads keep their normal padding (no indent) */

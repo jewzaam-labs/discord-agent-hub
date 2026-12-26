@@ -10,6 +10,7 @@ import {
   prsByThread,
   ofThread,
   quotaBar,
+  shortLabel,
   splitAnswer,
   stripIcons,
   recExt,
@@ -432,71 +433,83 @@ function renderTop() {
   if (sheet) (phone() ? top : sg).append(sheet);
   top.append(sg);
 
-  const q = state.quota;
-  if (q) {
-    top.append(h('div', 'sep'));
-    const use = h('div', 'chip use' + (q.asOf ? ' stale' : ''));
-    const d = h('div');
-    let line = ' · ' + Math.round(q.percentLeft) + '% left';
-    if (q.resetsAt) {
-      const when = new Date(q.resetsAt).toLocaleString('en-US', {
-        weekday: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-      line += ' · resets ' + when;
-    }
-    const help = [
-      'Orange: quota used, from the left. Green: time left in the window, from the right.',
-      'A gap between them: you are using quota slower than time passes.',
-      'Red overlap: you are using it faster than time passes, so it would run out before the reset.',
-    ];
-    if (q.asOf) {
-      const at = new Date(q.asOf).toLocaleString('en-US', {
-        weekday: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-      line += ' · stale since ' + at;
-      help.push('Stale: the quota writer has not updated this since ' + at + '; the numbers are the last known.');
-    }
-    use.title = help.join('\n');
-    // grey = the window, green = how far into it we are, orange = quota used (red when that is ahead of the time that has passed)
-    const qb = quotaBar(q.percentLeft, q.resetsAt, q.windowMs, state.now || Date.now());
-    const bar = h('div', 'bar');
-    // The window's remaining time (green) is drawn from the right, the quota used (orange) from the left: a gap = under budget, and where they
-    // overlap (red) the quota is going faster than the clock.
-    if (qb.elapsed !== null) {
-      const time = h('s');
-      time.style.left = qb.elapsed + '%';
-      time.style.width = 100 - qb.elapsed + '%';
-      bar.append(time);
-    }
-    const fill = h('i');
-    fill.style.width = qb.used + '%';
-    bar.append(fill);
-    if (qb.over) {
-      const over = h('i', 'over');
-      over.style.left = qb.elapsed + '%';
-      over.style.width = qb.used - qb.elapsed + '%';
-      bar.append(over);
-    }
-    d.append(h('b', '', q.label || '7-day'), document.createTextNode(line), bar);
-    use.append(d);
-    top.append(use);
-    // phones: the top row is hidden in the chat view, so the list footer carries a slim copy (label and bar only)
-    const mq = use.cloneNode(true);
-    mq.firstChild.removeChild(mq.firstChild.childNodes[1]);
-    $('mq').replaceChildren(mq);
-  }
+  renderQuota(state.quota);
   renderHost(); // it follows the open popover
   renderRowPop();
   document.body.classList.toggle('sheetopen', !!sheet && phone());
   top.append(hostEl); // persistent: renderTop rebuilds everything else
   const np = top.querySelector('.pop');
   if (np) np.scrollTop = scroll;
+}
+// The quota bar of one window: grey = the window, green = how far into it we are, orange = quota used (red when that is ahead of the time that has passed).
+// The window's remaining time (green) is drawn from the right, the quota used (orange) from the left: a gap = under budget, and where they
+// overlap (red) the quota is going faster than the clock.
+function quotaBarEl(w, now) {
+  const qb = quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now);
+  const bar = h('div', 'bar');
+  if (qb.elapsed !== null) {
+    const time = h('s');
+    time.style.left = qb.elapsed + '%';
+    time.style.width = 100 - qb.elapsed + '%';
+    bar.append(time);
+  }
+  const fill = h('i');
+  fill.style.width = qb.used + '%';
+  bar.append(fill);
+  if (qb.over) {
+    const over = h('i', 'over');
+    over.style.left = qb.elapsed + '%';
+    over.style.width = qb.used - qb.elapsed + '%';
+    bar.append(over);
+  }
+  return bar;
+}
+// "in 2h 10m" within a day, else the weekday and time ("Sat 14:00")
+const resetPart = (w, now) =>
+  !w.resetsAt
+    ? ''
+    : ', resets ' +
+      (w.resetsAt - now < 86_400_000
+        ? 'in ' + fmtCountdown(Math.max(0, (w.resetsAt - now) / 1000)).join(' ')
+        : new Date(w.resetsAt).toLocaleString('en-US', {
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }));
+// The quota in the list footer, same on every width: one row per window ("5h" over "7d", just "7d" when the plan has no 5-hour window), label and
+// bar only; percentages and reset times are in the tooltip and aria-label. Muted red overlap and the stale dimming are as before.
+function renderQuota(q) {
+  if (!q) return $('mq').replaceChildren();
+  const now = state.now || Date.now();
+  const ws = q.fiveHour ? [q.fiveHour, q] : [q];
+  const use = h('div', 'use' + (q.asOf ? ' stale' : ''));
+  for (const w of ws) {
+    const r = h('div', 'qr');
+    r.append(h('b', '', shortLabel(w.label || '7-day')), quotaBarEl(w, now));
+    use.append(r);
+  }
+  const help = [
+    'Orange: quota used, from the left. Green: time left in the window, from the right.',
+    'A gap between them: you are using quota slower than time passes.',
+    'Red overlap: you are using it faster than time passes, so it would run out before the reset.',
+  ];
+  if (q.asOf) {
+    const at = new Date(q.asOf).toLocaleString('en-US', {
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    help.push('Stale: the quota writer has not updated this since ' + at + '; the numbers are the last known.');
+  }
+  const sum = ws
+    .map((w) => (w.label || '7-day') + ': ' + Math.round(w.percentLeft) + '% left' + resetPart(w, now))
+    .join(' · ');
+  use.title = sum + '\n' + help.join('\n');
+  use.setAttribute('role', 'img');
+  use.setAttribute('aria-label', sum);
+  $('mq').replaceChildren(use);
 }
 const phone = () => matchMedia('(max-width: 760px)').matches;
 // Phone: the Schedules/TODOs popover is a bottom sheet (board.css) with this close button; hidden on desktop.

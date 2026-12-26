@@ -149,11 +149,15 @@ export interface PrCard {
   threadName?: string;
 }
 
-export interface Quota {
+export interface QuotaWindow {
   percentLeft: number;
   resetsAt: number | null;
   label: string; // '7-day'
   windowMs?: number | null; // length of the quota window; with resetsAt it places "now" inside the window
+}
+
+export interface Quota extends QuotaWindow {
+  fiveHour?: QuotaWindow; // only when the plan has a 5-hour window; the board then shows both
   asOf?: number; // set only when the file is older than the writer interval allows (the writer is stalled): ms epoch of the last write, the board marks the chip stale
 }
 

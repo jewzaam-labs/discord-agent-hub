@@ -10,6 +10,7 @@ import {
   hideQueuedReady,
   chipUrls,
   quotaBar,
+  shortLabel,
   splitAnswer,
   stripIcons,
   recExt,
@@ -60,6 +61,10 @@ test('quotaBar: elapsed time inside the window, used quota, and over when usage 
   assert.deepEqual(quotaBar(40, null, 7 * day, now), { elapsed: null, used: 60, over: false });
   assert.deepEqual(quotaBar(40, reset, null, now), { elapsed: null, used: 60, over: false });
   assert.equal(quotaBar(100, reset, 7 * day, reset + day).elapsed, 100, 'past the reset clamps');
+});
+
+test('shortLabel: 5-hour and 7-day become 5h and 7d, anything else is kept', () => {
+  assert.deepEqual(['5-hour', '7-day', 'week', '30-Day'].map(shortLabel), ['5h', '7d', 'week', '30D']);
 });
 
 test('prsByThread: editing, pending, reviewing and ready PRs per thread; no thread means Main; dismissed is left out', () => {
