@@ -9,6 +9,7 @@ export function quotaBar(
   windowMs: number | null | undefined,
   now: number,
 ): { elapsed: number | null; used: number; over: boolean };
+export function shortLabel(label: string): string;
 export function prsByThread<T extends { state: string; threadId?: string }>(
   cards: T[],
 ): Record<string, { editing: T[]; pending: T[]; reviewing: T[]; ready: T[] }>;

@@ -58,6 +58,9 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
   return { elapsed, used, over: used > elapsed };
 }
 
+// '5-hour' -> '5h', '7-day' -> '7d'; any other label is kept (the two-row quota chip needs a short label).
+export const shortLabel = (label) => String(label).replace(/^(\d+)-([a-z])[a-z]*$/i, '$1$2');
+
 // PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, pending = queued, reviewing = being
 // worked on, ready = waiting for the owner). Dismissed and no-auto-review (the Manual bucket) are left out. A PR whose opening thread is not known belongs to Main.
 export function prsByThread(cards) {

@@ -77,3 +77,32 @@ test('quota: windowHours becomes windowMs; a missing or invalid one is left out'
   assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: -1 })), NOW)?.windowMs, undefined);
   assert.equal(readQuota(file(JSON.stringify({ percentLeft: 42, windowHours: 'x' })), NOW)?.windowMs, undefined);
 });
+
+test('quota: optional fiveHour window, same validation; invalid or reset-while-stale is left out, the main window stays', () => {
+  const five = { percentLeft: 38, resetsAt: '2026-12-12T14:10:00Z', label: '5-hour', windowHours: 5 };
+  const base = { percentLeft: 81, resetsAt: '2026-12-15T00:00:00Z', windowHours: 168 };
+  const q = readQuota(file(JSON.stringify({ ...base, fiveHour: five })), NOW);
+  assert.deepEqual(q?.fiveHour, {
+    percentLeft: 38,
+    resetsAt: Date.parse('2026-12-12T14:10:00Z'),
+    label: '5-hour',
+    windowMs: 5 * 3_600_000,
+  });
+  assert.equal(readQuota(file(JSON.stringify(base)), NOW)?.fiveHour, undefined, 'absent stays absent');
+  assert.equal(readQuota(file(JSON.stringify({ ...base, fiveHour: null })), NOW)?.fiveHour, undefined);
+  assert.equal(readQuota(file(JSON.stringify({ ...base, fiveHour: { percentLeft: 'x' } })), NOW)?.fiveHour, undefined);
+  assert.equal(
+    readQuota(file(JSON.stringify({ ...base, fiveHour: { percentLeft: 150 } })), NOW)?.fiveHour?.percentLeft,
+    100,
+  );
+  assert.equal(
+    readQuota(file(JSON.stringify({ ...base, fiveHour: { percentLeft: 5 } })), NOW)?.fiveHour?.label,
+    '5-hour',
+  );
+  const old = 15 * 60_000 + 1000;
+  const reset = { ...five, resetsAt: '2026-12-12T11:00:00Z' };
+  const stale = readQuota(file(JSON.stringify({ ...base, fiveHour: reset }), old), NOW);
+  assert.equal(stale?.fiveHour, undefined, 'a stale 5-hour window that has reset is dropped');
+  assert.equal(stale?.percentLeft, 81, 'the 7-day window is kept');
+  assert.notEqual(readQuota(file(JSON.stringify({ ...base, fiveHour: five }), old), NOW)?.fiveHour, undefined);
+});
