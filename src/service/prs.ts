@@ -825,7 +825,7 @@ export async function ghFetch(
     agentUser: string;
     owners?: string[];
     bumpAuthors?: string[];
-    autoReviewOwners?: string[];
+    bumpSourceOwners?: string[];
     cache?: PrFetchCache;
     log?: Pick<Logger, 'warn'>;
   } & GhOpts,
@@ -990,7 +990,7 @@ export async function ghFetch(
   // bump PRs: the PRs behind each `Source:` commit (REST, cached per commit, at most MAX_SOURCE_LOOKUPS calls a poll; a failure is not a poll error)
   let lookups = 0;
   for (const p of out)
-    for (const s of trustedSources(p, o.bumpAuthors, o.autoReviewOwners)) {
+    for (const s of trustedSources(p, o.bumpAuthors, o.bumpSourceOwners)) {
       const k = `${s.repo}@${s.sha}`;
       let hit = cache.sourcePrs.get(k);
       if (!hit || (!hit.prs.length && now - hit.at > DETAIL_TTL_MS)) {

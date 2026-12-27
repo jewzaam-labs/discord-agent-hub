@@ -80,3 +80,17 @@ test('bump PR: no bumpAuthors configured = inert', async (t) => {
   h.hub.inferBumpOwners([bump([{ prs: ['o/r#1'] }])]);
   assert.equal(st.prOrigin['o/k3s#9'], undefined);
 });
+
+test('bump PR: bumpSourceOwners overrides the autoReviewOwners fallback for Source repos', async (t) => {
+  const h = makeHub({ settings: { bumpAuthors: ['ci[bot]'], autoReviewOwners: ['o'], bumpSourceOwners: ['jewzaam'] } });
+  t.after(h.cleanup);
+  await h.hub.start();
+  const st = (h.hub as unknown as { store: { state: import('../src/service/state.ts').PersistedState } }).store.state;
+  st.prOrigin['jewzaam/w#1'] = 'T1';
+  const jz = bump([{ prs: ['jewzaam/w#1'] }], 30);
+  jz.sources![0]!.repo = 'jewzaam/w';
+  const own = bump([{ prs: ['jewzaam/w#1'] }], 31); // repo o/r: not in bumpSourceOwners
+  h.hub.inferBumpOwners([jz, own]);
+  assert.equal(st.prOrigin['o/k3s#30'], 'T1');
+  assert.equal(st.prOrigin['o/k3s#31'], undefined);
+});

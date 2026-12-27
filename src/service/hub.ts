@@ -2990,7 +2990,11 @@ fix critical and important findings`,
     const inferred = (st.prInferred ??= []);
     let changed = false;
     for (const p of prs) {
-      const lines = trustedSources(p, this.settings.bumpAuthors, this.settings.autoReviewOwners).reverse();
+      const lines = trustedSources(
+        p,
+        this.settings.bumpAuthors,
+        this.settings.bumpSourceOwners ?? this.settings.autoReviewOwners,
+      ).reverse();
       if (!lines.length) continue;
       const key = `${p.repo}#${p.number}`;
       if (st.prOrigin[key] && !inferred.includes(key)) continue;
