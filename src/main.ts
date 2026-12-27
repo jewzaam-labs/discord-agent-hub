@@ -86,6 +86,7 @@ export function makePrFeed(
           githubUser: settings.githubUser,
           agentUser: settings.agentUser,
           owners: settings.prOwners,
+          autoReviewOwners: settings.autoReviewOwners,
           ...(settings.bumpAuthors ? { bumpAuthors: settings.bumpAuthors } : {}),
           bumpSourceOwners: settings.bumpSourceOwners ?? settings.autoReviewOwners,
           cache,

@@ -141,7 +141,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   const changesByOwner = !requested && !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
   const known = requested || changesByOwner || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
   const approvedByOwner = p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser));
-  if (!known && !approvedByOwner) return null;
+  if (!known && !approvedByOwner && !p.reviewSkipped) return null; // a skipped PR is the owner's whether or not he was asked
   // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
   if (p.labels?.includes(DISMISS_LABEL))
     return { state: 'dismissed', tag: 'dismissed', tone: '', detail: `updated ${ago(now - updated)}` };
@@ -170,11 +170,11 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // else it is for the owner to look at.
   const repoOwner = p.repo.split('/')[0] ?? '';
   const covered = (o.autoReviewOwners ?? DEFAULT_AUTO_REVIEW_OWNERS).some((x) => same(x, repoOwner));
-  // Skipped (owner 2026-12-27): no automated review is needed, so the PR is the owner's to look at as soon as the label is there (setup-k3s image bumps).
+  // Skipped (owner 2026-12-27): no automated review is needed, so the PR is the owner's to look at as soon as the label is there, requested or not (setup-k3s image bumps).
   if (p.reviewSkipped) {
     if (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY')
       return { state: 'editing', tag: 'conflict', tone: 'y', detail: `updated ${ago(now - updated)}` };
-    return requested ? { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` } : null;
+    return { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` };
   }
   if (!(covered || p.labels?.includes(AUTO_LABEL) || p.reviewLabel))
     return requested
@@ -893,6 +893,7 @@ export async function ghFetch(
     githubUser: string;
     agentUser: string;
     owners?: string[];
+    autoReviewOwners?: string[];
     bumpAuthors?: string[];
     bumpSourceOwners?: string[];
     cache?: PrFetchCache;
@@ -904,7 +905,10 @@ export async function ghFetch(
     if (!LOGIN.test(l)) throw new Error('invalid login in configuration');
   const cache = o.cache ?? newPrCache();
   const now = (o.now ?? Date.now)();
-  const users = owners.map((owner) => `user:${owner}`).join(' ');
+  const autoOwners = o.autoReviewOwners ?? DEFAULT_AUTO_REVIEW_OWNERS;
+  if (autoOwners.some((l) => !LOGIN.test(l))) throw new Error('invalid login in configuration');
+  const scope = (l: string[]) => l.map((owner) => `user:${owner}`).join(' ');
+  const users = scope(owners);
   const errors: string[] = [];
   let retryAfterMs: number | undefined;
   const fail = (what: string, e: unknown): void => {
@@ -913,15 +917,17 @@ export async function ghFetch(
   };
 
   // tier 1: the two searches, one after the other
-  const kinds: [string, string][] = [
-    ['review-requested', `review-requested:${o.githubUser}`],
-    ['authored', `author:${o.agentUser}`],
+  // skipped: open PRs labelled automated-review/skipped in the covered owners are the owner's even with no review request (they are in Ready until merged)
+  const kinds: [string, string, string][] = [
+    ['review-requested', `review-requested:${o.githubUser}`, users],
+    ['authored', `author:${o.agentUser}`, users],
+    ['skipped', `label:\\"${SKIPPED_LABEL}\\"`, scope(autoOwners)],
   ];
   let failedSearches = 0;
   let pages = 0;
   const kept: string[] = [];
   const gid = (g: GqlPr) => g.id ?? `${g.repository.nameWithOwner}#${g.number}`;
-  for (const [kind, q] of kinds) {
+  for (const [kind, q, who] of kinds) {
     const found: GqlPr[] = [];
     let hitBound = false;
     let page = 0;
@@ -929,7 +935,7 @@ export async function ghFetch(
       let after = '';
       for (; ; page++) {
         const data = await ghGraphql(
-          `query { s: search(query: "is:pr is:open archived:false ${users} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
+          `query { s: search(query: "is:pr is:open archived:false ${who} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
           o,
         );
         pages++;

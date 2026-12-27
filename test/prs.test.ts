@@ -498,7 +498,13 @@ function fakeGh(
     const ids = [...q.matchAll(/"(ID\d+)"/g)].map((m) => m[1]);
     let data: unknown;
     if (q.includes('search(')) {
-      const mine = q.includes('review-requested:') ? all.filter((p) => p.number % 2 === 1) : all;
+      const labelled = (p: Fx) =>
+        JSON.stringify((p as { labels?: unknown }).labels ?? '').includes('automated-review/skipped');
+      const mine = q.includes('review-requested:')
+        ? all.filter((p) => p.number % 2 === 1)
+        : q.includes('label:')
+          ? all.filter(labelled)
+          : all;
       const nodes = mine.map(({ reviews: _r, reviewThreads: _t, mergeable: _m, mergeStateStatus: _s, ...t }) => t);
       data = { s: { pageInfo: { hasNextPage: false }, nodes } };
     } else if (q.includes('mergeStateStatus'))
@@ -540,7 +546,7 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
     gh.calls
       .slice(n)
       .map((q) => (q.includes('search(') ? 'search' : q.includes('mergeStateStatus') ? 'merge' : 'detail'));
-  assert.deepEqual(kinds(0), ['search', 'search', 'merge', 'detail']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'merge', 'detail']);
   // no search query asks for a heavy field; searches are separate requests of at most 20
   for (const q of gh.calls.filter((c) => c.includes('search(')))
     for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable'])
@@ -551,12 +557,12 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   // second poll, nothing moved: only the two searches
   gh.calls.length = 0;
   await go();
-  assert.deepEqual(kinds(0), ['search', 'search']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search']);
   // PR 8 gets a new head: only its detail and merge state are read again
   prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:30:00Z', headRefOid: 'b'.repeat(40) })];
   gh.calls.length = 0;
   await go();
-  assert.deepEqual(kinds(0), ['search', 'search', 'merge', 'detail']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'merge', 'detail']);
   assert.ok(gh.calls.at(-1)!.includes('"ID8"') && !gh.calls.at(-1)!.includes('"ID7"'));
   // after the detail's age limit everything is read again; a merged PR leaves the caches
   prs = [gql({ number: 7 })];
@@ -568,6 +574,38 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   );
   assert.deepEqual([...cache.details.keys()], ['ID7']);
   assert.ok(kinds(0).includes('detail') && kinds(0).includes('merge'));
+});
+
+test('ghFetch: a third search finds open skipped PRs of the covered owners; deduped, and its failure keeps the rest', async () => {
+  // even-numbered PRs are not review-requested in the fake: 8 is found only through the skipped search
+  const prs = [gql({ number: 7 }), gql({ number: 8, labels: { nodes: [{ name: 'automated-review/skipped' }] } })];
+  const gh = fakeGh(() => prs);
+  const cache = newPrCache();
+  const out = await ghFetch({ ...U, autoReviewOwners: ['jewzaam-labs'], cache, run: gh.run, ...fast, now: () => NOW });
+  const q = gh.calls.filter((c) => c.includes('label:'));
+  assert.equal(q.length, 1);
+  assert.ok(q[0]!.includes('label:\\"automated-review/skipped\\"') && q[0]!.includes('user:jewzaam-labs'));
+  assert.ok(!q[0]!.includes('user:jewzaam ') && !q[0]!.includes('user:thelenorith'));
+  assert.deepEqual(out.map((p) => p.number).sort(), [7, 8]);
+  assert.equal(out.find((p) => p.number === 8)?.reviewSkipped, true);
+  assert.equal(new Set(out.map((p) => p.number)).size, out.length);
+  const down = fakeGh(() => prs, { fail: (x) => (x.includes('label:') ? { code: 1, stderr: 'gh: HTTP 502' } : null) });
+  const part = await ghFetch({ ...U, cache, run: down.run, ...fast, now: () => NOW + MIN });
+  assert.deepEqual(part.map((p) => p.number).sort(), [7, 8]);
+  assert.match(part.errors?.[0] ?? '', /skipped search: gh failed/);
+});
+
+test('classifyPr: a skipped PR is Ready without a review request; dismissed, draft and changes requested still win', () => {
+  const sk = {
+    labels: ['automated-review/skipped'],
+    reviewSkipped: true,
+    reviewRequestedFrom: [],
+    everRequestedFrom: [],
+  };
+  assert.equal(classifyPr(pr(sk), NOW, O)?.state, 'ready');
+  assert.equal(classifyPr(pr({ ...sk, labels: [...sk.labels, 'review-dismissed'] }), NOW, O)?.state, 'dismissed');
+  assert.equal(classifyPr(pr({ ...sk, isDraft: true }), NOW, O)?.tag, 'draft');
+  assert.equal(classifyPr(pr({ ...sk, changesRequestedBy: ['jewzaam'] }), NOW, O)?.tag, 'changes requested');
 });
 
 test('ghFetch: tiered result classifies exactly like the one-query shape (toRawPr on the full PR)', async () => {
