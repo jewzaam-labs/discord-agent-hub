@@ -1550,3 +1550,21 @@ test('PrFeed: one INFO line per poll when the counts change, none when unchanged
   assert.equal(sink.length, 3);
   assert.match(String(sink[2]?.[1]), /failed 1x in a row/);
 });
+
+test('PrFeed: a partial poll does not revive a PR that is in the fresh data but classified out', async () => {
+  let res: RawPr[] = [card(1), card(2), card(3)];
+  const f = feedOf(async () => res);
+  await f.poll();
+  // 2 is still listed but no longer asks for the owner (classified out); 3 is truly absent from the partial data
+  res = Object.assign([card(1), { ...card(2), reviewRequestedFrom: [], everRequestedFrom: [] }], {
+    errors: ['authored search: x'],
+  });
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => [c.number, !!c.stale]),
+    [
+      [1, false],
+      [3, true],
+    ],
+  );
+});

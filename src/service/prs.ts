@@ -417,10 +417,13 @@ export class PrFeed {
       // A partial poll never shrinks the list: a part that failed keeps its previous cards (marked stale), and so does a PR whose detail is not read yet.
       const part = prs as PrFetchResult;
       this.lastStats = part.stats;
+      // present = in the fresh data: if the classifier dropped it, that is real and is not undone
+      const present = new Set(prs.map((p) => `${p.repo}#${p.number}`));
       const have = new Set(cards.map((c) => c.key));
       const missing = new Set(part.missing ?? []);
       for (const c of this.list)
-        if (!have.has(c.key) && (part.errors?.length || missing.has(c.key))) cards.push({ ...c, stale: true });
+        if (!have.has(c.key) && (missing.has(c.key) || (part.errors?.length && !present.has(c.key))))
+          cards.push({ ...c, stale: true });
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
       this.findingsList = findings;
