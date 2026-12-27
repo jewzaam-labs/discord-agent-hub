@@ -1,0 +1,7 @@
+export function parseArgs(
+  argv: string[],
+  env?: Record<string, string | undefined>,
+): { error?: string; end?: 'notify' | 'silent'; thread?: string; ghArgs?: string[] };
+export function stateDir(env?: Record<string, string | undefined>, platform?: string): string;
+export function prKey(url: string): string | null;
+export function register(dir: string, key: string, threadId: string, end: 'notify' | 'silent'): void;

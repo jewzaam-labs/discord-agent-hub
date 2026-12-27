@@ -1,0 +1,84 @@
+// Use instead of `gh pr create`: creates the PR, then tells the running hub which thread owns it and whether that thread
+// wants merge/close notices.
+//   node scripts/pr-create.mjs --end notify|silent [--thread <id>] -- <all gh pr create args>
+// Thread = --thread, else $HUB_THREAD_ID (the runner sets it for every session). The hub takes the registration from its
+// owner-only inject folder (<stateDir>/inject, state dir = $HUB_STATE_DIR or the hub default), the same local path the PR
+// notifier uses; the folder permissions are the auth. Exit code is gh's; a failed registration only warns.
+import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export function parseArgs(argv, env = process.env) {
+  const i = argv.indexOf('--');
+  const own = i < 0 ? argv : argv.slice(0, i);
+  const ghArgs = i < 0 ? [] : argv.slice(i + 1);
+  let end;
+  let thread;
+  for (let k = 0; k < own.length; k++) {
+    if (own[k] === '--end') end = own[++k];
+    else if (own[k] === '--thread') thread = own[++k];
+    else return { error: `unknown option ${own[k]}` };
+  }
+  if (end !== 'notify' && end !== 'silent') return { error: '--end notify|silent is required' };
+  if (i < 0) return { error: 'put the gh pr create arguments after --' };
+  thread ||= env.HUB_THREAD_ID || undefined;
+  return { end, thread, ghArgs };
+}
+
+export function stateDir(env = process.env, platform = process.platform) {
+  if (env.HUB_STATE_DIR) return env.HUB_STATE_DIR;
+  if (platform === 'win32')
+    return path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'discord-agent-hub');
+  return path.join(env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'discord-agent-hub');
+}
+
+export function prKey(url) {
+  const m = /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/.exec(url);
+  return m ? `${m[1]}#${m[2]}` : null;
+}
+
+/** Writes the registration file; throws with the reason when the hub is not taking files. */
+export function register(dir, key, threadId, end) {
+  if (!fs.existsSync(path.join(dir, 'inject-ready'))) throw new Error(`hub not running (no ${dir}/inject-ready)`);
+  const f = path.join(dir, 'inject', `pr-${crypto.randomBytes(6).toString('hex')}.json`);
+  fs.writeFileSync(`${f}.tmp`, JSON.stringify({ op: 'pr-register', key, threadId, end }));
+  fs.renameSync(`${f}.tmp`, f);
+}
+
+function main() {
+  const a = parseArgs(process.argv.slice(2));
+  if (a.error) {
+    console.error(
+      `pr-create: ${a.error}\nusage: node pr-create.mjs --end notify|silent [--thread <id>] -- <gh pr create args>`,
+    );
+    return 2;
+  }
+  const r = spawnSync('gh', ['pr', 'create', ...a.ghArgs], {
+    stdio: ['inherit', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.status !== 0) return r.status ?? 1;
+  const url = (r.stdout.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [])[0];
+  const key = url ? prKey(url) : null;
+  const manual = `!pr-owner ${url ?? '<PR url>'} <thread id> ${a.end}`;
+  if (!a.thread)
+    console.error(
+      `pr-create: warning: no --thread and no HUB_THREAD_ID; ownership not registered. Fallback: ${manual}`,
+    );
+  else if (!key)
+    console.error(`pr-create: warning: no PR url in gh output; ownership not registered. Fallback: ${manual}`);
+  else
+    try {
+      register(stateDir(), key, a.thread, a.end);
+    } catch (e) {
+      console.error(`pr-create: registration failed: ${e.message}. Fallback: !pr-owner ${url} ${a.thread} ${a.end}`);
+    }
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
