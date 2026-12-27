@@ -921,7 +921,10 @@ export async function ghFetch(
   const kinds: [string, string, string][] = [
     ['review-requested', `review-requested:${o.githubUser}`, users],
     ['authored', `author:${o.agentUser}`, users],
-    ['skipped', `label:\\"${SKIPPED_LABEL}\\"`, scope(autoOwners)],
+    // no covered owner = no skipped search (an empty scope would search all of GitHub)
+    ...(autoOwners.length
+      ? [['skipped', `label:\\"${SKIPPED_LABEL}\\"`, scope(autoOwners)] as [string, string, string]]
+      : []),
   ];
   let failedSearches = 0;
   let pages = 0;
@@ -939,7 +942,13 @@ export async function ghFetch(
           o,
         );
         pages++;
-        found.push(...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter((g): g is GqlPr => !!g?.number));
+        found.push(
+          ...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter(
+            (g): g is GqlPr =>
+              !!g?.number &&
+              (kind !== 'skipped' || autoOwners.some((x) => same(x, g.repository.nameWithOwner.split('/')[0] ?? ''))),
+          ),
+        );
         const pi = data.s?.pageInfo as { hasNextPage?: boolean; endCursor?: string } | undefined;
         if (!pi?.hasNextPage || !pi.endCursor || !NODE_ID.test(pi.endCursor)) break;
         if (page + 1 >= MAX_PAGES) {
