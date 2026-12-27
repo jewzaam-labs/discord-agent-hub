@@ -205,6 +205,7 @@ export interface ChatMessage {
   text: string;
   t: number; // ms epoch
   origin?: 'web' | 'discord';
+  quiet?: boolean; // shown in the history but never counted as unread (quota setting replies and notes)
   pending?: boolean; // voice bubble waiting for its transcript
   rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download
   files?: { name: string; path: string; size?: number; sha256?: string; w?: number; h?: number }[]; // w, h: pixels of an image

@@ -1226,20 +1226,25 @@ function openMenu(id, x, y) {
   }
   items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
   // auto-pause when the quota is on pace to run out before it resets (the board's red bar); resumes by itself when it is back on pace
-  const gate = s.quotaGate || 'always';
+  let gate = s.quotaGate || 'always';
   const qg = h('div', 'seg');
   qg.title =
     'Messages are held while the burn rate would reach 100% before the window resets, and sent when it is back on pace';
   const hasFive = !!(state.quota && state.quota.fiveHour);
-  for (const k of ['never', ...(hasFive ? ['5h'] : []), '7d']) {
-    const sel1 = k === 'never' ? gate === 'always' : gate === k || gate === 'both';
-    qg.append(
-      on(h('button', sel1 ? 'on' : '', (sel1 ? '✓ ' : '') + (k === 'never' ? 'Never' : k)), 'click', () => {
-        closeMenu();
-        post('/api/send', { threadId: id, text: '!quota ' + quotaGateToggle(gate, k) });
+  const keys = ['never', ...(hasFive ? ['5h'] : []), '7d'];
+  // the menu stays open: redraw only the buttons from the local gate (the click is inside the menu, so the outside-click closer ignores it)
+  const drawSeg = () =>
+    qg.replaceChildren(
+      ...keys.map((k) => {
+        const sel1 = k === 'never' ? gate === 'always' : gate === k || gate === 'both';
+        return on(h('button', sel1 ? 'on' : '', (sel1 ? '✓ ' : '') + (k === 'never' ? 'Never' : k)), 'click', () => {
+          gate = quotaGateToggle(gate, k);
+          post('/api/send', { threadId: id, text: '!quota ' + gate });
+          drawSeg();
+        });
       }),
     );
-  }
+  drawSeg();
   items.push(h('div', 'mh', 'Auto-pause if on pace to run out'), qg);
   items.push(item('Group…', () => groupPicker(id, x, y)));
   items.push(

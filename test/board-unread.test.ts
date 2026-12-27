@@ -98,6 +98,26 @@ test('hub: unread counts follow messages and markers; only forward unless forced
   assert.equal(h.hub.snapshot().unread[id], msgs.length);
 });
 
+test('hub: !quota replies stay in the history but never count as unread', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('work');
+  const before = h.hub.snapshot().unread[id] ?? 0;
+  const n = h.hub.history(id).length;
+  for (const g of ['5h', 'both', 'never']) await h.hub.incoming({ threadId: id, text: '!quota ' + g, origin: 'web' });
+  await h.settle();
+  const added = h.hub
+    .history(id)
+    .slice(n)
+    .filter((x) => x.role === 'system');
+  assert.equal(added.length, 3);
+  assert.ok(added.every((x) => x.quiet));
+  assert.equal(h.hub.snapshot().unread[id] ?? 0, before);
+  await h.hub.incoming({ threadId: id, text: '!todo one', origin: 'web' }); // other commands still count
+  assert.ok((h.hub.snapshot().unread[id] ?? 0) > before);
+  assert.deepEqual(unreadFrom([{ id: 'q', role: 'system', t: 1, quiet: true }], null), { index: -1, count: 0 });
+});
+
 test('hub: settings merge, persist across a restart', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
