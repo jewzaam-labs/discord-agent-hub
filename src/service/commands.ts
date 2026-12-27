@@ -12,6 +12,7 @@ export type Parsed =
   | { name: 'pr-owner'; pr: string; target?: string; end?: 'silent' | 'notify' }
   | { name: 'prs'; refresh?: boolean }
   | { name: 'threadmsg'; on?: boolean }
+  | { name: 'idleprep'; on?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
   | {
       name:
@@ -85,12 +86,17 @@ export const COMMANDS: [string, string, string][] = [
   ['cancel', ' <id>', 'cancel a pending item here'],
   ['todo', ' [text|done]', 'your to-dos'],
   ['signin', '', 'let the board sign-in start again (clears lockout and hourly counters)'],
+  [
+    'idleprep',
+    ' [on|off]',
+    'global switch for idle prep: dump and compact big idle threads before the prompt cache expires (default on; also in the board Owner menu); without an argument it shows the state. Anywhere',
+  ],
   ['signout-all', '', 'sign every browser out of the board (alias !signoutall)'],
   ['help', '', 'this list. Anything starting with / (/clear, /compact, /context, ...) goes to Claude'],
 ];
 
 const GROUPS: [string, string[]][] = [
-  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner', 'threadmsg']],
+  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner', 'threadmsg', 'idleprep']],
   ['Session control', ['stop', 'model', 'quota', 'close', 'dump', 'compact']],
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
@@ -133,6 +139,12 @@ export function parse(text: string): Parsed | null {
         ? { name, on: arg.toLowerCase() === 'on' }
         : arg
           ? { name: 'error', message: '!threadmsg takes on, off, or nothing (shows the state)' }
+          : { name };
+    case 'idleprep':
+      return /^(on|off)$/i.test(arg)
+        ? { name, on: arg.toLowerCase() === 'on' }
+        : arg
+          ? { name: 'error', message: '!idleprep takes on, off, or nothing (shows the state)' }
           : { name };
     case 'signout-all':
     case 'signoutall':

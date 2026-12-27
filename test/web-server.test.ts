@@ -73,6 +73,7 @@ const hub: HubApi = {
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
   dropConfigured: () => dropOn,
   setInterThread: (on) => void calls.push('threadmsg:' + on),
+  setIdlePrep: (on) => void calls.push('idleprep:' + on),
   refreshPrs: async () => (calls.push('refresh'), { ok: true, throttled: false, updatedAt: 5, error: null }),
   dismissReview: async (u) => (calls.push('dismiss:' + u), { ok: true, text: 'Dismissed.' }),
   restoreReview: async (u) => (calls.push('restore:' + u), { ok: true, text: 'Restored.' }),
@@ -849,6 +850,10 @@ test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input t
   assert.equal((await post('/api/inter-thread', { on: 'x' }, session)).status, 400);
   assert.equal((await post('/api/inter-thread', { on: false }, session)).status, 200);
   assert.ok(calls.join().includes('threadmsg:false'));
+  assert.equal((await post('/api/idle-prep', { on: false })).status, 401);
+  assert.equal((await post('/api/idle-prep', { on: 'x' }, session)).status, 400);
+  assert.equal((await post('/api/idle-prep', { on: false }, session)).status, 200);
+  assert.ok(calls.join().includes('idleprep:false'));
   assert.equal((await post('/api/prs/refresh', {})).status, 401);
   const rf = await post('/api/prs/refresh', {}, session);
   assert.equal(rf.status, 200);

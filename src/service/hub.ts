@@ -103,6 +103,7 @@ export const MAIN_HINT = 'Start a thread with !new <title> (or !new <title> in <
 const MAIN_COMMANDS = new Set([
   'pr-owner',
   'threadmsg',
+  'idleprep',
   'new',
   'review',
   'rule',
@@ -120,6 +121,7 @@ const MAIN_COMMANDS = new Set([
 const WEB_COMMANDS = new Set([
   'pr-owner',
   'threadmsg',
+  'idleprep',
   'error',
   'help',
   'new',
@@ -1560,7 +1562,7 @@ export class Hub implements HubApi {
   // quiet thread is therefore dumped and compacted while the cache is warm; the resume message waits for the next message (pendingHandoff).
   private async idlePrep(): Promise<void> {
     const mins = this.settings.idlePrepMinutes ?? 50;
-    if (!mins) return;
+    if (!mins || this.store.state.idlePrep === false) return; // a running sequence finishes either way
     const minPct = this.settings.idlePrepMinContextPct ?? 30;
     const now = this.clock.now();
     let q: Quota | null = null;
@@ -1684,6 +1686,7 @@ export class Hub implements HubApi {
       groups: this.groups(),
       discordGuildId: this.guildId,
       interThread: this.interThreadOn(),
+      idlePrep: this.store.state.idlePrep !== false,
     };
   }
 
@@ -1796,6 +1799,13 @@ export class Hub implements HubApi {
     for (const k of Object.keys(p)) if (k.split('>').includes(id)) delete p[k];
     if (!Object.keys(p).length) delete this.store.state.threadPairs;
     this.store.save();
+  }
+
+  setIdlePrep(on: boolean): void {
+    if (on) delete this.store.state.idlePrep;
+    else this.store.state.idlePrep = false;
+    this.store.save();
+    this.publish();
   }
 
   private interThreadOn(): boolean {
@@ -2333,6 +2343,9 @@ export class Hub implements HubApi {
       case 'threadmsg':
         if (p.on !== undefined) this.setInterThread(p.on);
         return text(`Thread-to-thread messages are ${this.interThreadOn() ? 'on' : 'off'}.`);
+      case 'idleprep':
+        if (p.on !== undefined) this.setIdlePrep(p.on);
+        return text(`Idle prep is ${this.store.state.idlePrep !== false ? 'on' : 'off'}.`);
       case 'pr-owner':
         return text(this.prOwnerCmd(tid, p.pr, p.target, p.end));
       case 'todo':
