@@ -24,7 +24,7 @@ export interface ThreadMeta {
   lastUserMessageAt: number | null;
   lastUserText?: string; // the user's last message, truncated: the board's hover preview
   review?: string;
-  held?: { t: number; text: string }[];
+  held?: { t: number; text: string; peer?: 'quiet' | 'speak' }[]; // peer: a thread message (quiet = this thread is not its spokesperson)
   paused?: boolean;
   quotaGate?: '5h' | '7d' | 'both'; // run only while these quota windows are green; absent = always
   quotaHeld?: boolean; // the quota hold is on now (hysteresis: release needs a buffer); absent = not held
@@ -51,6 +51,7 @@ export interface PersistedState {
   errorNotified?: string[]; // same for automated-review/error notices
   healthNotified?: string[]; // kind-prefixed keys of the PR health notices already sent (src/service/health.ts); absent = first poll only records
   findingsNotified?: string[]; // 'owner/repo#n@sha' whose automated-review findings were announced; absent = never polled (the first poll only records)
+  threadPairs?: Record<string, number>; // 'idA>idB' (sorted) -> thread messages delivered since the owner last wrote in either thread
   interThread?: boolean; // global switch for thread-to-thread messages; absent = on
   fiveHourMissingSince?: number; // ms: first fresh quota read without a 5-hour window; cleared by any read that has one (hub.ts checkFiveHour)
   loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
@@ -100,7 +101,12 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       for (const k of ['paused', 'closed', 'quotaHeld']) if (typeof t[k] !== 'boolean') delete t[k];
       if (t['quotaGate'] !== '5h' && t['quotaGate'] !== '7d' && t['quotaGate'] !== 'both') delete t['quotaGate'];
       if (Array.isArray(t['held']))
-        t['held'] = t['held'].filter((h) => isObj(h) && typeof h['t'] === 'number' && typeof h['text'] === 'string');
+        t['held'] = t['held']
+          .filter((h) => isObj(h) && typeof h['t'] === 'number' && typeof h['text'] === 'string')
+          .map((h) => {
+            if (h['peer'] !== 'quiet' && h['peer'] !== 'speak') delete h['peer'];
+            return h;
+          });
       else delete t['held'];
     }
   if (badThreads) warn(`state: dropped ${badThreads} malformed thread(s)`);
@@ -159,6 +165,11 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     }
   if (badFinals) warn(`state: dropped ${badFinals} malformed pending final(s)`);
   if (raw['interThread'] === false) s.interThread = false;
+  if (isObj(raw['threadPairs'])) {
+    const p: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw['threadPairs'])) if (num(v) && (v as number) > 0) p[k] = v as number;
+    if (Object.keys(p).length) s.threadPairs = p;
+  }
   if (num(raw['fiveHourMissingSince'])) s.fiveHourMissingSince = raw['fiveHourMissingSince'] as number;
   const lw = raw['loginWarned'];
   if (isObj(lw) && num(lw['expiresAt']) && num(lw['level']))

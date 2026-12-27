@@ -748,8 +748,10 @@ export class Hub implements HubApi {
     if (!this.interThreadOn()) return tell('not delivered: thread-to-thread messages are off');
     if (!target) return tell('not delivered: that thread is closed or unknown');
     if (from === to) return tell('not delivered: a thread cannot message itself');
+    // the hub counts deliveries per pair itself; the file's hop is the sender's claim and only shown in the header
     const n = hop as number;
-    if (n >= THREAD_MSG_MAX_MESSAGES) {
+    const pair = [from, to].sort().join('>');
+    if ((this.store.state.threadPairs?.[pair] ?? 0) >= THREAD_MSG_MAX_MESSAGES) {
       // never stop silently: the owner sees it in the spokesperson's thread (unread, board and Discord), the sender's session is told too
       const [spk, other] = spokesperson === to ? [target, sender] : [sender, target];
       const note = `Thread conversation with ${other.name} stopped at the ${THREAD_MSG_MAX_MESSAGES}-message limit (likely not converging). Last message from ${sender.name} was not delivered.`;
@@ -776,7 +778,7 @@ export class Hub implements HubApi {
     // a paused or quota-held target queues it like the owner's own messages, so nothing runs while the owner has it held
     const held = target.paused || this.quotaHeld(target);
     if (held) {
-      (target.held ??= []).push({ t: this.clock.now(), text: msg });
+      (target.held ??= []).push({ t: this.clock.now(), text: msg, peer: spokesperson === to ? 'speak' : 'quiet' });
       this.store.save();
       this.publish();
     } else {
@@ -784,6 +786,9 @@ export class Hub implements HubApi {
       await this.toSession(target, msg, { raw: true, typing: true });
       if (spokesperson !== to && !busy) this.peerTurn.add(to);
     }
+    const pairs = (this.store.state.threadPairs ??= {});
+    pairs[pair] = (pairs[pair] ?? 0) + 1;
+    this.store.save();
     this.log.info('thread message', { from, to, hop: n, length: body.length, held });
     if (held) await tell('is held: that thread is paused/held for quota; it will be delivered when it resumes');
   }
@@ -1688,6 +1693,15 @@ export class Hub implements HubApi {
     this.publish();
   }
 
+  // the owner wrote in a thread: its conversations start counting from zero again
+  private resetPairs(id: string): void {
+    const p = this.store.state.threadPairs;
+    if (!p) return;
+    for (const k of Object.keys(p)) if (k.split('>').includes(id)) delete p[k];
+    if (!Object.keys(p).length) delete this.store.state.threadPairs;
+    this.store.save();
+  }
+
   private interThreadOn(): boolean {
     return this.store.state.interThread !== false;
   }
@@ -1991,6 +2005,7 @@ export class Hub implements HubApi {
   private async userText(meta: ThreadMeta, i: Incoming): Promise<CommandResult> {
     this.touchUser(meta, i.text);
     this.peerTurn.delete(meta.id); // the owner is talking: this turn's reply is theirs
+    this.resetPairs(meta.id);
     if (i.origin === 'web') await this.safe('mirror', () => this.chat.say(meta.id, { text: `🌐 ${i.text}` })); // Discord stays a complete record
     if (meta.paused || this.quotaHeld(meta)) {
       const extra = (i.attachments ?? []).map((p) => `\n[attachment: ${p}]`).join('');
@@ -2582,7 +2597,10 @@ export class Hub implements HubApi {
       // Take the batch before the await: a second !resume (Discord and board at once) then finds nothing to send twice.
       meta.held = [];
       try {
+        const busy = threadState(this.mirror.get(meta.id)) === 'running';
         await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
+        // only peer messages for a non-spokesperson: a quiet turn; any owner text or spokesperson message makes the batch not one
+        if (!busy && held.every((h) => h.peer === 'quiet')) this.peerTurn.add(meta.id);
       } catch (e) {
         meta.held = [...held, ...(meta.held ?? [])]; // back in front of anything that arrived meanwhile
         return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
