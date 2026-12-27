@@ -118,6 +118,20 @@ test('hub: !quota replies stay in the history but never count as unread', async 
   assert.deepEqual(unreadFrom([{ id: 'q', role: 'system', t: 1, quiet: true }], null), { index: -1, count: 0 });
 });
 
+test('hub: a malformed !quota and the main-thread hint still count as unread', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('work');
+  const base = h.hub.snapshot().unread[id] ?? 0;
+  await h.hub.incoming({ threadId: id, text: '!quota 5h', origin: 'web' });
+  assert.equal(h.hub.snapshot().unread[id] ?? 0, base);
+  await h.hub.incoming({ threadId: id, text: '!quota xyz', origin: 'web' });
+  assert.equal(h.hub.snapshot().unread[id], base + 1);
+  const mainBase = h.hub.snapshot().unread['main'] ?? 0;
+  await h.hub.incoming({ threadId: 'main', text: '!quota 5h', origin: 'web' });
+  assert.equal(h.hub.snapshot().unread['main'], mainBase + 1);
+});
+
 test('hub: settings merge, persist across a restart', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
