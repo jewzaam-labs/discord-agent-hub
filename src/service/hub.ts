@@ -33,7 +33,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import { DISMISS_LABEL, type PrFeed } from './prs.ts';
+import { DISMISS_LABEL, type PrFeed, type RawPr } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -668,6 +668,7 @@ export class Hub implements HubApi {
         ) {
           this.store.state.prOrigin[key] = threadId;
           (this.store.state.prEnd ??= {})[key] = end;
+          this.store.state.prInferred = this.store.state.prInferred?.filter((k) => k !== key);
           this.store.save();
           this.publish();
         } else this.log.warn('pr-register file invalid, dropped', { file: n });
@@ -2758,6 +2759,7 @@ export class Hub implements HubApi {
     else return `!pr-owner: "${target}" is not here, main or an open thread id.`;
     const was = this.store.state.prOrigin[key];
     this.store.state.prOrigin[key] = to;
+    this.store.state.prInferred = this.store.state.prInferred?.filter((k) => k !== key);
     if (end) (this.store.state.prEnd ??= {})[key] = end;
     this.store.save();
     this.publish();
@@ -2977,6 +2979,37 @@ fix critical and important findings`,
     this.track(this.endNotice(p, 'merged'));
     this.store.state.announcedPrs = this.prFeed?.announced() ?? this.store.state.announcedPrs;
     this.store.save();
+  }
+
+  /**
+   * PrFeed `onPrs` callback. A CI bump PR lists `Source: <repo>@<sha>` lines (docs/operations.md); it belongs to the thread of the newest
+   * line whose source PR is registered. Explicit registrations (pr-create, !pr-owner, first mention) are never overridden; an inferred owner follows body edits.
+   */
+  inferBumpOwners(prs: RawPr[]): void {
+    const st = this.store.state;
+    const inferred = (st.prInferred ??= []);
+    let changed = false;
+    for (const p of prs) {
+      if (!p.sources?.length) continue;
+      const key = `${p.repo}#${p.number}`;
+      if (st.prOrigin[key] && !inferred.includes(key)) continue;
+      let owner: string | undefined;
+      for (const s of [...p.sources].reverse()) {
+        if (!s.prs) break; // the newest line is not resolved yet: undecided, keep what is
+        owner = s.prs.map((k) => st.prOrigin[k]).find((t) => t && t !== 'main');
+        if (owner) break;
+      }
+      if (!owner || (st.prOrigin[key] === owner && st.prEnd?.[key] === 'notify')) continue;
+      st.prOrigin[key] = owner;
+      (st.prEnd ??= {})[key] = 'notify';
+      if (!inferred.includes(key)) inferred.push(key);
+      changed = true;
+    }
+    if (inferred.length > 500) inferred.splice(0, inferred.length - 500);
+    if (changed) {
+      this.store.save();
+      this.publish();
+    }
   }
 
   /** PrFeed `onClosed` callback: the same for a PR closed without merging. */

@@ -56,6 +56,14 @@ export interface RawPr {
   // each reviewer's latest decisive review when it is CHANGES_REQUESTED: who, the review's node id (dedupe key), url and commit
   changesRequests?: { login: string; id: string; url?: string; sha: string }[];
   sentBackAt?: string | null;
+  // `Source: <owner>/<repo>@<sha>` lines of a CI bump PR's body, oldest first; `prs` = the source PRs 'owner/repo#n' of that commit
+  // (ghFetch fills it; absent = not looked up yet or the lookup failed).
+  sources?: { repo: string; sha: string; prs?: string[] }[];
+}
+
+const SOURCE_LINE = /^Source: ([\w.-]+\/[\w.-]+)@([0-9a-f]{40})\s*$/gm;
+export function parseSources(body: string | undefined): NonNullable<RawPr['sources']> {
+  return [...(body ?? '').matchAll(SOURCE_LINE)].map((m) => ({ repo: m[1]!, sha: m[2]! }));
 }
 
 export type ReviewLabel = 'pending' | 'reviewing' | 'ready' | 'findings' | 'error';
@@ -265,6 +273,8 @@ export class PrFeed {
     /** A PR that left the open list and GitHub reports as CLOSED, not merged (once per PR; remembered in `announced`). */
     onClosed?: (p: { repo: string; number: number; url: string; title: string }) => void;
     announced?: string[];
+    /** Every poll's PRs (bump PRs carry `sources`). */
+    onPrs?: (prs: RawPr[]) => void;
     log?: Pick<Logger, 'info' | 'warn'>;
   };
   private list: PrCard[] = [];
@@ -318,6 +328,11 @@ export class PrFeed {
     const before = JSON.stringify([this.list, this.lastError, this.failures, this.nextTryAt]);
     try {
       const prs = await this.o.fetch();
+      try {
+        this.o.onPrs?.(prs);
+      } catch (e) {
+        this.o.log?.warn('pr feed', { detail: `onPrs failed: ${String((e as Error)?.message ?? e)}` });
+      }
       const now = (this.o.now ?? Date.now)();
       const cards: PrCard[] = [];
       const conflicting = new Set<string>();
@@ -491,7 +506,7 @@ const LIST_FIELDS = `id number url title isDraft labels(first: 20) { nodes { nam
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { nodes {
     __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt description } } } } } } }`;
 const MERGE_FIELDS = `id mergeable mergeStateStatus baseRefOid`;
-const DETAIL_FIELDS = `id
+const DETAIL_FIELDS = `id body
   timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { requestedReviewer { ... on User { login } } } } }
   reviews(last: 30) { nodes { id url body submittedAt state author { login } commit { oid } } }
   reviewThreads(last: 30) { nodes { isResolved comments(first: 1) { nodes { body } } } }`;
@@ -501,6 +516,7 @@ interface GqlPr {
   number: number;
   url: string;
   title: string;
+  body?: string;
   isDraft: boolean;
   headRefOid: string;
   baseRefName: string;
@@ -616,6 +632,7 @@ export function toRawPr(g: GqlPr): RawPr {
   const approvals = [...latest.values()].flatMap((r) =>
     r.state === 'APPROVED' && r.commit ? [{ login: r.author!.login, sha: r.commit.oid }] : [],
   );
+  const sources = parseSources(g.body);
   const labels = (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : []));
   const stateLabels = REVIEW_LABELS.filter((l) => labels.includes(REVIEW_LABEL_PREFIX + l));
   return {
@@ -654,6 +671,7 @@ export function toRawPr(g: GqlPr): RawPr {
     checks,
     agentReview,
     approvals,
+    ...(sources.length ? { sources } : {}),
   };
 }
 
@@ -672,6 +690,7 @@ const MAX_DETAIL_REQUESTS = 6;
 const MERGE_BATCH = 20;
 const MERGE_TTL_MS = 2 * 60_000; // the base can move without the PR changing: merge state is re-read this often at the latest
 const DETAIL_TTL_MS = 15 * 60_000; // resolving a thread need not move updatedAt: a PR's detail is re-read this often at the latest
+const MAX_SOURCE_LOOKUPS = 6; // REST calls per poll for bump PRs' Source commits (the rest waits for the next poll)
 const MERGE_QUEUE_TTL_MS = 6 * 3600_000; // fail closed: an unknown answer is treated as 'has a queue'
 const MERGE_QUEUE_UNKNOWN_TTL_MS = 10 * 60_000; // a failed lookup is not repeated on every poll
 const RETRY_DELAYS_MS = [1000, 3000]; // jittered +-25%
@@ -690,7 +709,7 @@ export class GhError extends Error {
   }
 }
 
-type Detail = Pick<GqlPr, 'timelineItems' | 'reviews' | 'reviewThreads'>;
+type Detail = Pick<GqlPr, 'body' | 'timelineItems' | 'reviews' | 'reviewThreads'>;
 /** What survives between polls. One per feed (makePrFeed makes it); a ghFetch without one starts cold every time. */
 export interface PrFetchCache {
   searches: Map<string, GqlPr[]>;
@@ -709,6 +728,8 @@ export interface PrFetchCache {
     }
   >;
   mergeQueues: Map<string, { at: number; has?: boolean }>; // 'owner/repo base'; no `has` = the lookup failed (unknown)
+  /** 'owner/repo@sha' -> the PRs ('owner/repo#n') that contain the commit; an empty answer is looked up again after DETAIL_TTL_MS. */
+  sourcePrs: Map<string, { at: number; prs: string[] }>;
 }
 export const newPrCache = (): PrFetchCache => ({
   searches: new Map(),
@@ -716,6 +737,7 @@ export const newPrCache = (): PrFetchCache => ({
   details: new Map(),
   merge: new Map(),
   mergeQueues: new Map(),
+  sourcePrs: new Map(),
 });
 /** The PRs of one poll; `errors` lists the parts that failed (the PRs are then the last good data for those parts), `retryAfterMs` a rate limit. */
 export type PrFetchResult = RawPr[] & {
@@ -953,6 +975,39 @@ export async function ghFetch(
       }),
     );
   }
+  // bump PRs: the PRs behind each `Source:` commit (REST, cached per commit, at most MAX_SOURCE_LOOKUPS calls a poll; a failure is not a poll error)
+  let lookups = 0;
+  for (const p of out)
+    for (const s of p.sources ?? []) {
+      const k = `${s.repo}@${s.sha}`;
+      let hit = cache.sourcePrs.get(k);
+      if (!hit || (!hit.prs.length && now - hit.at > DETAIL_TTL_MS)) {
+        if (lookups >= MAX_SOURCE_LOOKUPS) continue;
+        lookups++;
+        try {
+          const r = await (o.run ?? realRun)(
+            'gh',
+            [
+              'api',
+              `repos/${s.repo}/commits/${s.sha}/pulls`,
+              '--jq',
+              '[.[] | .base.repo.full_name + "#" + (.number | tostring)]',
+            ],
+            { timeoutMs: REQUEST_TIMEOUT_MS },
+          );
+          if (r.timedOut || r.code !== 0)
+            throw new Error(r.stderr.trim().split('\n')[0]?.slice(0, 200) || `exit ${r.code}`);
+          const prs: unknown = JSON.parse(r.stdout);
+          if (!Array.isArray(prs)) throw new Error('not a list');
+          hit = { at: now, prs: prs.filter((x): x is string => typeof x === 'string') };
+          cache.sourcePrs.set(k, hit);
+        } catch (e) {
+          o.log?.warn('pr feed', { detail: `source lookup failed for ${k}: ${String((e as Error)?.message ?? e)}` });
+          continue;
+        }
+      }
+      s.prs = hit.prs;
+    }
   if (errors.length) out.errors = errors;
   if (backlog) out.backlog = true;
   if ([...cache.truncated.values()].some(Boolean)) out.truncated = true;

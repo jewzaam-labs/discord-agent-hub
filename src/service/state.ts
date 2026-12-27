@@ -44,6 +44,7 @@ export interface PersistedState {
   announcedPrs: string[];
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
   prEnd?: Record<string, 'silent' | 'notify'>; // 'owner/repo#n' -> is its merge/close sent to the owning session; absent = notify
+  prInferred?: string[]; // prOrigin keys inferred from a bump PR's `Source:` lines (explicit registrations are never overridden)
   pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
@@ -152,6 +153,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     for (const [k, v] of Object.entries(raw['prEnd'])) if (v === 'silent' || v === 'notify') e[k] = v;
     s.prEnd = e;
   }
+  if (Array.isArray(raw['prInferred'])) s.prInferred = raw['prInferred'].filter((x) => typeof x === 'string');
   let badFinals = 0;
   if (isObj(raw['pendingFinals']))
     for (const [k, v] of Object.entries(raw['pendingFinals'])) {
