@@ -239,3 +239,21 @@ test('restart: lastTurnEndedAt, prepped, pendingHandoff and lastDumpAt persist; 
   await priv(h2).idlePrep();
   assert.equal(h2.runner.sent.length, 0);
 });
+
+test('a manual !compact after an idle prep drops the stale handoff', async (t) => {
+  const { h, id } = await idle();
+  t.after(h.cleanup);
+  await prep(h);
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  await finish(h, id, 'compacted');
+  assert.ok(meta(h, id)['pendingHandoff']);
+  await h.hub.incoming({ threadId: id, text: '!compact', origin: 'web' });
+  assert.equal(meta(h, id)['pendingHandoff'], undefined);
+  assert.equal(h.hub.snapshot().sessions.find((s) => s.id === id)!.prepped, undefined);
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  await finish(h, id, null);
+  assert.match(h.runner.sent.at(-1)!.text, /^The compaction removed/, 'manual resume sent as usual');
+  await finish(h, id, 'ok');
+  await h.hub.incoming({ threadId: id, text: 'next', origin: 'web' });
+  assert.equal(h.runner.sent.at(-1)!.text, 'next');
+});
