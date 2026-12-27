@@ -48,3 +48,13 @@ test("todo list reads only the thread's open agent items; send needs the hub run
   assert.equal(f.length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'inject', f[0]!), 'utf8')).op, 'todo-add');
 });
+
+test('a corrupt hub.json is reported by class only, never quoting its content', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-'));
+  fs.writeFileSync(path.join(dir, 'hub.json'), '{"secret-token-abc": nope');
+  assert.throws(
+    () => readAgentTodos(dir, 't1'),
+    (e: Error) => /SyntaxError/.test(e.message) && !/secret-token-abc/.test(e.message),
+  );
+  assert.throws(() => readAgentTodos(path.join(dir, 'missing'), 't1'), /ENOENT/);
+});
