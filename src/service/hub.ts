@@ -1471,6 +1471,12 @@ export class Hub implements HubApi {
 
   private async startCompact(meta: ThreadMeta, focus: string, auto: boolean, pct: number, prep = false): Promise<void> {
     this.compacts.set(meta.id, { stage: 'dump', focus, path: '', auto, pct, ...(prep ? { prep } : {}) });
+    if (!prep && (meta.pendingHandoff || meta.prepped)) {
+      // this sequence's own resume replaces an idle prep's stored handoff
+      delete meta.pendingHandoff;
+      delete meta.prepped;
+      this.store.save();
+    }
     try {
       const date = new Date(this.clock.now()).toISOString().slice(0, 10);
       await this.toSession(
