@@ -142,6 +142,8 @@ Anthropic's prompt cache keeps a session's context warm for about an hour after 
 
 It does not run for a thread that is running, has background tasks, queued input or an open question, is paused or quota-held, is already compacting, or was prepped since its last activity; nor when the 5-hour quota (the main window if the plan has none) is on course to run out; nor once the cache is gone anyway (idle for more than `idlePrepMinutes` + 10 minutes). A failure or abandon is not retried until the thread has new activity. The end time of the last turn and the flags are persisted, so a restart does not start a burst; a thread with no recorded end time counts as just ended. 50 minutes leaves ten for the sequence itself. `!compact` and `!dump` by hand work as before and also record `lastDumpAt`.
 
+Upgrade note: idle prep is on by default (the owner's choice), so an existing install starts prepping idle threads after the restart that loads this version. Set `idlePrepMinutes: 0` in `config.json` to keep the old behaviour.
+
 ### Closed threads
 
 `!close` (or Close on the board) ends the session, archives the Discord thread and drops its schedules and to-dos, but keeps the thread record, its board chat history and the Claude session id. Reopen it with the board search (🔍, by thread name; closed threads are listed too) or by posting in the archived thread in Discord: the hub unarchives it and the next message resumes the same Claude session (`--resume`). If the runner refuses the old session (its transcript is gone), a new session starts and the thread says so. Threads closed without ever running a turn, review threads (their checkout is deleted) and threads deleted in Discord cannot be reopened; their records are dropped after 30 days.
