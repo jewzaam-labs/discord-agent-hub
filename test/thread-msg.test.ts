@@ -176,17 +176,14 @@ test('refusals go to the sender session, not the board or Discord', async (t) =>
   assert.deepEqual(fs.readdirSync(dir), []);
 });
 
-test('no per-pair rate limit; 12 messages per conversation, then the owner is told in the spokesperson thread', async (t) => {
+test('12 deliveries per pair, counted by the hub (a forged hop does not help), then the owner is told in the spokesperson thread', async (t) => {
   const { h, a, b, put, poll, to } = await setup(t);
-  for (let i = 0; i < 20; i++) put({ from: a, to: b, text: `m${i}`, hop: i % 12 === 0 ? 0 : 1 });
+  for (let i = 0; i < 12; i++) put({ from: i % 2 ? b : a, to: i % 2 ? a : b, text: `m${i}`, spokesperson: a }); // hop 0 every time
   await poll();
-  assert.equal(to(b).length, 20, 'no pair limit');
-  put({ from: b, to: a, hop: 11, spokesperson: a });
+  assert.equal(to(a).length + to(b).length, 12, 'no rate limit below the cap');
+  put({ from: b, to: a, spokesperson: a });
   await poll();
-  assert.equal(to(a).length, 1, 'hop 11 is the 12th message');
-  put({ from: b, to: a, hop: 12, spokesperson: a });
-  await poll();
-  assert.equal(to(a).length, 1, 'hop 12 is not delivered');
+  assert.equal(to(a).length, 6, 'the 13th is not delivered although its hop says 0');
   assert.equal(to(b).filter((x) => /limit of 12/.test(x)).length, 1, 'the sender session is told');
   const note =
     'Thread conversation with beta stopped at the 12-message limit (likely not converging). Last message from beta was not delivered.';
@@ -199,6 +196,54 @@ test('no per-pair rate limit; 12 messages per conversation, then the owner is to
     'and in Discord',
   );
   assert.equal(h.hub.history(b).filter((m) => m.text === note).length, 0);
+  // other pairs are separate
+  const c = await h.thread('gamma');
+  put({ from: a, to: c, spokesperson: a });
+  await poll();
+  assert.equal(to(c).length, 1);
+});
+
+test('the pair count is persisted and reset when the owner writes in either thread', async (t) => {
+  const { h, a, b, put, poll } = await setup(t);
+  put({ from: a, to: b });
+  await poll();
+  const file = path.join(h.settings.stateDir, 'hub.json');
+  h.hub.setInterThread(true); // forces a save
+  h.hub.snapshot();
+  await h.hub.stop();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).threadPairs, { [[a, b].sort().join('>')]: 1 });
+  assert.deepEqual(normalizeState({ threadPairs: { 'x>y': 3, bad: 'n', 'p>q': 0 } }).threadPairs, { 'x>y': 3 });
+  assert.equal(normalizeState({}).threadPairs, undefined);
+  const h2 = makeHub({ dir: h.dir });
+  t.after(h2.cleanup);
+  await h2.hub.start();
+  for (let i = 0; i < 11; i++) {
+    fs.writeFileSync(
+      path.join(h2.settings.stateDir, 'inject', `r${i}.json`),
+      JSON.stringify({ op: 'thread-msg', from: a, to: b, text: 'x', hop: 0, spokesperson: a }),
+    );
+  }
+  h2.clock.advance(31_000);
+  await h2.settle();
+  assert.equal(h2.runner.sent.filter((s) => s.key === b).length, 11, 'one counted before the restart: 11 more fit');
+  const put2 = (n: string) =>
+    fs.writeFileSync(
+      path.join(h2.settings.stateDir, 'inject', n),
+      JSON.stringify({ op: 'thread-msg', from: a, to: b, text: 'x', hop: 0, spokesperson: a }),
+    );
+  put2('z1.json');
+  h2.clock.advance(31_000);
+  await h2.settle();
+  assert.equal(h2.runner.sent.filter((s) => s.key === b).length, 11, 'capped after the restart');
+  await h2.hub.incoming({ threadId: b, text: 'owner here', origin: 'web' });
+  put2('z2.json');
+  h2.clock.advance(31_000);
+  await h2.settle();
+  assert.equal(
+    h2.runner.sent.filter((s) => s.key === b && /thread message/.test(s.text)).length,
+    12,
+    'owner message reset the count',
+  );
 });
 
 test('switch off: nothing delivered, sender session told; on again delivers; persisted', async (t) => {
@@ -267,4 +312,41 @@ test('threads.json lists open threads only and follows changes', async (t) => {
     read().map((x) => x.id),
     [b],
   );
+});
+
+const turnEnds = async (h: Awaited<ReturnType<typeof setup>>['h'], id: string, text: string) => {
+  h.runner.emit({ type: 'assistant.text', key: id, text, final: true });
+  await h.settle();
+};
+
+test('held peer message for a non-spokesperson: its reply is suppressed after release', async (t) => {
+  const { h, a, b, put, poll } = await setup(t);
+  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'discord' });
+  put({ from: a, to: b, spokesperson: a });
+  await poll();
+  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'discord' });
+  await turnEnds(h, b, 'chatter after release');
+  assert.ok(!h.chat.said.some((m) => m.target === b && /chatter/.test(m.text)));
+  h.runner.emit({ type: 'turn.finished', key: b, result: 'success' } as never);
+  await h.settle();
+  await turnEnds(h, b, 'owner turn');
+  assert.ok(h.chat.said.some((m) => m.target === b && /owner turn/.test(m.text)));
+});
+
+test('held batch with owner text, or for the spokesperson, is not suppressed', async (t) => {
+  const { h, a, b, put, poll } = await setup(t);
+  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'discord' });
+  put({ from: a, to: b, spokesperson: a });
+  await poll();
+  await h.hub.incoming({ threadId: b, text: 'owner says hi', origin: 'web' }); // held with it
+  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'discord' });
+  await turnEnds(h, b, 'mixed reply');
+  assert.ok(h.chat.said.some((m) => m.target === b && /mixed reply/.test(m.text)));
+  // spokesperson target
+  await h.hub.incoming({ threadId: a, text: '!pause', origin: 'discord' });
+  put({ from: b, to: a, spokesperson: a });
+  await poll();
+  await h.hub.incoming({ threadId: a, text: '!resume', origin: 'discord' });
+  await turnEnds(h, a, 'summary');
+  assert.ok(h.chat.said.some((m) => m.target === a && /summary/.test(m.text)));
 });
