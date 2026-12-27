@@ -46,7 +46,7 @@ export const COMMANDS: [string, string, string][] = [
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
   [
     'quota',
-    ' <always|5h|7d|both>',
+    ' <never|5h|7d|both>',
     'thread: run only while that quota window is green; otherwise messages are held and sent when it is green again',
   ],
   [
@@ -193,7 +193,8 @@ export function parse(text: string): Parsed | null {
       return { name, model };
     }
     case 'quota': {
-      const gate = arg.toLowerCase();
+      const lower = arg.toLowerCase();
+      const gate = lower === 'never' ? 'always' : lower; // the board calls it Never
       if (!QUOTA_GATES.includes(gate))
         return { name: 'error', message: `!quota takes one of: ${QUOTA_GATES.join(', ')}` };
       return { name, gate };

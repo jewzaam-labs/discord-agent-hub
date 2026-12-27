@@ -16,15 +16,13 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qh-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 const now = Date.now();
 // 5-hour window: 80% used after 30% of the time (over); 7-day window: 30% used after 57% (green)
-fs.writeFileSync(
-  dir + '/quota.json',
-  JSON.stringify({
-    percentLeft: 70,
-    resetsAt: now + 3 * 86_400_000,
-    windowHours: 168,
-    fiveHour: { percentLeft: 20, resetsAt: now + 3.5 * 3_600_000, windowHours: 5 },
-  }),
-);
+const quotaJson = JSON.stringify({
+  percentLeft: 70,
+  resetsAt: now + 3 * 86_400_000,
+  windowHours: 168,
+  fiveHour: { percentLeft: 20, resetsAt: now + 3.5 * 3_600_000, windowHours: 5 },
+});
+fs.writeFileSync(dir + '/quota.json', quotaJson);
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state', quotaFile: dir + '/quota.json' }));
 const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
 fs.writeFileSync(
@@ -63,11 +61,20 @@ for (const [label, vp] of [
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.waitForSelector('.s');
   const row = (n) => page.locator('.s', { hasText: n }).first();
-  // row menu with the choice, open on the quota-held thread
-  await row('Nightly build').click({ button: 'right' });
-  await page.waitForSelector('.ctx:not(.hidden) .seg');
-  check(label + ': menu marks 5h', (await page.locator('.ctx .seg button.on').innerText()) === '5h');
-  await page.screenshot({ path: `${OUT}/quota-hold-menu-${label}.png` });
+  // row menu with the choice: Never (Docs pass), 5h alone (Nightly build), 5h + 7d (Review helper)
+  const menuShot = async (thread, name, want) => {
+    await row(thread).click({ button: 'right' });
+    await page.waitForSelector('.ctx:not(.hidden) .seg');
+    const on = await page.locator('.ctx .seg button.on').allInnerTexts();
+    check(`${label}: ${name} menu marks ${want.join(' + ')}`, on.join('|') === want.map((w) => '✓ ' + w).join('|'));
+    await page.screenshot({ path: `${OUT}/quota-hold-menu-${name}-${label}.png` });
+    return page.locator('.ctx .seg button').allInnerTexts();
+  };
+  check(label + ': three buttons', (await menuShot('Docs pass', 'never', ['Never'])).length === 3);
+  await page.keyboard.press('Escape');
+  await menuShot('Nightly build', '5h', ['5h']);
+  await page.keyboard.press('Escape');
+  await menuShot('Review helper', 'both', ['5h', '7d']);
   await page.keyboard.press('Escape');
   check(label + ': yellow pause icon on held row', (await row('Nightly build').locator('.dot.qh').count()) === 1);
   check(label + ': icon only on the two quota-held rows', (await page.locator('.dot.qh').count()) === 2);
@@ -77,8 +84,23 @@ for (const [label, vp] of [
   await page.waitForSelector('#comp .ib');
   const btn = page.locator('#comp .ib', { hasText: '▶' });
   check(label + ': resume disabled', await btn.isDisabled());
+  const line = await page.locator('#comp').locator('xpath=..').innerText();
+  check(
+    label + ': one status line',
+    line.includes('⏳ Held for quota (5h & 7d) · ⏸ Paused: messages are queued (1 held)'),
+  );
   await page.screenshot({ path: `${OUT}/quota-hold-resume-${label}.png` });
+  // plan without a 5-hour window: no 5h button, 7d state still right
+  fs.writeFileSync(
+    dir + '/quota.json',
+    JSON.stringify({ percentLeft: 70, resetsAt: now + 3 * 86_400_000, windowHours: 168 }),
+  );
+  await page.reload();
+  await page.waitForSelector('.s');
+  const btns = await menuShot('Review helper', 'no5h', ['7d']);
+  check(label + ': 5h button hidden without a 5-hour window', btns.join('|') === 'Never|✓ 7d');
   await ctx.close();
+  fs.writeFileSync(dir + '/quota.json', quotaJson);
 }
 await browser.close();
 await svc.stop();

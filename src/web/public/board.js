@@ -10,6 +10,8 @@ import {
   prsByThread,
   ofThread,
   quotaBar,
+  quotaGateToggle,
+  quotaGateWindows,
   shortLabel,
   splitAnswer,
   stripIcons,
@@ -1086,7 +1088,9 @@ function sessionRow(s, byThread) {
   body.append(tr, m);
   const dot = h('span', 'dot ' + shown + (s.quotaHeld ? ' qh' : ''));
   dot.title = s.quotaHeld
-    ? 'Yellow pause: held for quota (' + s.quotaGate + '); messages are queued and sent when the quota is green'
+    ? 'Yellow pause: held for quota (' +
+      quotaGateWindows(s.quotaGate) +
+      '); messages are queued and sent when the quota is green'
     : shown !== s.state
       ? 'Green: a voice message is being recorded or transcribed'
       : DOT_HELP[s.state] || s.state;
@@ -1221,22 +1225,22 @@ function openMenu(id, x, y) {
     items.push(on(a, 'click', closeMenu));
   }
   items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
-  // run condition: the thread holds its messages while these quota windows are over (the board's red bar); resumes by itself
+  // auto-pause when the quota is on pace to run out before it resets (the board's red bar); resumes by itself when it is back on pace
+  const gate = s.quotaGate || 'always';
   const qg = h('div', 'seg');
-  qg.title = 'Run only while the quota is green. Otherwise messages are held and sent when it is green again';
-  for (const [k, label] of [
-    ['always', 'Always'],
-    ['5h', '5h'],
-    ['7d', '7d'],
-    ['both', 'Both'],
-  ])
+  qg.title =
+    'Messages are held while the burn rate would reach 100% before the window resets, and sent when it is back on pace';
+  const hasFive = !!(state.quota && state.quota.fiveHour);
+  for (const k of ['never', ...(hasFive ? ['5h'] : []), '7d']) {
+    const sel1 = k === 'never' ? gate === 'always' : gate === k || gate === 'both';
     qg.append(
-      on(h('button', k === (s.quotaGate || 'always') ? 'on' : '', label), 'click', () => {
+      on(h('button', sel1 ? 'on' : '', (sel1 ? '✓ ' : '') + (k === 'never' ? 'Never' : k)), 'click', () => {
         closeMenu();
-        post('/api/send', { threadId: id, text: '!quota ' + k });
+        post('/api/send', { threadId: id, text: '!quota ' + quotaGateToggle(gate, k) });
       }),
     );
-  items.push(h('div', 'mh', 'Run only while quota is green'), qg);
+  }
+  items.push(h('div', 'mh', 'Auto-pause if on pace to run out'), qg);
   items.push(item('Group…', () => groupPicker(id, x, y)));
   items.push(
     twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => {
@@ -1423,7 +1427,7 @@ function renderTitle() {
   ui.pause.disabled = !!(s && s.paused && s.quotaHeld); // no override while the quota holds the thread
   ui.pause.title =
     s && s.paused && s.quotaHeld
-      ? 'Held for quota (' + s.quotaGate + '): resume is off until the quota is green'
+      ? 'Held for quota (' + quotaGateWindows(s.quotaGate) + '): resume is off until the quota is green'
       : s && s.paused
         ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '')
         : 'Pause: messages are queued until you resume';
@@ -1432,11 +1436,12 @@ function renderTitle() {
   // like Discord's "is typing…": visible above the composer while a turn or background tasks run
   const parts = [];
   if (s && s.state === 'running') parts.push((state.botName || 'claude') + ' is working');
+  const queued = 'messages are queued' + (s && s.held ? ' (' + s.held + ' held)' : '');
   if (s && s.quotaHeld)
     parts.push(
-      '⏳ Held for quota (' + s.quotaGate + '): messages are queued' + (s.held ? ' (' + s.held + ' held)' : ''),
+      '⏳ Held for quota (' + quotaGateWindows(s.quotaGate) + ') · ' + (s.paused ? '⏸ Paused: ' : '') + queued,
     );
-  if (s && s.paused) parts.push('⏸ Paused: messages are queued' + (s.held ? ' (' + s.held + ' held)' : ''));
+  else if (s && s.paused) parts.push('⏸ Paused: ' + queued);
   if (s && s.background) parts.push(s.background + ' background task' + (s.background > 1 ? 's' : '') + ' running');
   ui.act.textContent = parts.join(' · ');
   ui.act.classList.toggle('on', parts.length > 0);

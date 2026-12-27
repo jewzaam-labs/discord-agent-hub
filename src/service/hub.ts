@@ -36,7 +36,7 @@ import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
-import { quotaGateHeld } from '../web/public/format.js';
+import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
@@ -145,6 +145,8 @@ const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
 const INJECT_TRIES = 120; // failed deliveries of one inject file before it is dropped (about an hour at the 30 s poll)
+// How long fresh quota reads must lack a 5-hour window before threads' 5h setting is dropped: long enough that no outage or odd read can cause it.
+const FIVE_HOUR_GONE_MS = 24 * 3600_000;
 const STATE_RETENTION_MS = 30 * 24 * 3600_000; // closed thread records, unused rules snapshots
 
 // Ported from the router's dump.js; machine paths and accounts are filled in from the settings by dumpPrompt().
@@ -581,6 +583,7 @@ export class Hub implements HubApi {
       await this.pollPrs(true);
       await this.checkDrop();
       if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
+      this.checkFiveHour();
       await this.releaseQuotaHolds();
       this.publish(); // quota and countdowns change without any event
     });
@@ -2132,8 +2135,8 @@ export class Hub implements HubApi {
         await this.releaseQuotaHolds(); // a condition that is already met frees the held messages at once
         return text(
           p.gate === 'always'
-            ? 'Quota condition off: this thread runs regardless of quota.'
-            : `Runs only while the ${p.gate === 'both' ? '5-hour and 7-day quotas are' : p.gate === '5h' ? '5-hour quota is' : '7-day quota is'} green.${this.quotaHeld(meta) ? ' Held now.' : ''}`,
+            ? 'Quota auto-pause off: this thread runs regardless of quota.'
+            : `Auto-pauses while the ${p.gate === 'both' ? '5h and 7d quotas are' : `${p.gate} quota is`} on pace to run out.${this.quotaHeld(meta) ? ' Held now.' : ''}`,
         );
       }
       case 'close':
@@ -2388,6 +2391,43 @@ export class Hub implements HubApi {
     }
   }
 
+  // The plan lost its 5-hour quota (e.g. an upgrade): drop the 5h setting from every thread. Only a FRESH read without fiveHour counts as evidence;
+  // a stale file, a missing file or a read error says nothing (the writer only rewrites the file after a successful fetch).
+  private checkFiveHour(): void {
+    let q: Quota | null = null;
+    try {
+      q = this.quotaFn();
+    } catch {
+      return;
+    }
+    if (!q || q.asOf !== undefined) return;
+    const st = this.store.state;
+    if (q.fiveHour) {
+      if (st.fiveHourMissingSince !== undefined) {
+        delete st.fiveHourMissingSince;
+        this.store.save();
+      }
+      return;
+    }
+    const now = this.clock.now();
+    if (st.fiveHourMissingSince === undefined) {
+      st.fiveHourMissingSince = now;
+      this.store.save();
+      return;
+    }
+    if (now - st.fiveHourMissingSince <= FIVE_HOUR_GONE_MS) return;
+    for (const m of Object.values(st.threads)) {
+      if (m.quotaGate !== '5h' && m.quotaGate !== 'both') continue;
+      if (m.quotaGate === 'both') m.quotaGate = '7d';
+      else delete m.quotaGate;
+      if (!m.closed)
+        this.addChat({ threadId: m.id, role: 'system', text: '5-hour quota gone for 24 h: auto-pause on 5h removed.' });
+    }
+    delete st.fiveHourMissingSince;
+    this.store.save();
+    this.publish();
+  }
+
   // Quota green again (or the condition changed): send what was held, unless the owner paused the thread by hand.
   private async releaseQuotaHolds(): Promise<void> {
     for (const m of Object.values(this.store.state.threads)) {
@@ -2440,7 +2480,7 @@ export class Hub implements HubApi {
         return `⏸ Paused. Messages are held until !resume.${this.mirror.get(meta.id)?.state === 'running' ? ' The current turn will finish.' : ''}`;
       case 'resume': {
         if (this.quotaHeld(meta))
-          return `⏳ Held for quota (${plural(n, 'message')} queued): it resumes by itself when the quota is green. No override.`;
+          return `⏳ Held for quota (${quotaGateWindows(meta.quotaGate!)}), ${plural(n, 'message')} queued: it resumes by itself when the quota is back on pace. No override.`;
         if (!meta.paused && !n) return 'Not paused.';
         return this.flushHeld(meta);
       }

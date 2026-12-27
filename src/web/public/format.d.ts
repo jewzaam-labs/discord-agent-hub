@@ -11,6 +11,8 @@ export function quotaBar(
 ): { elapsed: number | null; used: number; over: boolean };
 export const QUOTA_GATES: string[];
 type QW = { percentLeft: number; resetsAt: number | null; windowMs?: number | null };
+export function quotaGateToggle(gate: string | undefined, key: 'never' | '5h' | '7d'): string;
+export function quotaGateWindows(gate: string): string;
 export function quotaGateHeld(gate: string | undefined, quota: (QW & { fiveHour?: QW }) | null, now: number): boolean;
 export function shortLabel(label: string): string;
 export function prsByThread<T extends { state: string; threadId?: string }>(

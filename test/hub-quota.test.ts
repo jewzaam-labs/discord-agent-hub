@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { quotaGateHeld } from '../src/web/public/format.js';
+import { quotaGateHeld, quotaGateToggle, quotaGateWindows } from '../src/web/public/format.js';
 import { normalizeState } from '../src/service/state.ts';
 import type { Quota } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -80,7 +80,7 @@ test('quota hold: resume is refused while held; a manual pause stays after the q
   await say(h, id, '!quota 5h');
   await say(h, id, '!pause');
   await say(h, id, 'queued');
-  assert.match(txt(await say(h, id, '!resume')), /Held for quota \(1 message queued\)/);
+  assert.ok(txt(await say(h, id, '!resume')).includes('Held for quota (5h), 1 message queued'));
   assert.equal(row(h, id).paused, true);
   set(q(GREEN, GREEN));
   h.clock.advance(60_000);
@@ -121,4 +121,74 @@ test('quota hold: the condition and the held messages survive a state reload', a
   assert.equal(back.threads[id]!.held!.length, 1);
   (raw as { threads: Record<string, { quotaGate: string }> }).threads[id]!.quotaGate = 'weekly'; // junk is dropped
   assert.equal(normalizeState(raw, () => {}).threads[id]!.quotaGate, undefined);
+});
+
+test('quotaGateToggle: Never is exclusive, 5h and 7d combine, none left is Never', () => {
+  assert.equal(quotaGateToggle('always', '5h'), '5h');
+  assert.equal(quotaGateToggle('5h', '7d'), 'both');
+  assert.equal(quotaGateToggle('both', '5h'), '7d');
+  assert.equal(quotaGateToggle('7d', '7d'), 'always');
+  assert.equal(quotaGateToggle('both', 'never'), 'always');
+  assert.equal(quotaGateToggle('5h', '5h'), 'always');
+});
+
+test('!quota never is an alias of always', async (t) => {
+  const { h } = hubWith(q(OVER, GREEN));
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await say(h, id, '!quota 7d');
+  await say(h, id, '!quota never');
+  assert.equal(row(h, id).quotaGate, 'always');
+});
+
+test('quotaGateWindows never says both', () => {
+  assert.deepEqual(['5h', '7d', 'both'].map(quotaGateWindows), ['5h', '7d', '5h & 7d']);
+});
+
+test('5-hour quota gone: removed only after 24 h of fresh reads without it; transient problems never remove', async (t) => {
+  const { h, set } = hubWith(q(OVER, GREEN));
+  t.after(h.cleanup);
+  await h.hub.start();
+  const a = await h.thread();
+  const b = await h.thread();
+  const c = await h.thread();
+  await say(h, a, '!quota 5h');
+  await say(h, b, '!quota both');
+  await say(h, c, '!quota 7d');
+  const hours = async (n: number) => {
+    for (let i = 0; i < n * 2; i++) {
+      h.clock.advance(1_800_000);
+      await new Promise((r) => setImmediate(r)); // each tick re-arms after its async work
+    }
+    await h.settle();
+  };
+  const since = () => h.hub['store'].state.fiveHourMissingSince;
+  // no 5-hour window, fresh: the timer starts; 20 h later the 5h window returns: timer cleared, nothing removed
+  set(q(null, GREEN));
+  await hours(1);
+  assert.notEqual(since(), undefined);
+  await hours(20);
+  set(q(GREEN, GREEN));
+  await hours(1);
+  assert.equal(since(), undefined);
+  assert.deepEqual([row(h, a).quotaGate, row(h, b).quotaGate], ['5h', 'both']);
+  // a stale file, an unreadable file and a read error are no evidence, however long they last
+  set({ ...q(null, GREEN), asOf: h.clock.now() - 3_600_000 });
+  await hours(30);
+  set(null);
+  await hours(30);
+  assert.equal(since(), undefined);
+  assert.deepEqual([row(h, a).quotaGate, row(h, b).quotaGate], ['5h', 'both']);
+  // 24 h of fresh reads without a 5-hour window: removed, with a board note, 5h -> never, both -> 7d
+  set(q(null, GREEN));
+  await hours(26);
+  assert.deepEqual([row(h, a).quotaGate, row(h, b).quotaGate, row(h, c).quotaGate], ['always', '7d', '7d']);
+  assert.ok(h.hub.history(a).some((m) => m.role === 'system' && /5-hour quota gone for 24 h/.test(m.text)));
+  assert.ok(!h.hub.history(c).some((m) => /5-hour quota gone/.test(m.text)), 'an untouched thread gets no note');
+});
+
+test('5-hour quota gone: the timer survives a state reload', () => {
+  const back = normalizeState({ version: 1, fiveHourMissingSince: 12345 }, () => {});
+  assert.equal(back.fiveHourMissingSince, 12345);
+  assert.equal(normalizeState({ version: 1, fiveHourMissingSince: 'x' }, () => {}).fiveHourMissingSince, undefined);
 });
