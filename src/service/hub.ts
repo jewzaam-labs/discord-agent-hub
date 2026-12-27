@@ -1777,14 +1777,9 @@ export class Hub implements HubApi {
 
   private async handle(i: Incoming, record: boolean): Promise<CommandResult> {
     const r = await this.handleInner(i, record);
-    // every text result, once; the reply to `!quota` is quiet (the board menu sends it on every click)
+    // every text result, once; the reply to an applied `!quota` is quiet (the board menu sends it on every click)
     if (r.kind === 'text')
-      this.addChat({
-        threadId: i.threadId,
-        role: 'system',
-        text: r.text,
-        ...(/^\s*!quota(\s|$)/i.test(i.text) ? { quiet: true } : {}),
-      });
+      this.addChat({ threadId: i.threadId, role: 'system', text: r.text, ...(r.quiet ? { quiet: true } : {}) });
     return r;
   }
 
@@ -2140,11 +2135,14 @@ export class Hub implements HubApi {
         this.store.save();
         this.publish();
         await this.releaseQuotaHolds(); // a condition that is already met frees the held messages at once
-        return text(
-          p.gate === 'always'
-            ? 'Quota auto-pause off: this thread runs regardless of quota.'
-            : `Auto-pauses while the ${p.gate === 'both' ? '5h and 7d quotas are' : `${p.gate} quota is`} on pace to run out.${this.quotaHeld(meta) ? ' Held now.' : ''}`,
-        );
+        return {
+          kind: 'text',
+          text:
+            p.gate === 'always'
+              ? 'Quota auto-pause off: this thread runs regardless of quota.'
+              : `Auto-pauses while the ${p.gate === 'both' ? '5h and 7d quotas are' : `${p.gate} quota is`} on pace to run out.${this.quotaHeld(meta) ? ' Held now.' : ''}`,
+          quiet: true,
+        };
       }
       case 'close':
         return this.close(meta);
