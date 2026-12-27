@@ -109,7 +109,9 @@ export interface BoardSession {
   folder: string; // drop folder name for the thread (see util/folder-name.ts)
   contextPercent: number | null; // share of the context window in use (runner mirror); null until reported
   paused: boolean; // !pause: incoming messages are held
-  held: number; // messages held while paused
+  held: number; // messages held while paused or quota-held
+  quotaGate: string; // 'always' | '5h' | '7d' | 'both'
+  quotaHeld: boolean; // the gate is not met: messages are held until the quota is green again
 }
 
 export interface ScheduleItem {

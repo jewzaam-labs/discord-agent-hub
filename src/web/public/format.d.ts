@@ -9,6 +9,9 @@ export function quotaBar(
   windowMs: number | null | undefined,
   now: number,
 ): { elapsed: number | null; used: number; over: boolean };
+export const QUOTA_GATES: string[];
+type QW = { percentLeft: number; resetsAt: number | null; windowMs?: number | null };
+export function quotaGateHeld(gate: string | undefined, quota: (QW & { fiveHour?: QW }) | null, now: number): boolean;
 export function shortLabel(label: string): string;
 export function prsByThread<T extends { state: string; threadId?: string }>(
   cards: T[],

@@ -58,6 +58,18 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
   return { elapsed, used, over: used > elapsed };
 }
 
+// Per-thread quota condition (owner 2026-12-26): which windows must be green for the thread to run. Shared by the hub (holds messages) and the board.
+export const QUOTA_GATES = ['always', '5h', '7d', 'both'];
+// true = held. A missing window, or one with unknown reset or length, counts as green (fail open: no data must never lock a thread).
+export function quotaGateHeld(gate, quota, now) {
+  const over = (w) => !!w && quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now).over;
+  if (!quota) return false;
+  if (gate === '5h') return over(quota.fiveHour);
+  if (gate === '7d') return over(quota);
+  if (gate === 'both') return over(quota.fiveHour) || over(quota);
+  return false;
+}
+
 // '5-hour' -> '5h', '7-day' -> '7d'; any other label is kept (the two-row quota chip needs a short label).
 export const shortLabel = (label) => String(label).replace(/^(\d+)-([a-z])[a-z]*$/i, '$1$2');
 

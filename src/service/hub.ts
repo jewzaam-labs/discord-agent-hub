@@ -36,6 +36,7 @@ import { DISMISS_LABEL, type PrFeed } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
+import { quotaGateHeld } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
@@ -131,6 +132,7 @@ const WEB_COMMANDS = new Set([
   'cancel',
   'stop',
   'model',
+  'quota',
   'close',
   'dump',
   'compact',
@@ -579,6 +581,7 @@ export class Hub implements HubApi {
       await this.pollPrs(true);
       await this.checkDrop();
       if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
+      await this.releaseQuotaHolds();
       this.publish(); // quota and countdowns change without any event
     });
     this.every(10 * 60_000, async () => this.sweepVoice());
@@ -1415,6 +1418,12 @@ export class Hub implements HubApi {
       const c = vc.get(id);
       return { voice: c ? c.transcribing + c.recording : 0, voiceRecording: c?.recording ?? 0 };
     };
+    let quota: Quota | null = null;
+    try {
+      quota = this.quotaFn();
+    } catch (e) {
+      this.logOnce('quota', full(e));
+    }
     for (const m of Object.values(this.store.state.threads)) {
       if (m.closed) continue;
       const s = this.mirror.get(m.id);
@@ -1433,15 +1442,11 @@ export class Hub implements HubApi {
         contextPercent: s?.contextPercent ?? null,
         paused: !!m.paused,
         held: m.held?.length ?? 0,
+        quotaGate: m.quotaGate ?? 'always',
+        quotaHeld: quotaGateHeld(m.quotaGate, quota, this.clock.now()),
         ...(m.review ? { review: m.review } : {}),
         folder: this.folders.get(m.id) ?? m.folder,
       });
-    }
-    let quota: Quota | null = null;
-    try {
-      quota = this.quotaFn();
-    } catch (e) {
-      this.logOnce('quota', full(e));
     }
     return {
       now: this.clock.now(),
@@ -1862,7 +1867,7 @@ export class Hub implements HubApi {
   private async userText(meta: ThreadMeta, i: Incoming): Promise<CommandResult> {
     this.touchUser(meta, i.text);
     if (i.origin === 'web') await this.safe('mirror', () => this.chat.say(meta.id, { text: `🌐 ${i.text}` })); // Discord stays a complete record
-    if (meta.paused) {
+    if (meta.paused || this.quotaHeld(meta)) {
       const extra = (i.attachments ?? []).map((p) => `\n[attachment: ${p}]`).join('');
       (meta.held ??= []).push({ t: this.clock.now(), text: i.text + extra });
       this.store.save();
@@ -2119,6 +2124,18 @@ export class Hub implements HubApi {
         this.publish();
         return text(`Model set to ${p.model}; it applies from the next message.`);
       }
+      case 'quota': {
+        if (p.gate === 'always') delete meta.quotaGate;
+        else meta.quotaGate = p.gate as NonNullable<ThreadMeta['quotaGate']>;
+        this.store.save();
+        this.publish();
+        await this.releaseQuotaHolds(); // a condition that is already met frees the held messages at once
+        return text(
+          p.gate === 'always'
+            ? 'Quota condition off: this thread runs regardless of quota.'
+            : `Runs only while the ${p.gate === 'both' ? '5-hour and 7-day quotas are' : p.gate === '5h' ? '5-hour quota is' : '7-day quota is'} green.${this.quotaHeld(meta) ? ' Held now.' : ''}`,
+        );
+      }
       case 'close':
         return this.close(meta);
       case 'dump':
@@ -2359,6 +2376,52 @@ export class Hub implements HubApi {
     return NONE;
   }
 
+  // True while the thread's quota condition is not met. Derived from the quota file on every call, so a restart needs no stored flag;
+  // the manual pause (meta.paused) is a separate trigger.
+  private quotaHeld(meta: ThreadMeta): boolean {
+    if (!meta.quotaGate) return false;
+    try {
+      return quotaGateHeld(meta.quotaGate, this.quotaFn(), this.clock.now());
+    } catch (e) {
+      this.logOnce('quota', full(e));
+      return false;
+    }
+  }
+
+  // Quota green again (or the condition changed): send what was held, unless the owner paused the thread by hand.
+  private async releaseQuotaHolds(): Promise<void> {
+    for (const m of Object.values(this.store.state.threads)) {
+      if (m.closed || m.paused || !m.held?.length || this.quotaHeld(m)) continue;
+      await this.safe('quota release', () => this.flushHeld(m));
+    }
+  }
+
+  private async flushHeld(meta: ThreadMeta): Promise<string> {
+    const held = meta.held ?? [];
+    const n = held.length;
+    if (n) {
+      // Take the batch before the await: a second !resume (Discord and board at once) then finds nothing to send twice.
+      meta.held = [];
+      try {
+        await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
+      } catch (e) {
+        meta.held = [...held, ...(meta.held ?? [])]; // back in front of anything that arrived meanwhile
+        return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
+      }
+    }
+    // Messages that arrived during the await stay held and the thread stays paused (nothing is lost,
+    // nothing is sent out of the user's sight); the next !resume sends them.
+    const left = (meta.held ?? []).length;
+    if (!left) meta.paused = false;
+    this.store.save();
+    this.syncStatus(meta.id);
+    this.publish();
+    if (left)
+      return `▶ Sent ${plural(n, 'message')}; ${plural(left, 'message')} arrived meanwhile, still paused (!resume again).`;
+    if (!n) return '▶ Resumed (nothing held).';
+    return `▶ Resumed, sent ${plural(n, 'message')} as one prompt.`;
+  }
+
   private async pauseCmd(
     meta: ThreadMeta,
     name: 'pause' | 'resume' | 'peek' | 'discard',
@@ -2376,28 +2439,10 @@ export class Hub implements HubApi {
         this.publish();
         return `⏸ Paused. Messages are held until !resume.${this.mirror.get(meta.id)?.state === 'running' ? ' The current turn will finish.' : ''}`;
       case 'resume': {
-        if (!meta.paused) return 'Not paused.';
-        if (n) {
-          // Take the batch before the await: a second !resume (Discord and board at once) then finds nothing to send twice.
-          meta.held = [];
-          try {
-            await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
-          } catch (e) {
-            meta.held = [...held, ...(meta.held ?? [])]; // back in front of anything that arrived meanwhile
-            return `Resume failed, still paused with ${plural(n, 'held message')}: ${short(e)}`; // state kept
-          }
-        }
-        // Messages that arrived during the await stay held and the thread stays paused (nothing is lost,
-        // nothing is sent out of the user's sight); the next !resume sends them.
-        const left = (meta.held ?? []).length;
-        if (!left) meta.paused = false;
-        this.store.save();
-        this.syncStatus(meta.id);
-        this.publish();
-        if (left)
-          return `▶ Sent ${plural(n, 'message')}; ${plural(left, 'message')} arrived meanwhile, still paused (!resume again).`;
-        if (!n) return '▶ Resumed (nothing held).';
-        return `▶ Resumed, sent ${plural(n, 'message')} as one prompt.`;
+        if (this.quotaHeld(meta))
+          return `⏳ Held for quota (${plural(n, 'message')} queued): it resumes by itself when the quota is green. No override.`;
+        if (!meta.paused && !n) return 'Not paused.';
+        return this.flushHeld(meta);
       }
       case 'peek': {
         if (!n) return meta.paused ? '📥 Nothing held yet.' : 'Not paused, nothing held.';

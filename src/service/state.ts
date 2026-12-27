@@ -26,6 +26,7 @@ export interface ThreadMeta {
   review?: string;
   held?: { t: number; text: string }[];
   paused?: boolean;
+  quotaGate?: '5h' | '7d' | 'both'; // run only while these quota windows are green; absent = always
   rulesHash?: string;
   closed?: boolean;
   closedAt?: number; // ms epoch; a record without sessionId is dropped a month after it
@@ -94,6 +95,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       for (const k of ['review', 'rulesHash', 'lastUserText']) if (typeof t[k] !== 'string') delete t[k];
       if (typeof t['closedAt'] !== 'number') delete t['closedAt'];
       for (const k of ['paused', 'closed']) if (typeof t[k] !== 'boolean') delete t[k];
+      if (t['quotaGate'] !== '5h' && t['quotaGate'] !== '7d' && t['quotaGate'] !== 'both') delete t['quotaGate'];
       if (Array.isArray(t['held']))
         t['held'] = t['held'].filter((h) => isObj(h) && typeof h['t'] === 'number' && typeof h['text'] === 'string');
       else delete t['held'];
