@@ -329,3 +329,42 @@ test('idle prep sends leave an auto thread auto', async (t) => {
   await finish(h, id, `HANDOFF: ${HANDOFF}`);
   assert.equal(meta(h, id)['origin'], 'auto', '/compact');
 });
+
+test('idle prep: a stopped (not live) thread in its window is resumed and prepped, one at a time', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  await h.hub.start();
+  const ids = [await h.thread(), await h.thread()];
+  for (const id of ids) {
+    await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' });
+    setSession(h, id, { contextPercent: 40, state: 'stopped' });
+    await finish(h, id, 'hello');
+    setSession(h, id, { live: false, state: 'stopped' }); // evicted
+  }
+  h.clock.advance(51 * MIN);
+  const n = sent(h);
+  await prep(h);
+  assert.equal(sent(h), n + 1, 'one dump sent, to a resumed session');
+  assert.equal(ids.filter((k) => meta(h, k)['prepped'] === true).length, 1, 'only one stopped thread is prepped');
+  await prep(h);
+  assert.equal(sent(h), n + 1, 'a sequence in progress blocks the next');
+});
+
+test('idle prep: a stopped thread without a session id, or with every slot running, is skipped', async (t) => {
+  const { h, id } = await idle();
+  t.after(h.cleanup);
+  setSession(h, id, { live: false, state: 'stopped', sessionId: '' });
+  const n = sent(h);
+  await prep(h);
+  assert.equal(sent(h), n, 'no session id');
+  const b = await idle();
+  t.after(b.h.cleanup);
+  setSession(b.h, b.id, { live: false, state: 'stopped' });
+  for (let i = 0; i < 3; i++) {
+    const k = await b.h.thread();
+    await b.h.hub.incoming({ threadId: k, text: 'work', origin: 'discord' }); // live and running
+  }
+  const m = sent(b.h);
+  await prep(b.h);
+  assert.equal(sent(b.h), m, 'all slots running');
+});
