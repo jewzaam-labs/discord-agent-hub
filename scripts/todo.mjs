@@ -36,7 +36,15 @@ export function parseArgs(argv, env = process.env) {
 
 /** The open agent to-dos of a thread, from hub.json. */
 export function readAgentTodos(dir, thread) {
-  const v = JSON.parse(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8').replace(/^﻿/, ''));
+  let v;
+  try {
+    v = JSON.parse(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8').replace(/^﻿/, ''));
+  } catch (e) {
+    // a JSON.parse message quotes the file: report the class (and read error code) only
+    throw new Error(
+      `cannot read ${path.join(dir, 'hub.json')} (${e.name}${e.code ? ` ${e.code}` : ''}): is the hub running?`,
+    );
+  }
   return (v.todos?.items ?? []).filter((i) => i.agent && i.threadId === thread && !i.done);
 }
 
