@@ -1544,7 +1544,12 @@ async function loadChat(id) {
   const list = r.data.slice();
   for (const m of buf) upsert(list, m);
   const locals = (chats.get(id) || []).filter((m) => m.id.startsWith('local-'));
-  chats.set(id, list.concat(locals));
+  // board-only notes sit at their own time among the server messages, not after them
+  for (const l of locals) {
+    const i = list.findIndex((x) => x.t > l.t);
+    list.splice(i < 0 ? list.length : i, 0, l);
+  }
+  chats.set(id, list);
   if (sel === id) renderMsgs();
 }
 function upsert(list, m) {
@@ -2118,24 +2123,12 @@ async function addFile(tid, file) {
   }
   refresh();
 }
-// Text results are not shown here: the hub records every one as a chat message, which the live stream delivers.
-function resultText(r) {
-  if (!r || r.kind === 'text') return '';
-  if (r.kind === 'schedules')
-    return r.items.length
-      ? r.items.map((x) => '⏰ ' + new Date(x.due).toLocaleString() + ' ' + x.text).join('\n')
-      : 'No schedules';
-  if (r.kind === 'todos')
-    return r.items.length ? r.items.map((x) => (x.done ? '☑ ' : '☐ ') + x.text).join('\n') : 'No to-dos';
-  return '';
-}
+// Command results (text and lists) are not shown here: the hub records each as a chat message, which the live stream delivers.
 // a board button for a text command: same path as typing it
 async function sendCmd(text) {
   const tid = sel;
   const r = await post('/api/send', { threadId: tid, text });
   if (!r.ok) return localMsg(tid, 'Send failed: ' + errText(r));
-  const t = resultText(r.data && r.data.result);
-  if (t) localMsg(tid, t);
 }
 let sending = false;
 async function doSend() {
@@ -2192,8 +2185,6 @@ async function doSend() {
     restore(); // the hub's reason arrives as a chat message
     return;
   }
-  const t = resultText(r.data && r.data.result);
-  if (t) localMsg(tid, t);
 }
 
 // ---------- voice ----------

@@ -2181,6 +2181,19 @@ export class Hub implements HubApi {
     // every text result, once; the reply to an applied `!quota` is quiet (the board menu sends it on every click)
     if (r.kind === 'text')
       this.addChat({ threadId: i.threadId, role: 'system', text: r.text, ...(r.quiet ? { quiet: true } : {}) });
+    // lists too: stored at their own time, so the board never has to keep them as a client-only line
+    else if (r.kind === 'schedules')
+      this.addChat({
+        threadId: i.threadId,
+        role: 'system',
+        text: r.items.map((x) => `⏰ ${fmtDue(x.due)} ${x.text}`).join('\n') || 'No schedules',
+      });
+    else if (r.kind === 'todos')
+      this.addChat({
+        threadId: i.threadId,
+        role: 'system',
+        text: r.items.map((x) => `${x.done ? '☑' : '☐'} ${x.text}`).join('\n') || 'No to-dos',
+      });
     return r;
   }
 
