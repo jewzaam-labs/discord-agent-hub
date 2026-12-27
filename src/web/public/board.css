@@ -511,25 +511,30 @@ button:disabled {
   background: linear-gradient(90deg, var(--pend) 0 35%, transparent 35% 65%, var(--pend) 65%);
 }
 .ctx .mh {
-  color: var(--mut);
-  font-size: 11px;
-  padding: 4px 8px 0;
+  color: var(--tx);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 8px 2px;
 }
 .ctx .seg {
   display: flex;
+  min-width: 210px;
   gap: 2px;
 }
 .ctx .seg button {
   flex: 1;
-  padding: 4px 6px;
+  white-space: nowrap;
+  padding: 4px 8px;
   border: 1px solid #333b4d;
   background: transparent;
   color: inherit;
   border-radius: 6px;
 }
 .ctx .seg button.on {
-  background: #2a3345;
-  border-color: #4a5670;
+  background: #1f3a66;
+  border-color: #4a8fd6;
+  color: #fff;
+  font-weight: 700;
 }
 .ib:disabled {
   opacity: 0.35;

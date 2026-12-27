@@ -60,6 +60,15 @@ export function quotaBar(percentLeft, resetsAt, windowMs, now) {
 
 // Per-thread quota condition (owner 2026-12-26): which windows must be green for the thread to run. Shared by the hub (holds messages) and the board.
 export const QUOTA_GATES = ['always', '5h', '7d', 'both'];
+// The row menu's Never / 5h / 7d toggles map to the stored gate (always|5h|7d|both): Never clears 5h and 7d, 5h and 7d combine, none left = never.
+export function quotaGateToggle(gate, key) {
+  if (key === 'never') return 'always';
+  const on = { '5h': gate === '5h' || gate === 'both', '7d': gate === '7d' || gate === 'both' };
+  on[key] = !on[key];
+  return on['5h'] && on['7d'] ? 'both' : on['5h'] ? '5h' : on['7d'] ? '7d' : 'always';
+}
+// '5h', '7d' or '5h & 7d': the windows a stored gate covers, as the owner sees them (never the word both).
+export const quotaGateWindows = (gate) => (gate === 'both' ? '5h & 7d' : String(gate));
 // true = held. A missing window, or one with unknown reset or length, counts as green (fail open: no data must never lock a thread).
 export function quotaGateHeld(gate, quota, now) {
   const over = (w) => !!w && quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now).over;
