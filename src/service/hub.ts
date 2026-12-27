@@ -153,6 +153,9 @@ const THREAD_MSG_MAX_MESSAGES = 12; // a conversation has hop 0..11; a message w
 const AGENT_MIN_MS = 30_000; // agent schedules: soonest due from the hub's now (the script enforces 1 min; this allows for the poll), longest horizon, longest horizon, pending per thread
 const AGENT_MAX_MS = 30 * 86_400_000;
 const AGENT_MAX_PENDING = 20;
+const LIMIT_RESUME_MS = 120_000; // the automatic continue after a usage limit comes this long after the reset
+const LIMIT_CONTINUE =
+  'The usage limit stopped your last turn; it has reset now. Continue where you left off; background work started before the limit may have died, check it.';
 const INJECT_TRIES = 120; // failed deliveries of one inject file before it is dropped (about an hour at the 30 s poll)
 // How long fresh quota reads must lack a 5-hour window before threads' 5h setting is dropped: long enough that no outage or odd read can cause it.
 const FIVE_HOUR_GONE_MS = 24 * 3600_000;
@@ -856,7 +859,7 @@ export class Hub implements HubApi {
           id: i.id,
           threadId: t,
           at: new Date(i.due).toISOString(),
-          origin: i.origin === 'agent' ? 'agent' : 'owner',
+          origin: i.origin ?? 'owner',
           text: i.text.slice(0, 120),
         }));
       if (list.length) per.set(t, JSON.stringify(list));
@@ -1245,7 +1248,27 @@ export class Hub implements HubApi {
         this.compacts.delete(id); // a usage limit abandons the sequence
         this.autoCompactAt.set(id, this.clock.now()); // and the turn that follows must not start an auto-compact
         const at = e.resetsAt ? Date.parse(e.resetsAt) : NaN;
-        await this.notify(id, `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}`, true);
+        let tail = ' (no automatic continue: reset time unknown)';
+        if (!Number.isNaN(at)) {
+          const due = at + LIMIT_RESUME_MS;
+          const old = this.schedules.open(id).find((i) => i.origin === 'limit');
+          if (old) this.schedules.setDue(old.id, due);
+          else
+            this.schedules.add({
+              kind: 'session',
+              threadId: id,
+              due,
+              text: LIMIT_CONTINUE,
+              origin: 'limit',
+              createdAt: this.clock.now(),
+            });
+          tail = ` (continues automatically at ${fmtDue(due)})`;
+        }
+        await this.notify(
+          id,
+          `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}${tail}`,
+          true,
+        );
         return;
       }
       case 'session.error':
@@ -2249,6 +2272,7 @@ export class Hub implements HubApi {
 
   private async userText(meta: ThreadMeta, i: Incoming): Promise<CommandResult> {
     this.touchUser(meta, i.text);
+    for (const l of this.schedules.open(meta.id).filter((x) => x.origin === 'limit')) this.schedules.cancel(l.id); // the owner restarted the work
     this.peerTurn.delete(meta.id); // the owner is talking: this turn's reply is theirs
     this.resetPairs(meta.id);
     if (i.origin === 'web') await this.safe('mirror', () => this.chat.say(meta.id, { text: `🌐 ${i.text}` })); // Discord stays a complete record
@@ -3109,15 +3133,18 @@ export class Hub implements HubApi {
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
         return;
       }
-      if (it.origin === 'agent') {
-        const msg = `[scheduled by this thread at ${fmtDue(it.createdAt ?? it.due)}, id ${it.id}] ${it.text}`;
+      if (it.origin === 'agent' || it.origin === 'limit') {
+        const msg =
+          it.origin === 'limit'
+            ? `[automated, limit] ${it.text}`
+            : `[scheduled by this thread at ${fmtDue(it.createdAt ?? it.due)}, id ${it.id}] ${it.text}`;
         if (meta!.paused || this.quotaHeld(meta!)) {
           // queued like the owner's messages: nothing runs while the owner has the thread held
           (meta!.held ??= []).push({ t: this.clock.now(), text: msg });
           this.store.save();
           this.publish();
         } else await this.toSession(meta!, msg, { raw: true, typing: true, auto: true });
-        const n = `⏰ #${it.id}${tag} (thread-scheduled${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
+        const n = `⏰ #${it.id}${tag} (${it.origin === 'limit' ? 'limit continue' : 'thread-scheduled'}${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
         this.addChat({ threadId: tid, role: 'inject', text: n, quiet: true });
         await this.safe('schedule note', () => this.chat.say(tid, { text: n, silent: true }));
         return;

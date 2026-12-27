@@ -195,3 +195,70 @@ test('files are per thread: no owner reminders, no other thread, deleted when em
   await h.settle();
   assert.ok(!fs.existsSync(path.join(dir, `${a}.json`)), 'closed thread: no file');
 });
+
+// ---- usage limit: one automatic continue ----
+const limitSetup = async (t: { after(f: () => unknown): void }) => {
+  const s = await setup(t);
+  const hit = async (id: string, inMs?: number) => {
+    s.h.runner.emit({
+      type: 'limit.reached',
+      key: id,
+      ...(inMs === undefined ? {} : { resetsAt: new Date(s.h.clock.now() + inMs).toISOString() }),
+    });
+    await s.h.settle();
+  };
+  const pending = () => s.h.hub.snapshot().schedules.filter((i) => i.origin === 'limit' && i.status === 'open');
+  return { ...s, hit, pending };
+};
+
+test('limit: scheduled at reset+2m, moved not duplicated, fires quiet with the text', async (t) => {
+  const { h, a, hit, pending, to } = await limitSetup(t);
+  const t0 = h.clock.now();
+  await hit(a, 600_000);
+  assert.equal(pending().length, 1);
+  assert.equal(pending()[0]!.due, t0 + 600_000 + 120_000);
+  assert.match(h.chat.said.at(-1)!.text, /continues automatically at/);
+  await hit(a, 1_200_000);
+  assert.equal(pending().length, 1, 'one per thread');
+  assert.equal(pending()[0]!.due, t0 + 1_200_000 + 120_000);
+  h.clock.advance(1_200_000 + 119_000);
+  await h.settle();
+  assert.ok(!to(a).some((x) => x.startsWith('[automated, limit]')), 'not before reset+2m');
+  h.clock.advance(2_000);
+  await h.settle();
+  assert.equal(
+    to(a).at(-1),
+    '[automated, limit] The usage limit stopped your last turn; it has reset now. Continue where you left off; background work started before the limit may have died, check it.',
+  );
+  assert.equal(pending().length, 0);
+});
+
+test('limit: unknown reset schedules nothing and says so', async (t) => {
+  const { h, a, hit, pending } = await limitSetup(t);
+  await hit(a);
+  assert.equal(pending().length, 0);
+  assert.match(h.chat.said.at(-1)!.text, /no automatic continue: reset time unknown/);
+});
+
+test('limit: an owner message cancels the pending continue', async (t) => {
+  const { h, a, hit, pending, to } = await limitSetup(t);
+  await hit(a, 600_000);
+  assert.equal(pending().length, 1);
+  await h.hub.incoming({ threadId: a, text: 'carry on', origin: 'web' });
+  await h.settle();
+  assert.equal(pending().length, 0);
+  h.clock.advance(900_000);
+  await h.settle();
+  assert.ok(!to(a).some((x) => x.startsWith('[automated, limit]')));
+});
+
+test('limit: a paused thread holds the continue', async (t) => {
+  const { h, a, hit, to } = await limitSetup(t);
+  await h.hub.incoming({ threadId: a, text: '!pause', origin: 'web' });
+  await hit(a, 600_000);
+  h.clock.advance(800_000);
+  await h.settle();
+  assert.ok(!to(a).some((x) => x.startsWith('[automated, limit]')), 'not sent while paused');
+  const peek = await h.hub.incoming({ threadId: a, text: '!peek', origin: 'discord' });
+  assert.ok(peek.kind === 'text' && /\[automated, limit\] The usage limit stopped/.test(peek.text));
+});

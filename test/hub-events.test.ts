@@ -385,8 +385,11 @@ test('limit.reached and session.error notices carry a mention and no raw detail'
   h.runner.emit({ type: 'session.error', key: id, code: 'resume_failed', logRef: '4711\nsecret stderr' });
   await h.settle();
   const [a, b, c] = h.chat.said;
-  assert.equal(a!.text, '⚠ usage limit reached, resets Sat 2026-12-12 3:30 PM ET');
-  assert.equal(b!.text, '⚠ usage limit reached, resets unknown');
+  assert.equal(
+    a!.text,
+    '⚠ usage limit reached, resets Sat 2026-12-12 3:30 PM ET (continues automatically at Sat 2026-12-12 3:32 PM ET)',
+  );
+  assert.equal(b!.text, '⚠ usage limit reached, resets unknown (no automatic continue: reset time unknown)');
   assert.equal(c!.text, '⚠ session error: resume_failed (log 4711?secret stderr)');
   assert.ok(h.chat.said.every((s) => s.mention === true));
 });
