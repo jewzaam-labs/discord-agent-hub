@@ -2988,13 +2988,16 @@ fix critical and important findings`,
   inferBumpOwners(prs: RawPr[]): void {
     const st = this.store.state;
     const inferred = (st.prInferred ??= []);
+    const authors = (this.settings.bumpAuthors ?? []).map((a) => a.toLowerCase());
+    const owners = this.settings.autoReviewOwners.map((a) => a.toLowerCase());
     let changed = false;
     for (const p of prs) {
-      if (!p.sources?.length) continue;
+      if (!p.sources?.length || !p.author || !authors.includes(p.author.toLowerCase())) continue; // fail closed
+      const lines = p.sources.filter((s) => owners.includes(s.repo.split('/')[0]!.toLowerCase()));
       const key = `${p.repo}#${p.number}`;
       if (st.prOrigin[key] && !inferred.includes(key)) continue;
       let owner: string | undefined;
-      for (const s of [...p.sources].reverse()) {
+      for (const s of lines.reverse()) {
         if (!s.prs) break; // the newest line is not resolved yet: undecided, keep what is
         owner = s.prs.map((k) => st.prOrigin[k]).find((t) => t && t !== 'main');
         if (owner) break;

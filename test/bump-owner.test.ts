@@ -3,11 +3,16 @@ import test from 'node:test';
 import type { RawPr } from '../src/service/prs.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 
-const bump = (sources: { prs?: string[] }[], number = 9): RawPr =>
-  ({ repo: 'o/k3s', number, sources: sources.map((s) => ({ repo: 'o/r', sha: 'a'.repeat(40), ...s })) }) as RawPr;
+const bump = (sources: { prs?: string[] }[], number = 9, author = 'ci[bot]'): RawPr =>
+  ({
+    repo: 'o/k3s',
+    number,
+    author,
+    sources: sources.map((s) => ({ repo: 'o/r', sha: 'a'.repeat(40), ...s })),
+  }) as RawPr;
 
 const started = async (t: { after(f: () => unknown): void }) => {
-  const h = makeHub();
+  const h = makeHub({ settings: { bumpAuthors: ['CI[bot]'], autoReviewOwners: ['O'] } });
   t.after(h.cleanup);
   await h.hub.start();
   const st = (h.hub as unknown as { store: { state: import('../src/service/state.ts').PersistedState } }).store.state;
@@ -49,4 +54,29 @@ test('bump PR: an explicit registration is not overridden, and ends the inferenc
   st.prInferred = st.prInferred?.filter((k) => k !== 'o/k3s#10');
   h.hub.inferBumpOwners([bump([{ prs: ['o/r#2'] }], 10)]);
   assert.equal(st.prOrigin['o/k3s#10'], 'T3');
+});
+
+test('bump PR: only listed authors (case-insensitive) and Source repos of autoReviewOwners count', async (t) => {
+  const { h, st } = await started(t);
+  h.hub.inferBumpOwners([bump([{ prs: ['o/r#1'] }], 20, 'mallory'), bump([{ prs: ['o/r#1'] }], 21, '')]);
+  assert.equal(st.prOrigin['o/k3s#20'], undefined);
+  assert.equal(st.prOrigin['o/k3s#21'], undefined);
+  const foreign = bump([{ prs: ['o/r#2'] }], 22);
+  foreign.sources![0]!.repo = 'evil/r';
+  h.hub.inferBumpOwners([foreign]);
+  assert.equal(st.prOrigin['o/k3s#22'], undefined);
+  const mixed = bump([{ prs: ['o/r#1'] }, { prs: ['o/r#2'] }], 23);
+  mixed.sources![1]!.repo = 'evil/r'; // ignored line: the older covered one stands
+  h.hub.inferBumpOwners([mixed]);
+  assert.equal(st.prOrigin['o/k3s#23'], 'T1');
+});
+
+test('bump PR: no bumpAuthors configured = inert', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  await h.hub.start();
+  const st = (h.hub as unknown as { store: { state: import('../src/service/state.ts').PersistedState } }).store.state;
+  st.prOrigin['o/r#1'] = 'T1';
+  h.hub.inferBumpOwners([bump([{ prs: ['o/r#1'] }])]);
+  assert.equal(st.prOrigin['o/k3s#9'], undefined);
 });

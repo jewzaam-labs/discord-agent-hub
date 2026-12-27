@@ -162,6 +162,8 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ prOwners: ['x" OR'] }, /prOwners/],
     [{ autoReviewOwners: 'a' }, /autoReviewOwners/],
     [{ autoReviewOwners: ['x" OR'] }, /autoReviewOwners/],
+    [{ bumpAuthors: 'a' }, /bumpAuthors/],
+    [{ bumpAuthors: ['x" OR'] }, /bumpAuthors/],
     [[], /JSON object/],
   ];
   for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));
