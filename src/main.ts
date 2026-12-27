@@ -87,7 +87,7 @@ export function makePrFeed(
           agentUser: settings.agentUser,
           owners: settings.prOwners,
           ...(settings.bumpAuthors ? { bumpAuthors: settings.bumpAuthors } : {}),
-          autoReviewOwners: settings.autoReviewOwners,
+          bumpSourceOwners: settings.bumpSourceOwners ?? settings.autoReviewOwners,
           cache,
           log,
         })),

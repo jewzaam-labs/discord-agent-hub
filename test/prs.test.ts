@@ -11,6 +11,7 @@ import {
   GhError,
   ghIsMerged,
 } from '../src/service/prs.ts';
+import { trustedSources } from '../src/service/prs.ts';
 import type { RawPr, PrOptions } from '../src/service/prs.ts';
 import type { Run } from '../src/service/review.ts';
 
@@ -522,7 +523,7 @@ function fakeGh(
 }
 const fast = { sleep: async () => {}, random: () => 0.5 };
 const U = { githubUser: 'jewzaam', agentUser: 'thelenorith', owners: ['jewzaam', 'thelenorith'] };
-const TB = { bumpAuthors: ['thelenorith'], autoReviewOwners: ['o'] };
+const TB = { bumpAuthors: ['thelenorith'], bumpSourceOwners: ['o'] };
 
 test('ghFetch: tiers, caching (detail refetched only when head or updatedAt moves), dedup, merged PRs drop out', async () => {
   let prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:00:00Z' })];
@@ -1404,7 +1405,7 @@ test('ghFetch: Source lookups only for a listed author and a covered repo owner'
       seen.push(args[1]);
       return { code: 0, stdout: '[]', stderr: '', timedOut: false };
     };
-    await ghFetch({ ...U, ...opt, autoReviewOwners: ['O'], run, ...fast, now: () => NOW });
+    await ghFetch({ ...U, ...opt, bumpSourceOwners: ['O'], run, ...fast, now: () => NOW });
     return seen;
   };
   assert.deepEqual(await lookups('ci[bot]', {}), [], 'no bumpAuthors: never');
@@ -1413,4 +1414,23 @@ test('ghFetch: Source lookups only for a listed author and a covered repo owner'
   assert.deepEqual(await lookups('ci[bot]', { bumpAuthors: ['CI[bot]'] }), [
     `repos/o/r/commits/${'a'.repeat(40)}/pulls`,
   ]);
+});
+
+test('trustedSources: the Source repo owner list is separate; unlisted owners are dropped', () => {
+  const p = {
+    author: 'ci[bot]',
+    sources: [
+      { repo: 'jewzaam/w', sha: 'a'.repeat(40) },
+      { repo: 'jewzaam-labs/x', sha: 'b'.repeat(40) },
+    ],
+  } as RawPr;
+  assert.deepEqual(
+    trustedSources(p, ['ci[bot]'], ['Jewzaam']).map((s) => s.repo),
+    ['jewzaam/w'],
+  );
+  assert.deepEqual(
+    trustedSources(p, ['ci[bot]'], ['jewzaam-labs']).map((s) => s.repo),
+    ['jewzaam-labs/x'],
+  );
+  assert.deepEqual(trustedSources(p, ['ci[bot]'], []), []);
 });

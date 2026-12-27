@@ -162,6 +162,8 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ prOwners: ['x" OR'] }, /prOwners/],
     [{ autoReviewOwners: 'a' }, /autoReviewOwners/],
     [{ autoReviewOwners: ['x" OR'] }, /autoReviewOwners/],
+    [{ bumpSourceOwners: 'a' }, /bumpSourceOwners/],
+    [{ bumpSourceOwners: ['x" OR'] }, /bumpSourceOwners/],
     [{ bumpAuthors: 'a' }, /bumpAuthors/],
     [{ bumpAuthors: ['x" OR'] }, /bumpAuthors/],
     [{ bumpAuthors: ['a[b]'] }, /bumpAuthors/],
@@ -238,4 +240,11 @@ test('loadSettings: bumpAuthors accepts users and app bot logins, absent = not s
     assert.deepEqual(loadSettings(dir).bumpAuthors, ['ci[bot]', 'image-bump[bot]', 'someone']),
   );
   withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpAuthors, undefined));
+});
+
+test('loadSettings: bumpSourceOwners is read when set and left absent otherwise', () => {
+  withDir({ ...ids, bumpSourceOwners: ['jewzaam', 'jewzaam-labs'] }, (dir) =>
+    assert.deepEqual(loadSettings(dir).bumpSourceOwners, ['jewzaam', 'jewzaam-labs']),
+  );
+  withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpSourceOwners, undefined));
 });

@@ -215,6 +215,9 @@ export function loadSettings(
   const ba = root.bumpAuthors;
   if (ba !== undefined && (!Array.isArray(ba) || ba.some((x) => typeof x !== 'string' || !GH_ACTOR.test(x))))
     throw new Error('config.json: "bumpAuthors" must be an array of GitHub logins (a bot looks like "app-name[bot]")');
+  const bs = root.bumpSourceOwners;
+  if (bs !== undefined && (!Array.isArray(bs) || bs.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
+    throw new Error('config.json: "bumpSourceOwners" must be an array of GitHub user or organization names');
   const handoffDir = optPath(root, 'handoffDir', 'handoffDir');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
@@ -249,6 +252,7 @@ export function loadSettings(
     prOwners,
     autoReviewOwners,
     ...(ba ? { bumpAuthors: ba as string[] } : {}),
+    ...(bs ? { bumpSourceOwners: bs as string[] } : {}),
     ...ext,
     ...(handoffDir ? { handoffDir } : {}),
     questionTimeoutMin: optInt(root, 'questionTimeoutMin', 'questionTimeoutMin', 1, 30) ?? 30,
