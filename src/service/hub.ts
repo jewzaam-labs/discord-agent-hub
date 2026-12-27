@@ -150,7 +150,7 @@ const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
 const THREAD_MSG_MAX_MESSAGES = 12; // a conversation has hop 0..11; a message with hop >= this is refused (loop guard)
-const AGENT_MIN_MS = 60_000; // agent schedules: shortest delay, longest horizon, pending per thread
+const AGENT_MIN_MS = 30_000; // agent schedules: soonest due from the hub's now (the script enforces 1 min; this allows for the poll), longest horizon, longest horizon, pending per thread
 const AGENT_MAX_MS = 30 * 86_400_000;
 const AGENT_MAX_PENDING = 20;
 const INJECT_TRIES = 120; // failed deliveries of one inject file before it is dropped (about an hour at the 30 s poll)
@@ -802,7 +802,7 @@ export class Hub implements HubApi {
     this.addChat({ threadId, role: 'system', text: note });
   }
 
-  // {op:'schedule-add', threadId, due, sentAt, text} / {op:'schedule-cancel', threadId, id} from scripts/schedule.mjs. A thread
+  // {op:'schedule-add', threadId, due, text} / {op:'schedule-cancel', threadId, id} from scripts/schedule.mjs. A thread
   // schedules only for itself; the script checked syntax, this enforces the limits again. Success is silent; a refusal is told to the session.
   private async agentSchedule(j: Record<string, unknown>): Promise<void> {
     const tid = j['threadId'];
@@ -823,10 +823,10 @@ export class Hub implements HubApi {
       this.schedules.cancel(it.id, tid);
       return;
     }
-    const { due, sentAt, text } = j;
-    if (typeof due !== 'number' || typeof sentAt !== 'number' || typeof text !== 'string' || !text.trim())
+    const { due, text } = j;
+    if (typeof due !== 'number' || typeof text !== 'string' || !text.trim())
       return this.log.warn('schedule file invalid, dropped');
-    if (due - sentAt < AGENT_MIN_MS) return refuse('the delay must be at least 1 minute');
+    if (due - now < AGENT_MIN_MS) return refuse('the delay must be at least 1 minute');
     if (due - now > AGENT_MAX_MS) return refuse('the time is more than 30 days ahead');
     if (this.schedules.open(tid).filter((i) => i.origin === 'agent').length >= AGENT_MAX_PENDING)
       return refuse(`this thread already has ${AGENT_MAX_PENDING} pending scheduled items; cancel one first`);
@@ -836,7 +836,7 @@ export class Hub implements HubApi {
       due,
       text: text.slice(0, 8000),
       origin: 'agent',
-      createdAt: sentAt,
+      createdAt: now,
     });
   }
 

@@ -2,7 +2,7 @@
 //   node scripts/schedule.mjs in <10m|2h|1h30m> -- "<text>"       delivered to this session after the delay
 //   node scripts/schedule.mjs at <10am|3:30pm|2026-12-30 9am> -- "<text>"   (US Eastern, am/pm required, like !at)
 //   node scripts/schedule.mjs list | cancel <id>
-// Thread = $HUB_THREAD_ID (the runner sets it) or --thread <id>. Delay >= 1 min, at most 30 days ahead, 20 pending per thread. You can
+// Thread = $HUB_THREAD_ID (the runner sets it) (refused without it). Delay >= 1 min, at most 30 days ahead, 20 pending per thread. You can
 // cancel only items you scheduled. The hub takes the file from its owner-only inject folder (like pr-create.mjs) within about 30 s and
 // tells this session only if it refuses; success is silent. Time syntax is the hub's own parser (src/util/when.ts).
 import crypto from 'node:crypto';
@@ -27,14 +27,13 @@ export function parseArgs(argv, env = process.env, now = Date.now()) {
           .slice(i + 1)
           .join(' ')
           .trim();
-  let thread = env.HUB_THREAD_ID || undefined;
+  const thread = env.HUB_THREAD_ID || undefined;
   const rest = [];
   for (let k = 0; k < own.length; k++) {
-    if (own[k] === '--thread') thread = own[++k];
-    else rest.push(own[k]);
+    rest.push(own[k]);
   }
   const [cmd, ...args] = rest;
-  if (!thread) return { error: 'no thread: run inside a hub thread (HUB_THREAD_ID) or pass --thread <id>' };
+  if (!thread) return { error: 'no thread: run inside a hub thread (HUB_THREAD_ID)' };
   if (cmd === 'list') return args.length ? { error: 'list takes no arguments' } : { cmd, thread };
   if (cmd === 'cancel') {
     const id = Number((args[0] ?? '').replace('#', ''));
@@ -48,7 +47,7 @@ export function parseArgs(argv, env = process.env, now = Date.now()) {
   if ('error' in w) return { error: w.error.replace(/^!/, '') };
   if (w.due - now < MIN_MS) return { error: 'the delay must be at least 1 minute' };
   if (w.due - now > MAX_MS) return { error: 'the time is more than 30 days ahead' };
-  return { cmd, thread, due: w.due, sentAt: now, text: w.text };
+  return { cmd, thread, due: w.due, text: w.text };
 }
 
 export function readSchedules(dir) {
@@ -73,7 +72,7 @@ function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(
-      `schedule: ${a.error}\nusage: node schedule.mjs [--thread <id>] in <10m|2h|1h30m> -- "<text>" | at <time> -- "<text>" | list | cancel <id>`,
+      `schedule: ${a.error}\nusage: node schedule.mjs in <10m|2h|1h30m> -- "<text>" | at <time> -- "<text>" | list | cancel <id>`,
     );
     return 2;
   }
@@ -104,7 +103,7 @@ function main() {
       console.error(`schedule: ${MAX_PENDING} items are already pending for this thread; cancel one first`);
       return 1;
     }
-    send(dir, { op: 'schedule-add', threadId: a.thread, due: a.due, sentAt: a.sentAt, text: a.text });
+    send(dir, { op: 'schedule-add', threadId: a.thread, due: a.due, text: a.text });
     console.log(
       `queued for ${new Date(a.due).toISOString()}; the hub adds it within about 30 s (see "list"). If it is refused, you are told in this session.`,
     );
