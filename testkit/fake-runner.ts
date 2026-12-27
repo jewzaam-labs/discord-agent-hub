@@ -272,7 +272,7 @@ export class FakeClock {
 /** Records everything the hub does to Discord. */
 export class FakeChat implements ChatPort {
   threads: { id: string; title: string }[] = [];
-  said: { target: string; text: string; files?: string[]; mention?: boolean; skip?: number }[] = [];
+  said: { target: string; text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number }[] = [];
   statuses: { threadId: string; name: string; asking: boolean; scheduled: boolean }[] = [];
   archived: string[] = [];
   asks: { threadId: string; q: Question }[] = [];

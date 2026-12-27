@@ -33,6 +33,7 @@ export interface ThreadMeta {
   lastDumpAt?: number; // ms: when a dump (!dump, !compact, idle prep) last finished
   pendingHandoff?: string; // resume text of an idle prep: delivered in front of the next message to the session, then cleared
   prepped?: boolean; // idle prep ran since the last activity: no second run, the board hides the context percentage
+  origin?: 'owner' | 'auto'; // who sent the latest external input to the session; replies while 'auto' are quiet (not unread, no ping)
   closed?: boolean;
   closedAt?: number; // ms epoch; a record without sessionId is dropped a month after it
   sessionId?: string; // set by !close: the Claude session a reopen resumes (record and chat history are kept)
@@ -49,7 +50,7 @@ export interface PersistedState {
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
   prEnd?: Record<string, 'silent' | 'notify'>; // 'owner/repo#n' -> is its merge/close sent to the owning session; absent = notify
   prInferred?: string[]; // prOrigin keys inferred from a bump PR's `Source:` lines (explicit registrations are never overridden)
-  pendingFinals: Record<string, { text: string; mention: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
+  pendingFinals: Record<string, { text: string; mention: boolean; silent?: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
   groups: ThreadGroup[]; // owner's thread groups, in display order
@@ -107,6 +108,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       if (typeof t['pendingHandoff'] !== 'string') delete t['pendingHandoff'];
       for (const k of ['lastTurnEndedAt', 'lastDumpAt']) if (typeof t[k] !== 'number') delete t[k];
       for (const k of ['paused', 'closed', 'quotaHeld', 'prepped']) if (typeof t[k] !== 'boolean') delete t[k];
+      if (t['origin'] !== 'owner' && t['origin'] !== 'auto') delete t['origin'];
       if (t['quotaGate'] !== '5h' && t['quotaGate'] !== '7d' && t['quotaGate'] !== 'both') delete t['quotaGate'];
       if (Array.isArray(t['held']))
         t['held'] = t['held']

@@ -188,11 +188,11 @@ test('12 deliveries per pair, counted by the hub (a forged hop does not help), t
   const note =
     'Thread conversation with beta stopped at the 12-message limit (likely not converging). Last message from beta was not delivered.';
   assert.ok(
-    h.hub.history(a).some((m) => m.text === note),
+    h.hub.history(a).some((m) => m.text === note && !m.quiet),
     'board line in the spokesperson thread',
   );
   assert.ok(
-    h.chat.said.some((m) => m.target === a && m.text === note && m.mention === true),
+    h.chat.said.some((m) => m.target === a && m.text === note && m.mention === true && !m.silent),
     'and in Discord',
   );
   assert.equal(h.hub.history(b).filter((m) => m.text === note).length, 0);

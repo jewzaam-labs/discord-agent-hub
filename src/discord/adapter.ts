@@ -38,6 +38,8 @@ import { full } from '../util/errors.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 
+const SUPPRESS_NOTIFICATIONS = 4096; // MessageFlags.SuppressNotifications: posted without a push or unread ping
+
 // ---------- the Discord surface the adapter uses ----------
 export interface DAttachment {
   name?: string | null;
@@ -474,14 +476,17 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     });
   }
 
-  say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
+  say(
+    target: string,
+    msg: { text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number },
+  ): Promise<void> {
     return this.chain('o' + target, () => this.post(target, msg));
   }
 
   // m.skip: chunks a failed earlier attempt already delivered. A failure carries `sent` (chunks delivered so far, skipped ones included).
   private async post(
     target: string,
-    m: { text: string; files?: string[]; mention?: boolean; skip?: number },
+    m: { text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number },
   ): Promise<void> {
     const ch = await this.channel(target);
     const notes: string[] = [];
@@ -512,7 +517,8 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const allowedMentions = { parse: [] };
     for (const [i, content] of parts.entries()) {
       if (i < (m.skip ?? 0)) continue;
-      const o: SendOptions = { content, allowedMentions };
+      const flags = m.silent ? { flags: SUPPRESS_NOTIFICATIONS } : {};
+      const o: SendOptions = { content, allowedMentions, ...flags };
       if (i === parts.length - 1 && attach.length) o.files = attach.map((f) => ({ attachment: f.data, name: f.name }));
       try {
         try {
@@ -524,6 +530,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
             content: `${content}
 (files could not be uploaded: ${msgOf(e).slice(0, 200)})`.slice(0, 2000),
             allowedMentions,
+            ...flags,
           });
         }
       } catch (e) {
