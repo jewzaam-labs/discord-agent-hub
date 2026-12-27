@@ -35,7 +35,9 @@ test('totality: a PR is in a chip, or in the legitimate NONE set only', () => {
           c.draft === '0' &&
           c.approvedHead === '0' &&
           !asked &&
-          ((c.autoOwner === '0' && c.autoLabel === '0' && c.label === 'none') || c.review === 'clean'));
+          ((c.autoOwner === '0' && c.autoLabel === '0' && c.label === 'none') ||
+            c.review === 'clean' ||
+            c.label.startsWith('skipped')));
       assert.ok(legit, JSON.stringify(c));
     } else assert.ok(STATES.has(r.split('|')[0] ?? ''), r);
   });
@@ -43,7 +45,12 @@ test('totality: a PR is in a chip, or in the legitimate NONE set only', () => {
 
 test('a state label never makes a PR vanish', () => {
   configs.forEach((c, i) => {
-    if (c.label !== 'none' && without.get(keys[i] ?? '') !== undefined && without.get(keys[i] ?? '') !== 'NONE')
+    if (
+      c.label !== 'none' &&
+      !(c.label.startsWith('skipped') && c.requested === '0') &&
+      without.get(keys[i] ?? '') !== undefined &&
+      without.get(keys[i] ?? '') !== 'NONE'
+    )
       assert.notEqual(real[i], 'NONE', JSON.stringify(c));
   });
 });
@@ -53,7 +60,7 @@ test('a label with a review at the head changes nothing; without one only error 
     const base = without.get(keys[i] ?? '');
     if (c.label === 'none' || base === undefined || base === 'NONE') return;
     const optedIn = c.autoOwner === '1' || c.autoLabel === '1';
-    const speaks = c.review === 'none' && ['error', 'reviewing'].includes(c.label);
+    const speaks = (c.review === 'none' && ['error', 'reviewing'].includes(c.label)) || c.label.startsWith('skipped');
     if (optedIn && !speaks) assert.equal(real[i], base, JSON.stringify(c));
   });
 });
@@ -109,4 +116,31 @@ test('owner question: reviewing label with a review at the head', () => {
   assert.equal(outcome(c), 'ready|automated-review');
   assert.equal(outcome({ ...c, review: 'findings' }), 'editing|N important/critical');
   assert.equal(outcome({ ...c, review: 'none' }), 'reviewing|reviewing');
+});
+
+test('skipped: Ready without a review, with ready too; dismissed, draft, changes requested and conflict win or apply as before', () => {
+  const c: Cfg = {
+    dismissed: '0',
+    changesReq: '0',
+    draft: '0',
+    approvedHead: '0',
+    requested: '1',
+    everReq: '1',
+    autoOwner: '0',
+    autoLabel: '0',
+    label: 'skipped',
+    review: 'none',
+    conflict: '0',
+    running: 'none',
+    rc: 'none',
+    failed: 'none',
+  };
+  assert.equal(outcome(c), 'ready|automated-review');
+  assert.equal(outcome({ ...c, label: 'skipped+ready' }), 'ready|automated-review');
+  assert.equal(outcome({ ...c, review: 'findings', running: 'fresh' }), 'ready|automated-review');
+  assert.equal(outcome({ ...c, requested: '0' }), 'NONE');
+  assert.equal(outcome({ ...c, conflict: '1' }), 'editing|conflict');
+  assert.equal(outcome({ ...c, dismissed: '1' }), 'dismissed|dismissed');
+  assert.equal(outcome({ ...c, draft: '1' }), 'editing|draft');
+  assert.equal(outcome({ ...c, requested: '0', changesReq: '1' }), 'editing|changes requested');
 });

@@ -1171,6 +1171,18 @@ test('toRawPr: parses one state label; several conflict and are ignored once-log
   assert.equal(toRawPr(g(['automated-review'])).reviewLabel, undefined);
   const two = toRawPr(g(['automated-review/ready', 'automated-review/error']));
   assert.deepEqual([two.reviewLabel, two.reviewLabelConflict], [undefined, true]);
+  const sk = (...n: string[]) => {
+    const r = toRawPr(g(n));
+    return [r.reviewSkipped, r.reviewLabel, r.reviewLabelConflict];
+  };
+  assert.deepEqual(sk('automated-review/skipped'), [true, undefined, undefined]);
+  assert.deepEqual(sk('automated-review/skipped', 'automated-review/ready'), [true, undefined, undefined]);
+  assert.deepEqual(sk('automated-review/skipped', 'automated-review/error'), [undefined, undefined, true]);
+  assert.deepEqual(sk('automated-review/skipped', 'automated-review/ready', 'automated-review/findings'), [
+    undefined,
+    undefined,
+    true,
+  ]);
   const entries: unknown[][] = [];
   const log = recordingLogger(entries);
   const f = new PrFeed({ ...O, now: () => NOW, log, fetch: async () => [pr({ ...noRev, reviewLabelConflict: true })] });
