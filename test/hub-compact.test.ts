@@ -376,3 +376,21 @@ test('PR relay: a review thread relays and records nothing; ownership by another
   assert.equal(h2.chat.texts(id2).filter((x) => x.includes(url)).length, 0);
   assert.equal(store(h2).state.prOrigin['o/r#9'], 'other-thread');
 });
+
+const om = (h: Harness, id: string) =>
+  (h.hub as unknown as { store: { state: { threads: Record<string, { origin?: string }> } } }).store.state.threads[id]!;
+
+test('origin: an auto-compact sequence leaves an auto thread auto; a manual !compact sets owner', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  om(h, id).origin = 'auto';
+  await finish(h, id, 'at', 'success', 70.4); // auto-compact starts
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  assert.equal(om(h, id).origin, 'auto', 'compact focus');
+  await finish(h, id, null);
+  assert.equal(om(h, id).origin, 'auto', 'resume');
+  await finish(h, id, 'done');
+  await say(h, id, '!compact');
+  assert.equal(om(h, id).origin, 'owner');
+});
