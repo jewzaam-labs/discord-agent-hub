@@ -20,7 +20,7 @@ export const scheduleSection = (it: ScheduleItem, now: number): Comp => ({
   type: 9, // 3 components: section + its text + its button
   components: [
     textBlock(
-      `**#${it.id}** ${fmtDue(it.due)} (in ${fmtCountdownText((it.due - now) / 1000)})\n${it.kind === 'remind' ? 'reminder' : it.origin === 'agent' ? 'session (set by the thread)' : 'session'}: ${it.text.slice(0, 80)}`,
+      `**#${it.id}** ${fmtDue(it.due)} (in ${fmtCountdownText((it.due - now) / 1000)})\n${it.kind === 'remind' ? 'reminder' : it.origin === 'agent' ? 'session (set by the thread)' : it.origin === 'limit' ? 'session (continue after usage limit)' : 'session'}: ${it.text.slice(0, 80)}`,
     ),
   ],
   accessory:

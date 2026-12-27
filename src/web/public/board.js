@@ -732,7 +732,9 @@ function schedPop(only, label) {
       const tx = h('span', 'tx t1', it.text);
       tx.title = it.text;
       row.append(actEl, tm, tx);
-      if (it.origin === 'agent') row.append(h('span', 'ag', 'thread')); // scheduled by the thread's own session
+      if (it.origin === 'agent')
+        row.append(h('span', 'ag', 'thread')); // scheduled by the thread's own session
+      else if (it.origin === 'limit') row.append(h('span', 'ag', 'limit')); // the hub's continue after a usage limit
       return row;
     },
     only,

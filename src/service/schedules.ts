@@ -78,7 +78,7 @@ export class Schedules {
     threadId: string;
     due: number;
     text: string;
-    origin?: 'agent';
+    origin?: 'agent' | 'limit';
     createdAt?: number;
   }): number {
     const id = this.nextId++;
@@ -139,6 +139,15 @@ export class Schedules {
     delete it.tries;
     if (retry) it.due = this.clock.now();
     else if (it.due <= this.clock.now()) it.due = this.clock.now() + RESTORE_DELAY_MS;
+    this.changed(it.threadId);
+    return true;
+  }
+
+  /** Moves an open item to a new due time. */
+  setDue(id: number, due: number): boolean {
+    const it = this.items.find((i) => i.id === id && i.status === 'open');
+    if (!it) return false;
+    it.due = due;
     this.changed(it.threadId);
     return true;
   }
