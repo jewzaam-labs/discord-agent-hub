@@ -662,11 +662,11 @@ export class Hub implements HubApi {
         if (
           typeof key === 'string' &&
           /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/.test(key) &&
-          typeof threadId === 'string' &&
-          /^[A-Za-z0-9_-]{1,64}$/.test(threadId) &&
-          (end === 'silent' || end === 'notify')
+          (threadId === undefined || (typeof threadId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(threadId))) &&
+          (end === 'silent' || end === 'notify') &&
+          (threadId !== undefined || this.store.state.prOrigin[key] !== undefined) // no threadId = keep the owner
         ) {
-          this.store.state.prOrigin[key] = threadId;
+          if (threadId !== undefined) this.store.state.prOrigin[key] = threadId;
           (this.store.state.prEnd ??= {})[key] = end;
           this.store.state.prInferred = this.store.state.prInferred?.filter((k) => k !== key);
           this.store.save();
