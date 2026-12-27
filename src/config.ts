@@ -31,6 +31,7 @@ export function configDir(
 }
 
 const GH_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const GH_ACTOR = /^[A-Za-z0-9][A-Za-z0-9-]*([bot])?$/; // a user, or a GitHub App's bot login
 // Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
@@ -211,6 +212,9 @@ export function loadSettings(
   if (ao !== undefined && (!Array.isArray(ao) || ao.some((x) => typeof x !== 'string' || !GH_LOGIN.test(x))))
     throw new Error('config.json: "autoReviewOwners" must be an array of GitHub user or organization names');
   const autoReviewOwners = (ao as string[] | undefined) ?? DEFAULT_AUTO_REVIEW_OWNERS;
+  const ba = root.bumpAuthors;
+  if (ba !== undefined && (!Array.isArray(ba) || ba.some((x) => typeof x !== 'string' || !GH_ACTOR.test(x))))
+    throw new Error('config.json: "bumpAuthors" must be an array of GitHub logins (a bot looks like "app-name[bot]")');
   const handoffDir = optPath(root, 'handoffDir', 'handoffDir');
   // External locations: set only when configured; the hub applies today's defaults (see docs/operations.md).
   const ext = Object.fromEntries(
@@ -244,6 +248,7 @@ export function loadSettings(
     ...(agentUser ? { agentUser } : {}),
     prOwners,
     autoReviewOwners,
+    ...(ba ? { bumpAuthors: ba as string[] } : {}),
     ...ext,
     ...(handoffDir ? { handoffDir } : {}),
     questionTimeoutMin: optInt(root, 'questionTimeoutMin', 'questionTimeoutMin', 1, 30) ?? 30,
