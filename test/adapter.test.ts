@@ -332,6 +332,15 @@ describe('DiscordAdapter', () => {
       for (const m of th.sent) assert.deepEqual(m.opts.allowedMentions, { parse: [] });
     });
 
+    it('silent posts carry SUPPRESS_NOTIFICATIONS (4096) on every chunk; others no flags', async () => {
+      await a.say(th.id, { text: 'x'.repeat(2500), silent: true });
+      await a.say(th.id, { text: 'loud' });
+      assert.deepEqual(
+        th.sent.map((m) => m.opts.flags),
+        [4096, 4096, undefined],
+      );
+    });
+
     it('a failure part-way reports the delivered chunks and a retry with skip sends only the rest', async () => {
       const text = ['a'.repeat(1900), 'b'.repeat(1900), 'c'.repeat(1900)].join('\n');
       const send = th.send.bind(th);

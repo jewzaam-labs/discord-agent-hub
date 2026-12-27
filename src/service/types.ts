@@ -131,6 +131,7 @@ export interface TodoItem {
   threadId: string; // a thread id, or 'main'
   text: string;
   created: number;
+  agent?: boolean; // added by the thread's own session (scripts/todo.mjs); the text already starts with AGENT_TODO_PREFIX
   done?: number; // ms epoch when completed (kept one hour for the popover, 30 days for `!todo done`)
 }
 
@@ -242,7 +243,11 @@ export interface ChatPort {
   unarchiveThread(threadId: string): Promise<void>;
   /** Posts to a thread or to 'main'. mention: ping the owner. files: absolute paths to attach. */
   /** `skip`: leading chunks a failed attempt already delivered. A rejection may carry `sent`, the chunks delivered so far. */
-  say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void>;
+  /** silent: Discord SUPPRESS_NOTIFICATIONS (the message is posted but does not ping). */
+  say(
+    target: string,
+    msg: { text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number },
+  ): Promise<void>;
   /** Shows an open question (poll or buttons). The user's answer arrives through service.answer(). */
   ask(threadId: string, q: Question): Promise<void>;
   cancelAsk(threadId: string): Promise<void>;

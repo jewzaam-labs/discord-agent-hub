@@ -44,7 +44,7 @@ import { HubStore, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { parseSettings } from '../web/public/settings.js';
-import { Todos } from './todos.ts';
+import { AGENT_TODO_MAX_OPEN, AGENT_TODO_MAX_TEXT, Todos } from './todos.ts';
 import { ActiveRecs, countVoice } from './voicecount.ts';
 import type { VoiceCount } from './voicecount.ts';
 import { readCount, unreadFrom } from '../web/public/unread.js';
@@ -703,6 +703,16 @@ export class Hub implements HubApi {
         drop();
         continue;
       }
+      if (j?.['op'] === 'todo-add' || j?.['op'] === 'todo-done') {
+        try {
+          await this.agentTodo(j);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
+        drop();
+        continue;
+      }
       if (j?.['op'] === 'thread-msg') {
         try {
           await this.threadMsg(j);
@@ -735,16 +745,47 @@ export class Hub implements HubApi {
       }
       const body = text.slice(0, 8000);
       try {
-        if (forUser === true) await this.chat.say(threadId, { text: body, mention: true });
+        if (forUser === true) await this.chat.say(threadId, { text: body, mention: true, silent: true });
         else
-          await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, { raw: true, typing: true });
+          await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, {
+            raw: true,
+            typing: true,
+            auto: true,
+          });
       } catch (e) {
         failed(e);
         continue;
       }
       drop();
-      this.addChat({ threadId, role: forUser === true ? 'system' : 'inject', text: body }); // after delivery: a retry adds no duplicate
+      this.addChat({ threadId, role: forUser === true ? 'system' : 'inject', text: body, quiet: true }); // after delivery: a retry adds no duplicate
     }
+  }
+
+  // {op:'todo-add', threadId, text} / {op:'todo-done', threadId, id} from scripts/todo.mjs. A refusal is told to the thread's session.
+  // todo-add is a real ask: ONE notifying post in the thread (chat.say first, so a failed post is retried without a duplicate to-do).
+  private async agentTodo(j: Record<string, unknown>): Promise<void> {
+    const { op, threadId, text, id } = j;
+    if (typeof threadId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(threadId))
+      return this.log.warn('todo file invalid, dropped');
+    const meta = this.live(threadId);
+    if (!meta) return this.log.warn('todo for unknown or closed thread, dropped');
+    const refuse = (why: string): Promise<void> =>
+      this.toSession(meta, `[automated, todo] not done: ${why}`, { raw: true, typing: true, auto: true });
+    if (op === 'todo-done') {
+      if (typeof id !== 'number' || !this.todos.completeAgent(threadId, id))
+        return refuse(`no open agent to-do #${String(id)} in this thread`);
+      return;
+    }
+    const t = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+    if (!t) return this.log.warn('todo file invalid, dropped');
+    if (t.length > AGENT_TODO_MAX_TEXT)
+      return refuse(`the to-do is ${t.length} characters; the limit is ${AGENT_TODO_MAX_TEXT}`);
+    if (this.todos.openAgent(threadId) >= AGENT_TODO_MAX_OPEN)
+      return refuse(`this thread already has ${AGENT_TODO_MAX_OPEN} open agent to-dos; finish or drop one first`);
+    const note = `[agent] todo: ${t}`;
+    await this.chat.say(threadId, { text: note, mention: true });
+    this.todos.addAgent(threadId, t);
+    this.addChat({ threadId, role: 'system', text: note });
   }
 
   // {op:'thread-msg', from, to, text, hop, spokesperson} from scripts/thread-send.mjs. Every refusal is told to the sender's SESSION (the
@@ -772,6 +813,7 @@ export class Hub implements HubApi {
         {
           raw: true,
           typing: true,
+          auto: true,
         },
       );
     if (!this.interThreadOn()) return tell('not delivered: thread-to-thread messages are off');
@@ -812,7 +854,7 @@ export class Hub implements HubApi {
       this.publish();
     } else {
       const busy = threadState(this.mirror.get(to)) === 'running'; // a running turn may be the owner's: not marked, the instruction alone applies
-      await this.toSession(target, msg, { raw: true, typing: true });
+      await this.toSession(target, msg, { raw: true, typing: true, auto: true });
       if (spokesperson !== to && !busy) this.peerTurn.add(to);
     }
     const pairs = (this.store.state.threadPairs ??= {});
@@ -1036,7 +1078,7 @@ export class Hub implements HubApi {
     switch (e.type) {
       case 'assistant.text': {
         if (!e.final) {
-          this.addChat({ threadId: id, role: 'assistant', text: e.text });
+          this.addChat({ threadId: id, role: 'assistant', text: e.text, ...this.quietIf(id) });
           return;
         }
         this.lastFinal.set(id, e.text.slice(0, 500));
@@ -1044,7 +1086,7 @@ export class Hub implements HubApi {
         if (c && c.stage !== 'resume') {
           // the handoff reply and the /compact output are the sequence's own business: not posted
           if (c.stage === 'dump') c.path = parseHandoffPath(e.text);
-          this.addChat({ threadId: id, role: 'assistant', text: e.text });
+          this.addChat({ threadId: id, role: 'assistant', text: e.text, ...this.quietIf(id) });
           await this.relayPrs(meta, e.text);
           return;
         }
@@ -1241,8 +1283,15 @@ export class Hub implements HubApi {
       if (b.chat) chatFiles.push(b.chat);
     }
     const quiet = this.ackPending.has(id) && /^\s*Rules updated/i.test(body); // the one-line acknowledgement of a rules notice does not need a ping
+    const silent = this.autoReply(id); // the latest input was automatic: shown and posted, but unread-free and without a ping
     const out = [body, ...lines].filter(Boolean).join('\n') || (attach.length ? '📎' : '(empty reply)');
-    this.addChat({ threadId: id, role: 'assistant', text: out, ...(chatFiles.length ? { files: chatFiles } : {}) });
+    this.addChat({
+      threadId: id,
+      role: 'assistant',
+      text: out,
+      ...(chatFiles.length ? { files: chatFiles } : {}),
+      ...(silent ? { quiet: true } : {}),
+    });
     let sent = 0; // chunks already delivered: a retry resumes after them instead of repeating them
     let behind = false;
     try {
@@ -1253,7 +1302,7 @@ export class Hub implements HubApi {
       }
       const say = async (m: { text: string; files?: string[]; mention: boolean }): Promise<void> => {
         try {
-          await this.chat.say(id, { ...m, ...(sent ? { skip: sent } : {}) });
+          await this.chat.say(id, { ...m, ...(silent ? { silent } : {}), ...(sent ? { skip: sent } : {}) });
         } catch (e) {
           sent = Math.max(sent, (e as { sent?: number }).sent ?? 0);
           throw e;
@@ -1293,6 +1342,7 @@ export class Hub implements HubApi {
 (files could not be uploaded)`
           : out,
         mention: !quiet,
+        ...(silent ? { silent } : {}),
         ...(sent ? { skip: sent } : {}),
       });
       this.pendingFinals.set(id, q);
@@ -2208,9 +2258,10 @@ export class Hub implements HubApi {
   private async toSession(
     meta: ThreadMeta,
     t: string,
-    o: { attachments?: string[] | undefined; typing?: boolean; raw?: boolean } = {},
+    o: { attachments?: string[] | undefined; typing?: boolean; raw?: boolean; auto?: boolean } = {},
   ): Promise<void> {
     await this.ensureSession(meta);
+    const wasRunning = threadState(this.mirror.get(meta.id)) === 'running';
     let out = t;
     let newHash: string | undefined; // stored only after the runner accepted the send
     let handoff = false;
@@ -2248,6 +2299,7 @@ export class Hub implements HubApi {
     if (o.typing) this.setTyping(meta.id, true);
     try {
       await this.runner.send(meta.id, out, o.attachments?.length ? o.attachments : undefined);
+      this.setOrigin(meta, o.auto ? 'auto' : 'owner', wasRunning);
       if (handoff) {
         delete meta.pendingHandoff;
         newHash = this.curRules().hash; // the handoff names the freshly written prompt file and the rules
@@ -2262,6 +2314,25 @@ export class Hub implements HubApi {
       if (o.typing) this.setTyping(meta.id, false);
       throw e;
     }
+  }
+
+  /**
+   * The origin of the latest external input to the session. Replies while it is 'auto' are quiet. An automatic input that arrives
+   * while a turn is running does not turn that turn's owner-started reply quiet.
+   */
+  private setOrigin(meta: ThreadMeta, origin: 'owner' | 'auto', wasRunning = false): void {
+    if (origin === 'auto' && wasRunning && meta.origin === 'owner') return;
+    if (meta.origin === origin) return;
+    meta.origin = origin;
+    this.store.save();
+  }
+
+  private quietIf(id: string): { quiet?: true } {
+    return this.autoReply(id) ? { quiet: true } : {};
+  }
+
+  private autoReply(id: string): boolean {
+    return this.store.state.threads[id]?.origin === 'auto';
   }
 
   private rulesChange(meta: ThreadMeta, snap: rules.RulesSnapshot): string {
@@ -2295,13 +2366,14 @@ export class Hub implements HubApi {
           throw e; // nothing is posted until delivery succeeds, so a failing send does not repeat the notice every tick
         }
         meta.rulesHash = snap.hash;
+        this.setOrigin(meta, 'auto', threadState(this.mirror.get(meta.id)) === 'running');
         this.addChat({
           threadId: meta.id,
           role: 'inject',
           text: `Rules updated: ${ch.length > 300 ? ch.slice(0, 300) + '…' : ch}`,
         });
         await this.safe('rules note', () =>
-          this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).' }),
+          this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).', silent: true }),
         );
       } catch (e) {
         this.logOnce('rules delivery', full(e), meta.id);
@@ -2722,7 +2794,10 @@ export class Hub implements HubApi {
       meta.held = [];
       try {
         const busy = threadState(this.mirror.get(meta.id)) === 'running';
-        await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), { typing: true });
+        await this.toSession(meta, held.map((h) => `[${hm(h.t)}] ${h.text}`).join('\n\n---\n\n'), {
+          typing: true,
+          auto: held.every((h) => h.peer), // only thread messages: not the owner's input
+        });
         // only peer messages for a non-spokesperson: a quiet turn; any owner text or spokesperson message makes the batch not one
         if (!busy && held.every((h) => h.peer === 'quiet')) this.peerTurn.add(meta.id);
       } catch (e) {
@@ -2945,10 +3020,10 @@ export class Hub implements HubApi {
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
         return;
       }
-      await this.toSession(meta!, it.text, { typing: true }); // a failure retries with nothing posted yet
+      await this.toSession(meta!, it.text, { typing: true, auto: true }); // a failure retries with nothing posted yet
       const note = `⏰ #${it.id}${tag}: ${it.text}`;
-      this.addChat({ threadId: tid, role: 'inject', text: note });
-      await this.safe('schedule note', () => this.chat.say(tid, { text: note })); // context for the user; the session got the bare text
+      this.addChat({ threadId: tid, role: 'inject', text: note, quiet: true });
+      await this.safe('schedule note', () => this.chat.say(tid, { text: note, silent: true })); // context for the user; the session got the bare text
     } catch (e) {
       if (!(e instanceof RunnerError) && goneError(e)) return 'drop'; // a runner 404 is not a deleted thread: retry
       this.log.error('scheduled delivery failed', { id: it.id, detail: full(e) });
@@ -3024,16 +3099,20 @@ fix critical and important findings`,
       const owner = this.live(st.prOrigin[f.key] ?? '');
       const target = owner ? owner.id : 'main';
       try {
-        await this.chat.say(target, { text, mention: true });
+        await this.chat.say(target, { text, mention: true, ...(owner ? { silent: true } : {}) }); // Main (no owning thread) keeps the ping
       } catch (e) {
         this.logOnce('findings notice', full(e), f.key);
         continue; // not recorded: the next poll retries
       }
-      this.addChat({ threadId: target, role: 'system', text });
+      this.addChat({ threadId: target, role: 'system', text, ...(owner ? { quiet: true } : {}) });
       record([f]);
       if (owner && f.mine)
         await this.safe('findings notice', () =>
-          this.toSession(owner, `[automated, review] ${session ? session(f) : base}`, { raw: true, typing: true }),
+          this.toSession(owner, `[automated, review] ${session ? session(f) : base}`, {
+            raw: true,
+            typing: true,
+            auto: true,
+          }),
         );
     }
   }
@@ -3065,16 +3144,16 @@ fix critical and important findings`,
       if (n.user) {
         const target = owner ? owner.id : 'main';
         try {
-          await this.chat.say(target, { text: n.user, mention: true });
+          await this.chat.say(target, { text: n.user, mention: true, ...(owner ? { silent: true } : {}) });
         } catch (e) {
           this.logOnce('health notice', full(e), n.key);
           continue;
         }
-        this.addChat({ threadId: target, role: 'system', text: n.user });
+        this.addChat({ threadId: target, role: 'system', text: n.user, ...(owner ? { quiet: true } : {}) });
       } else if (!owner) continue; // nobody to tell yet
       if (owner) {
         try {
-          await this.toSession(owner, `[automated, pr] ${n.session}`, { raw: true, typing: true });
+          await this.toSession(owner, `[automated, pr] ${n.session}`, { raw: true, typing: true, auto: true });
           this.addChat({ threadId: owner.id, role: 'inject', text: n.session });
         } catch (e) {
           this.logOnce('health notice', full(e), n.key);
@@ -3153,12 +3232,17 @@ fix critical and important findings`,
     if (!meta) return; // nobody known to have authored it: nothing to tell
     if (this.store.state.prEnd?.[`${p.repo}#${p.number}`] === 'silent') {
       // the owning thread asked for no merge/close turn: a board-only entry (role 'system' is never sent to the session)
-      this.addChat({ threadId: meta.id, role: 'system', text: `PR ${p.url} was ${what} (not sent to the thread)` });
+      this.addChat({
+        threadId: meta.id,
+        role: 'system',
+        text: `PR ${p.url} was ${what} (not sent to the thread)`,
+        quiet: true,
+      });
       return;
     }
     const msg = `PR ${p.url} was ${what}.`;
     try {
-      await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change
+      await this.toSession(meta, msg, { raw: true, typing: true, auto: true }); // starts a stopped session; not user text, so no sort-key change
     } catch (e) {
       this.log.error('merge notice', { id: meta.id, detail: full(e) }); // best effort: the notice is not retried
       return;

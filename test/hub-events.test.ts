@@ -531,7 +531,7 @@ test('schedules: session items say the line, then reach the session; reminders m
   await say(h, 'main', '!remind 3m main reminder');
   h.clock.advance(61_000);
   await h.settle();
-  assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ #1: check the build' });
+  assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ #1: check the build', silent: true });
   assert.deepEqual(h.runner.sent.at(-1), { key: id, text: 'check the build' });
   h.clock.advance(60_000);
   await h.settle();

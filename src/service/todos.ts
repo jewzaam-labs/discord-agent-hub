@@ -1,5 +1,9 @@
 import type { TodoItem } from './types.ts';
 
+export const AGENT_TODO_PREFIX = '[agent] ';
+export const AGENT_TODO_MAX_TEXT = 140; // the text without the prefix
+export const AGENT_TODO_MAX_OPEN = 10; // per thread
+
 const KEEP_MS = 3_600_000; // completed items stay on the board for an hour
 const DONE_RETENTION_MS = 30 * 24 * 3_600_000; // and in `!todo done` for a month, then they are dropped
 
@@ -11,7 +15,7 @@ export interface TodosOptions {
   onChange?: (threadId: string) => void;
 }
 
-// The user's own per-thread to-dos (agents never touch them). Oldest first; done items are kept for `!todo done`.
+// The owner's per-thread to-dos, plus the few a thread's session adds for the owner (agent: true; it can only complete its own). Oldest first; done items are kept for `!todo done`.
 export class Todos {
   private items: TodoItem[];
   private nextId: number;
@@ -42,6 +46,24 @@ export class Todos {
     this.items.push({ id, threadId, text, created: this.now() });
     this.changed(threadId);
     return id;
+  }
+
+  /** A to-do the thread's own session asked for: stored with the prefix and the agent flag. */
+  addAgent(threadId: string, text: string): number {
+    this.prune();
+    const id = this.nextId++;
+    this.items.push({ id, threadId, text: AGENT_TODO_PREFIX + text, created: this.now(), agent: true });
+    this.changed(threadId);
+    return id;
+  }
+
+  openAgent(threadId: string): number {
+    return this.items.filter((i) => i.agent && i.threadId === threadId && !i.done).length;
+  }
+
+  /** Completes an agent to-do of that thread only; false for anything else (the owner's to-dos, other threads, done ones). */
+  completeAgent(threadId: string, id: number): boolean {
+    return this.items.some((i) => i.id === id && i.agent && i.threadId === threadId) && this.complete(id);
   }
 
   list(threadId?: string, done = false): TodoItem[] {
