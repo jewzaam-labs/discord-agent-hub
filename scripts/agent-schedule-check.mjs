@@ -33,7 +33,6 @@ fs.writeFileSync(
     op: 'schedule-add',
     threadId: id,
     due: Date.now() + 600_000,
-    sentAt: Date.now(),
     text: 'check the build result',
   }),
 );

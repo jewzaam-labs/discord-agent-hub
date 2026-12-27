@@ -16,10 +16,9 @@ test('schedule args: in/at/list/cancel, thread, limits', () => {
     cmd: 'in',
     thread: '7',
     due: NOW + 5_400_000,
-    sentAt: NOW,
     text: 'check CI',
   });
-  assert.equal(p(['--thread', '9', 'in', '2m', '--', 'x'], {}).thread, '9');
+  assert.match(p(['--thread', '9', 'in', '2m', '--', 'x']).error ?? '', /first word/, 'no --thread flag');
   const at = p(['at', '2026-12-30', '9am', '--', 'x']);
   assert.equal(at.cmd, 'at');
   assert.equal(at.text, 'x');
@@ -63,10 +62,7 @@ const setup = async (t: { after(f: () => unknown): void }) => {
   const dir = path.join(h.settings.stateDir, 'inject');
   let n = 0;
   const put = (v: Record<string, unknown>) =>
-    fs.writeFileSync(
-      path.join(dir, `s${++n}.json`),
-      JSON.stringify({ op: 'schedule-add', sentAt: h.clock.now(), ...v }),
-    );
+    fs.writeFileSync(path.join(dir, `s${++n}.json`), JSON.stringify({ op: 'schedule-add', ...v }));
   const poll = async () => {
     h.clock.advance(31_000);
     await h.settle();
@@ -101,7 +97,7 @@ test('add: own thread only, silent success, schedules.json, fires as a thread-sc
 test('limits: delay under 1 min, over 30 days, 20 pending; the session is told', async (t) => {
   const { h, a, put, poll, to, file } = await setup(t);
   const now = h.clock.now();
-  put({ threadId: a, due: now + 30_000, text: 'x' });
+  put({ threadId: a, due: now + 30_000, sentAt: 0, text: 'x' }); // a forged sentAt is ignored: the hub's clock decides
   put({ threadId: a, due: now + 31 * 86_400_000, text: 'x' });
   await poll();
   assert.deepEqual(file(), []);
