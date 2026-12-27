@@ -29,6 +29,10 @@ export interface ThreadMeta {
   quotaGate?: '5h' | '7d' | 'both'; // run only while these quota windows are green; absent = always
   quotaHeld?: boolean; // the quota hold is on now (hysteresis: release needs a buffer); absent = not held
   rulesHash?: string;
+  lastTurnEndedAt?: number; // ms: when the last turn ended (idle prep measures the idle time from it)
+  lastDumpAt?: number; // ms: when a dump (!dump, !compact, idle prep) last finished
+  pendingHandoff?: string; // resume text of an idle prep: delivered in front of the next message to the session, then cleared
+  prepped?: boolean; // idle prep ran since the last activity: no second run, the board hides the context percentage
   closed?: boolean;
   closedAt?: number; // ms epoch; a record without sessionId is dropped a month after it
   sessionId?: string; // set by !close: the Claude session a reopen resumes (record and chat history are kept)
@@ -99,7 +103,9 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       const t = s.threads[id] as unknown as Record<string, unknown>;
       for (const k of ['review', 'rulesHash', 'lastUserText']) if (typeof t[k] !== 'string') delete t[k];
       if (typeof t['closedAt'] !== 'number') delete t['closedAt'];
-      for (const k of ['paused', 'closed', 'quotaHeld']) if (typeof t[k] !== 'boolean') delete t[k];
+      if (typeof t['pendingHandoff'] !== 'string') delete t['pendingHandoff'];
+      for (const k of ['lastTurnEndedAt', 'lastDumpAt']) if (typeof t[k] !== 'number') delete t[k];
+      for (const k of ['paused', 'closed', 'quotaHeld', 'prepped']) if (typeof t[k] !== 'boolean') delete t[k];
       if (t['quotaGate'] !== '5h' && t['quotaGate'] !== '7d' && t['quotaGate'] !== 'both') delete t['quotaGate'];
       if (Array.isArray(t['held']))
         t['held'] = t['held']

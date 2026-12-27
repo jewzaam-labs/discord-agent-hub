@@ -112,6 +112,7 @@ export interface BoardSession {
   held: number; // messages held while paused or quota-held
   quotaGate: string; // 'always' | '5h' | '7d' | 'both'
   quotaHeld: boolean; // the gate is not met: messages are held until the quota is green again
+  prepped?: boolean; // compacted while idle (idle prep): the handoff waits for the next message, the board hides the context percentage
 }
 
 export interface ScheduleItem {
@@ -385,4 +386,6 @@ export interface HubSettings {
   questionTimeoutMin?: number; // minutes an agent's question stays open (1..30, default 30; the hard cap is QUESTION_MAX_MS)
   questionTimeoutSec?: number; // test override only (env HUB_QUESTION_TIMEOUT_SEC): seconds, never above the cap
   autoCompactPct?: number; // context percent that starts an automatic !compact (config.ts default 70, 0 = off)
+  idlePrepMinutes?: number; // minutes idle after which a big thread is dumped and compacted while the prompt cache is warm (hub default 50, 0 = off)
+  idlePrepMinContextPct?: number; // only threads at or above this context percent are prepped (hub default 30)
 }
