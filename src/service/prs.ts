@@ -698,6 +698,16 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const NODE_ID = /^[A-Za-z0-9_=-]+$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+/** The one trust rule for `Source:` lines: only a PR by a listed author (case-insensitive, none listed = off), and only repos of a covered owner. Used before the lookups and when assigning. */
+export function trustedSources(
+  p: RawPr,
+  bumpAuthors: string[] = [],
+  owners: string[] = [],
+): NonNullable<RawPr['sources']> {
+  if (!p.author || !bumpAuthors.some((a) => same(a, p.author))) return [];
+  return (p.sources ?? []).filter((s) => owners.some((x) => same(x, s.repo.split('/')[0]!)));
+}
+
 /** A failed GitHub request: transient ones are retried, a rate limit carries how long to stay away. */
 export class GhError extends Error {
   readonly transient: boolean;
@@ -814,6 +824,8 @@ export async function ghFetch(
     githubUser: string;
     agentUser: string;
     owners?: string[];
+    bumpAuthors?: string[];
+    autoReviewOwners?: string[];
     cache?: PrFetchCache;
     log?: Pick<Logger, 'warn'>;
   } & GhOpts,
@@ -978,7 +990,7 @@ export async function ghFetch(
   // bump PRs: the PRs behind each `Source:` commit (REST, cached per commit, at most MAX_SOURCE_LOOKUPS calls a poll; a failure is not a poll error)
   let lookups = 0;
   for (const p of out)
-    for (const s of p.sources ?? []) {
+    for (const s of trustedSources(p, o.bumpAuthors, o.autoReviewOwners)) {
       const k = `${s.repo}@${s.sha}`;
       let hit = cache.sourcePrs.get(k);
       if (!hit || (!hit.prs.length && now - hit.at > DETAIL_TTL_MS)) {
