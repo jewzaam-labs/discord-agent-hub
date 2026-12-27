@@ -644,6 +644,24 @@ export class Hub implements HubApi {
         this.log.error('inject delivery failed, dropped', { file: n, tries, detail: full(e) });
         drop();
       };
+      if (j?.['op'] === 'pr-register') {
+        // from scripts/pr-create.mjs: explicit owner and end preference; beats the first-mention rule
+        const { key, threadId, end } = j;
+        if (
+          typeof key === 'string' &&
+          /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/.test(key) &&
+          typeof threadId === 'string' &&
+          /^[A-Za-z0-9_-]{1,64}$/.test(threadId) &&
+          (end === 'silent' || end === 'notify')
+        ) {
+          this.store.state.prOrigin[key] = threadId;
+          (this.store.state.prEnd ??= {})[key] = end;
+          this.store.save();
+          this.publish();
+        } else this.log.warn('pr-register file invalid, dropped', { file: n });
+        drop();
+        continue;
+      }
       const { threadId, text, from, forUser } = j ?? {};
       if (
         typeof threadId !== 'string' ||
@@ -2058,7 +2076,7 @@ export class Hub implements HubApi {
         if (p.refresh && this.prFeed) await this.refreshPrs();
         return text(this.prsReport());
       case 'pr-owner':
-        return text(this.prOwnerCmd(tid, p.pr, p.target));
+        return text(this.prOwnerCmd(tid, p.pr, p.target, p.end));
       case 'todo':
         return this.todoCmd(tid, p.text, p.done);
       case 'in':
@@ -2469,7 +2487,7 @@ export class Hub implements HubApi {
   }
 
   /** !pr-owner <PR> [here|main|thread id]: sets which thread a PR belongs to (the board's thread labels, merge and review notices). 'main' = no thread: the hub. */
-  private prOwnerCmd(tid: string, pr: string, target: string | undefined): string {
+  private prOwnerCmd(tid: string, pr: string, target: string | undefined, end?: 'silent' | 'notify'): string {
     const known = new Set([
       ...Object.keys(this.store.state.prOrigin),
       ...(this.prFeed?.cards() ?? []).map((c) => c.key),
@@ -2498,11 +2516,12 @@ export class Hub implements HubApi {
     else return `!pr-owner: "${target}" is not here, main or an open thread id.`;
     const was = this.store.state.prOrigin[key];
     this.store.state.prOrigin[key] = to;
+    if (end) (this.store.state.prEnd ??= {})[key] = end;
     this.store.save();
     this.publish();
     const name = (id: string | undefined) =>
       !id || id === 'main' ? 'the hub (main)' : this.live(id) ? `<#${id}>` : `a closed thread (${id})`;
-    return `${key} now belongs to ${name(to)}${was && was !== to ? ` (was ${name(was)})` : ''}.`;
+    return `${key} now belongs to ${name(to)}${was && was !== to ? ` (was ${name(was)})` : ''}${end ? `; merge and close notices: ${end}` : ''}.`;
   }
 
   private prsReport(): string {
@@ -2729,6 +2748,11 @@ fix critical and important findings`,
     const origin = this.store.state.prOrigin[`${p.repo}#${p.number}`];
     const meta = origin ? this.live(origin) : null;
     if (!meta) return; // nobody known to have authored it: nothing to tell
+    if (this.store.state.prEnd?.[`${p.repo}#${p.number}`] === 'silent') {
+      // the owning thread asked for no merge/close turn: a board-only entry (role 'system' is never sent to the session)
+      this.addChat({ threadId: meta.id, role: 'system', text: `PR ${p.url} was ${what} (not sent to the thread)` });
+      return;
+    }
     const msg = `PR ${p.url} was ${what}.`;
     try {
       await this.toSession(meta, msg, { raw: true, typing: true }); // starts a stopped session; not user text, so no sort-key change

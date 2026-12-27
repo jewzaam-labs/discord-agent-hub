@@ -7,7 +7,7 @@ export type Parsed =
   | { name: 'new' | 'review' | 'rule' | 'in' | 'at' | 'remind' | 'cancel'; text: string }
   | { name: 'todo'; text?: string; done?: boolean }
   | { name: 'model'; model: string }
-  | { name: 'pr-owner'; pr: string; target?: string }
+  | { name: 'pr-owner'; pr: string; target?: string; end?: 'silent' | 'notify' }
   | { name: 'prs'; refresh?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
   | {
@@ -32,8 +32,8 @@ export const COMMANDS: [string, string, string][] = [
   ['sessions', '', 'threads with live or resumable sessions: state, model, last activity'],
   [
     'pr-owner',
-    ' <PR url or repo#n> [here|main|thread id]',
-    'move a PR to a thread (default: this one) or back to the hub (main); the board then lists it under that thread. Anywhere',
+    ' <PR url or repo#n> [here|main|thread id] [silent|notify]',
+    'move a PR to a thread (default: this one) or back to the hub (main); the board then lists it under that thread. silent: its merge or close is shown on the board only, not sent to the session (notify = default). Anywhere',
   ],
   [
     'prs',
@@ -164,14 +164,21 @@ export function parse(text: string): Parsed | null {
               '!review needs a GitHub pull request or repository URL: !review https://github.com/<owner>/<repo>[/pull/<n>] [text]',
           };
     case 'pr-owner': {
-      const [pr = '', target, ...rest] = arg.split(/\s+/).filter(Boolean);
+      const words = arg.split(/\s+/).filter(Boolean);
+      const end = words.length > 1 && /^(silent|notify)$/i.test(words.at(-1)!) ? words.pop()!.toLowerCase() : undefined;
+      const [pr = '', target, ...rest] = words;
       if (!pr || rest.length)
         return {
           name: 'error',
           message:
-            '!pr-owner needs a PR and optionally where it goes: !pr-owner <PR url or repo#n> [here|main|thread id]',
+            '!pr-owner needs a PR and optionally where it goes: !pr-owner <PR url or repo#n> [here|main|thread id] [silent|notify]',
         };
-      return { name: 'pr-owner', pr, ...(target ? { target } : {}) };
+      return {
+        name: 'pr-owner',
+        pr,
+        ...(target ? { target } : {}),
+        ...(end ? { end: end as 'silent' | 'notify' } : {}),
+      };
     }
     case 'model': {
       const model = arg.toLowerCase();
