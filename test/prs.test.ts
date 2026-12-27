@@ -595,6 +595,16 @@ test('ghFetch: a third search finds open skipped PRs of the covered owners; dedu
   assert.match(part.errors?.[0] ?? '', /skipped search: gh failed/);
 });
 
+test('ghFetch: no covered owner = no skipped search; a skipped result of another owner is dropped', async () => {
+  const prs = [gql({ number: 8, labels: { nodes: [{ name: 'automated-review/skipped' }] } })];
+  const none = fakeGh(() => prs);
+  await ghFetch({ ...U, autoReviewOwners: [], run: none.run, ...fast, now: () => NOW });
+  assert.equal(none.calls.filter((c) => c.includes('label:')).length, 0);
+  const other = fakeGh(() => prs);
+  const out = await ghFetch({ ...U, autoReviewOwners: ['someone-else'], run: other.run, ...fast, now: () => NOW });
+  assert.equal(out.stats?.kinds.skipped, 0); // the fixture's repo owner (jewzaam-labs) is not covered
+});
+
 test('classifyPr: a skipped PR is Ready without a review request; dismissed, draft and changes requested still win', () => {
   const sk = {
     labels: ['automated-review/skipped'],
