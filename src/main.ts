@@ -92,6 +92,7 @@ export function makePrFeed(
           log,
         })),
     announced: loadAnnounced(settings.stateDir),
+    cardsFile: path.join(settings.stateDir, 'pr-cards.json'),
     log,
     onMerged: (p) => hub()?.onMerged(p),
     onClosed: (p) => hub()?.onClosed(p),
