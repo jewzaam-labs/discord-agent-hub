@@ -122,6 +122,10 @@ The chips of a thread row (and of the Hub (main) row) are buttons. Second line, 
 
 Check: `VIEW=desktop|phone PW_DIR=<dir with node_modules/playwright-core> node scripts/row-popups-check.mjs [shotDir]` (run once per view, port 18463) seeds a throwaway hub and fails if a popup lists another thread's items, its count differs from the chip, a click changes the selected thread, outside click or Escape does not close it, a feed update is not picked up, or a card action or todo toggle does not work.
 
+## Collapsed group header chips
+
+A COLLAPSED thread group's header adds up its members' row chips, right-justified before the unread bubble, same components, order and colours as a row (`🎙 n`, `⏰ n`, `☑ n`, then `+N edit/pending/review/ready`), hidden at zero; an expanded header shows none. A click opens the same popover as a row chip but with ALL members' items of that kind, grouped by thread and headed "<group>: Ready (6)" (`ofThread` in `format.js` takes one id or a Set of ids); middle click on a PR chip opens all its PRs. The click does not toggle the collapse. Check: `scripts/group-agg-check.mjs`.
+
 ## Voice chip and the row dot
 
 While a thread has a voice recording in flight (a recording being made in any browser, or finished and waiting or being transcribed) its row shows the microphone chip described under "Row chips" and its dot is green ("working", the same colour as a running turn) even when the session is idle or stopped; a thread that is waiting for a slot stays yellow. The dot title then reads "Green: a voice message is being recorded or transcribed". The rule is `rowState` in `voice.js`. A failed recording kept for retry is not counted. The recorder pings the hub on start, every 30 s and on cancel (best effort; see docs/operations.md, Voice recordings).

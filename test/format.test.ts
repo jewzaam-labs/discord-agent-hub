@@ -121,6 +121,8 @@ test('ofThread: one thread, no id = all, missing thread = main', () => {
   assert.equal(ofThread(items, 'main').length, 1);
   assert.equal(ofThread(items, 'zzz').length, 0);
   assert.equal(ofThread(items), items);
+  assert.equal(ofThread(items, new Set(['a', 'main'])).length, 3);
+  assert.equal(ofThread(items, new Set()).length, 0);
 });
 
 test('hideQueuedReady: a queued Ready PR is dropped, other states and unqueued Ready PRs stay', () => {

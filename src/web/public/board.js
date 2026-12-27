@@ -688,20 +688,24 @@ function threadHead(id, first) {
   });
   return hd;
 }
-// only: a thread id (row chip popup): just that thread's items, no thread heading, the title names the thread and the count
-function popBody(title, items, row, only) {
+// only: a thread id (row chip popup): just that thread's items, no thread heading, the title names the thread and the count.
+// A Set of ids (collapsed group chip): those threads' items, grouped by thread, the title names the group (label).
+function popBody(title, items, row, only, label) {
   const p = h('div', 'pop r sheet');
   on(p, 'click', (e) => e.stopPropagation());
-  p.append(closeBtn(), popHeader(only === undefined ? title : `${threadName(only)}: ${title} (${items.length})`));
+  p.append(
+    closeBtn(),
+    popHeader(only === undefined ? title : `${label ?? threadName(only)}: ${title} (${items.length})`),
+  );
   const groups = groupByThread(items);
   if (!groups.length) p.append(h('div', 'empty', 'Nothing here'));
   groups.forEach(([id, list], i) => {
-    if (only === undefined) p.append(threadHead(id, i === 0));
+    if (only === undefined || typeof only !== 'string') p.append(threadHead(id, i === 0));
     for (const it of list) p.append(row(it));
   });
   return p;
 }
-function schedPop(only) {
+function schedPop(only, label) {
   const items = ofThread(state.schedules, only)
     .filter((x) => x.status === 'open' || x.status === 'failed' || hist)
     .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || a.due - b.due);
@@ -731,9 +735,10 @@ function schedPop(only) {
       return row;
     },
     only,
+    label,
   );
 }
-function todoPop(only) {
+function todoPop(only, label) {
   const items = ofThread(state.todos, only)
     .filter((x) => !x.done || hist)
     .sort((a, b) => a.created - b.created);
@@ -752,6 +757,7 @@ function todoPop(only) {
       return row;
     },
     only,
+    label,
   );
 }
 // Row chips (thread list): the same popovers as the top bar, filtered to one thread. Fixed under the chip on desktop; on a phone the .pop rule
@@ -764,12 +770,16 @@ const RP_LABEL = {
   sched: 'Schedules',
   todo: 'TODOs',
 };
+// A collapsed group's header chips use the id '~<group id>' and cover all its members (groupInfo, set by aggChips).
+const groupInfo = new Map(); // group id -> { name, ids: Set, cards }
+const isGrp = (id) => id[0] === '~';
+const scopeName = (id) => (isGrp(id) ? groupInfo.get(id.slice(1)).name : threadName(id));
 function rowChip(text, tone, kind, id) {
   const label = RP_LABEL[kind] + (kind === 'sched' || kind === 'todo' ? '' : ' pull requests');
   const el = h('button', 'tag rpc' + (tone ? ' ' + tone : ''), text);
   el.type = 'button';
   el.dataset.rp = kind + ':' + id;
-  el.setAttribute('aria-label', `${label} in ${threadName(id)}`);
+  el.setAttribute('aria-label', `${label} in ${scopeName(id)}`);
   on(el, 'click', (e) => {
     e.stopPropagation();
     hideTip();
@@ -791,11 +801,11 @@ function renderRowPop() {
   let p;
   if (!anchor)
     rowPop = null; // the chip is gone (all done, or the thread closed)
-  else if (kind === 'sched') p = schedPop(id);
-  else if (kind === 'todo') p = todoPop(id);
+  else if (kind === 'sched') p = schedPop(isGrp(id) ? groupInfo.get(id.slice(1)).ids : id, scopeName(id));
+  else if (kind === 'todo') p = todoPop(isGrp(id) ? groupInfo.get(id.slice(1)).ids : id, scopeName(id));
   else {
-    const cards = (prsByThread(prCards())[id] || {})[kind] || [];
-    p = prPop(cards, `${threadName(id)}: ${RP_LABEL[kind]} (${cards.length})`);
+    const cards = isGrp(id) ? groupInfo.get(id.slice(1)).cards[kind] : (prsByThread(prCards())[id] || {})[kind] || [];
+    p = prPop(cards, `${scopeName(id)}: ${RP_LABEL[kind]} (${cards.length})`);
   }
   if (!p) return;
   p.classList.add('rowpop');
@@ -870,7 +880,7 @@ function renderSide() {
   const row = (id) => sessionRow(session(id), byThread);
   for (const id of lay.loose) frag.append(row(id));
   // the unread filter hides groups it emptied; otherwise empty groups stay (they are drop targets)
-  for (const g of lay.groups) if (g.ids.length || !cfg.unreadOnly) frag.append(groupBlock(g, row));
+  for (const g of lay.groups) if (g.ids.length || !cfg.unreadOnly) frag.append(groupBlock(g, row, byThread));
   side.replaceChildren(frag);
   renderRowPop(); // the chip it hangs off was rebuilt
 }
@@ -920,7 +930,33 @@ async function saveGroups(next) {
   }
 }
 const newGroupId = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function groupBlock(g, row) {
+// Collapsed group header: the row chips of all members added up (voice, alarm, checkbox, PR labels), same order and colours as on a row; hidden at zero.
+function aggChips(g, byThread) {
+  const gid = '~' + g.id;
+  const sess = state.sessions.filter((s) => g.ids.includes(s.id));
+  const sum = (f) => sess.reduce((n, s) => n + (f(s) || 0), 0);
+  const cards = { editing: [], pending: [], reviewing: [], ready: [] };
+  for (const id of g.ids) for (const k in cards) cards[k].push(...((byThread[id] || {})[k] || []));
+  groupInfo.set(g.id, { name: g.name, ids: new Set(g.ids), cards });
+  const w = h('span', 'gagg');
+  const sch = sum((s) => s.scheduleCount);
+  const td = sum((s) => s.todoCount);
+  w.append(
+    ...voiceChip(
+      gid,
+      sum((s) => s.voice),
+      sum((s) => s.voiceRecording),
+      g.name,
+    ),
+  );
+  if (sch) w.append(rowChip('⏰ ' + sch, '', 'sched', gid));
+  if (td) w.append(rowChip('☑ ' + td, '', 'todo', gid));
+  const pr = prTags({ [gid]: cards }, gid);
+  const w2 = pr.length ? h('div', 'gpr') : null;
+  if (w2) w2.append(...pr);
+  return [w, w2];
+}
+function groupBlock(g, row, byThread) {
   const isCollapsed = collapsed.has(g.id);
   const box = h('div', 'grp');
   const hd = h('div', 'gh');
@@ -929,11 +965,15 @@ function groupBlock(g, row) {
   const c = counts(g.ids, unreadOf);
   const total = h('span', 'ub neutral', String(c.total));
   total.title = c.total + ' thread' + (c.total === 1 ? '' : 's');
-  hd.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name), total);
+  const l1 = h('div', 'gl'); // first line: arrow, name, count, small chips, unread; the PR labels get a second line
+  l1.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name), total);
+  hd.append(l1);
   if (isCollapsed) {
     const un = h('span', 'ub' + (c.unread ? '' : ' hidden'), String(c.unread));
     un.title = c.unread + ' thread' + (c.unread === 1 ? '' : 's') + ' with unread messages';
-    hd.append(un);
+    const [chips, prs] = aggChips(g, byThread);
+    l1.append(chips, un);
+    if (prs) hd.append(prs);
   }
   on(hd, 'click', () => {
     if (!longPressed) toggleGroup(g.id);
@@ -1057,13 +1097,13 @@ function prTags(byThread, id) {
   });
 }
 // Microphone chip left of the alarm/checkbox chips: voice messages transcribing plus recordings being made now; nothing at zero. A click opens the thread (the row's own click).
-function voiceChip(id, total, recording) {
+function voiceChip(id, total, recording, name) {
   if (!total) return [];
   const el = h('button', 'tag rpc vc', '🎙 ' + total);
   el.type = 'button';
   const label = voiceChipLabel(total, recording);
   el.title = label;
-  el.setAttribute('aria-label', label + ' in ' + threadName(id));
+  el.setAttribute('aria-label', label + ' in ' + (name ?? threadName(id)));
   return [el];
 }
 function sessionRow(s, byThread) {
