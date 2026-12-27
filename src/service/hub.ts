@@ -1744,8 +1744,18 @@ export class Hub implements HubApi {
       if (idle < mins * 60_000 || idle >= (mins + 10) * 60_000) continue; // too soon, or the cache is gone anyway
       const s = this.mirror.get(meta.id);
       const pct = s?.contextPercent ?? 0;
-      if (!s || threadState(s) !== 'idle' || s.background || s.queued || s.question) continue;
+      const st = threadState(s);
+      if (st !== 'idle' && st !== 'stopped') continue;
+      if (s?.background || s?.queued || s?.question) continue;
       if (this.quotaHeld(meta)) continue;
+      if (st === 'stopped') {
+        // evicted or torn down: the cache lives in the transcript, so resume it for the prep (send -> ensureSession/runner resumes it).
+        // Needs a Claude session id; one at a time, and never when every slot holds a running session (the resume would evict one).
+        if (!(s ? s.sessionId : meta.sessionId)) continue;
+        if ([...this.compacts.values()].some((c) => c.prep)) continue;
+        const live = [...this.mirror.values()].filter((x) => x.live);
+        if (live.length >= this.settings.maxLiveSessions && live.every((x) => threadState(x) === 'running')) continue;
+      }
       meta.prepped = true; // set first: a failure is not retried before the next activity
       this.store.save();
       try {
