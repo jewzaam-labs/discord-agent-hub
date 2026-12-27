@@ -164,6 +164,8 @@ test('loadSettings rejects bad values naming the key', () => {
     [{ autoReviewOwners: ['x" OR'] }, /autoReviewOwners/],
     [{ bumpAuthors: 'a' }, /bumpAuthors/],
     [{ bumpAuthors: ['x" OR'] }, /bumpAuthors/],
+    [{ bumpAuthors: ['a[b]'] }, /bumpAuthors/],
+    [{ bumpAuthors: ['[bot]'] }, /bumpAuthors/],
     [[], /JSON object/],
   ];
   for (const [cfg, re] of bad) withDir(cfg, (dir) => assert.throws(() => loadSettings(dir), re, JSON.stringify(cfg)));
@@ -229,4 +231,11 @@ test('loadSettings: questionTimeoutMin defaults to 30, accepts 1..30 and rejects
     assert.equal(loadSettings(dir, { HUB_QUESTION_TIMEOUT_SEC: '7' }).questionTimeoutSec, 7);
     assert.equal(loadSettings(dir, {}).questionTimeoutSec, undefined);
   });
+});
+
+test('loadSettings: bumpAuthors accepts users and app bot logins, absent = not set', () => {
+  withDir({ ...ids, bumpAuthors: ['ci[bot]', 'image-bump[bot]', 'someone'] }, (dir) =>
+    assert.deepEqual(loadSettings(dir).bumpAuthors, ['ci[bot]', 'image-bump[bot]', 'someone']),
+  );
+  withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpAuthors, undefined));
 });

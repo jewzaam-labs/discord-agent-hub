@@ -31,7 +31,7 @@ export function configDir(
 }
 
 const GH_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-const GH_ACTOR = /^[A-Za-z0-9][A-Za-z0-9-]*([bot])?$/; // a user, or a GitHub App's bot login
+const GH_ACTOR = /^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/; // a user, or a GitHub App's bot login
 // Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
