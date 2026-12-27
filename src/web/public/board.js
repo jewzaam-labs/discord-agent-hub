@@ -732,6 +732,7 @@ function schedPop(only, label) {
       const tx = h('span', 'tx t1', it.text);
       tx.title = it.text;
       row.append(actEl, tm, tx);
+      if (it.origin === 'agent') row.append(h('span', 'ag', 'thread')); // scheduled by the thread's own session
       return row;
     },
     only,

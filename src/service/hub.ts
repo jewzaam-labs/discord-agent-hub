@@ -150,6 +150,9 @@ const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
 const THREAD_MSG_MAX_MESSAGES = 12; // a conversation has hop 0..11; a message with hop >= this is refused (loop guard)
+const AGENT_MIN_MS = 60_000; // agent schedules: shortest delay, longest horizon, pending per thread
+const AGENT_MAX_MS = 30 * 86_400_000;
+const AGENT_MAX_PENDING = 20;
 const INJECT_TRIES = 120; // failed deliveries of one inject file before it is dropped (about an hour at the 30 s poll)
 // How long fresh quota reads must lack a 5-hour window before threads' 5h setting is dropped: long enough that no outage or odd read can cause it.
 const FIVE_HOUR_GONE_MS = 24 * 3600_000;
@@ -382,6 +385,7 @@ export class Hub implements HubApi {
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
   private peerTurn = new Set<string>(); // threads whose running turn a thread message started and who are not its spokesperson: the final is not posted
+  private schedulesFile = ''; // last content written to <stateDir>/schedules.json
   private threadsFile = ''; // last content written to <stateDir>/threads.json
   private injectFails = new Map<string, number>(); // inject file name -> failed deliveries so far (kept for a retry)
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -723,6 +727,16 @@ export class Hub implements HubApi {
         drop();
         continue;
       }
+      if (j?.['op'] === 'schedule-add' || j?.['op'] === 'schedule-cancel') {
+        try {
+          await this.agentSchedule(j);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
+        drop();
+        continue;
+      }
       const { threadId, text, from, forUser } = j ?? {};
       if (
         typeof threadId !== 'string' ||
@@ -786,6 +800,63 @@ export class Hub implements HubApi {
     await this.chat.say(threadId, { text: note, mention: true });
     this.todos.addAgent(threadId, t);
     this.addChat({ threadId, role: 'system', text: note });
+  }
+
+  // {op:'schedule-add', threadId, due, sentAt, text} / {op:'schedule-cancel', threadId, id} from scripts/schedule.mjs. A thread
+  // schedules only for itself; the script checked syntax, this enforces the limits again. Success is silent; a refusal is told to the session.
+  private async agentSchedule(j: Record<string, unknown>): Promise<void> {
+    const tid = j['threadId'];
+    if (typeof tid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(tid))
+      return this.log.warn('schedule file invalid, dropped');
+    const meta = this.live(tid);
+    if (!meta) return this.log.warn('schedule from unknown or closed thread, dropped');
+    const refuse = (why: string): Promise<void> =>
+      this.toSession(meta, `[schedule refused: ${why}]`, { raw: true, typing: true, auto: true });
+    const now = this.clock.now();
+    if (j['op'] === 'schedule-cancel') {
+      const id = j['id'];
+      const it =
+        typeof id === 'number' ? this.schedules.all().find((i) => i.id === id && i.threadId === tid) : undefined;
+      if (!it || (it.status !== 'open' && it.status !== 'failed'))
+        return refuse(`no pending item #${String(id)} in this thread`);
+      if (it.origin !== 'agent') return refuse(`#${it.id} was set by the owner; only the owner can cancel it`);
+      this.schedules.cancel(it.id, tid);
+      return;
+    }
+    const { due, sentAt, text } = j;
+    if (typeof due !== 'number' || typeof sentAt !== 'number' || typeof text !== 'string' || !text.trim())
+      return this.log.warn('schedule file invalid, dropped');
+    if (due - sentAt < AGENT_MIN_MS) return refuse('the delay must be at least 1 minute');
+    if (due - now > AGENT_MAX_MS) return refuse('the time is more than 30 days ahead');
+    if (this.schedules.open(tid).filter((i) => i.origin === 'agent').length >= AGENT_MAX_PENDING)
+      return refuse(`this thread already has ${AGENT_MAX_PENDING} pending scheduled items; cancel one first`);
+    this.schedules.add({
+      kind: 'session',
+      threadId: tid,
+      due,
+      text: text.slice(0, 8000),
+      origin: 'agent',
+      createdAt: sentAt,
+    });
+  }
+
+  // <stateDir>/schedules.json: open items for scripts/schedule.mjs list; rewritten only on change.
+  private writeScheduleFile(): void {
+    const list = this.schedules.open().map((i) => ({
+      id: i.id,
+      threadId: i.threadId,
+      at: new Date(i.due).toISOString(),
+      origin: i.origin === 'agent' ? 'agent' : 'owner',
+      text: i.text.slice(0, 120),
+    }));
+    const s = JSON.stringify(list);
+    if (s === this.schedulesFile) return;
+    try {
+      writeJsonAtomic(path.join(this.settings.stateDir, 'schedules.json'), list);
+      this.schedulesFile = s;
+    } catch (e) {
+      this.logOnce('schedules.json', full(e));
+    }
   }
 
   // {op:'thread-msg', from, to, text, hop, spokesperson} from scripts/thread-send.mjs. Every refusal is told to the sender's SESSION (the
@@ -1959,6 +2030,7 @@ export class Hub implements HubApi {
     queueMicrotask(() => {
       this.publishQueued = false;
       this.writeThreadDirectory();
+      this.writeScheduleFile();
       if (this.subs.size) this.emit({ type: 'state', state: this.snapshot() });
     });
   }
@@ -3009,6 +3081,19 @@ export class Hub implements HubApi {
       if (it.kind === 'remind') {
         await this.chat.say(tid, { text: `⏰${tag} ${it.text}`, mention: true });
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
+        return;
+      }
+      if (it.origin === 'agent') {
+        const msg = `[scheduled by this thread at ${fmtDue(it.createdAt ?? it.due)}, id ${it.id}] ${it.text}`;
+        if (meta!.paused || this.quotaHeld(meta!)) {
+          // queued like the owner's messages: nothing runs while the owner has the thread held
+          (meta!.held ??= []).push({ t: this.clock.now(), text: msg });
+          this.store.save();
+          this.publish();
+        } else await this.toSession(meta!, msg, { raw: true, typing: true, auto: true });
+        const n = `⏰ #${it.id}${tag} (thread-scheduled${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
+        this.addChat({ threadId: tid, role: 'inject', text: n, quiet: true });
+        await this.safe('schedule note', () => this.chat.say(tid, { text: n, silent: true }));
         return;
       }
       await this.toSession(meta!, it.text, { typing: true, auto: true }); // a failure retries with nothing posted yet

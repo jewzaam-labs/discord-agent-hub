@@ -73,9 +73,24 @@ export class Schedules {
     (this.timer as { unref?: () => void }).unref?.();
   }
 
-  add(x: { kind: 'session' | 'remind'; threadId: string; due: number; text: string }): number {
+  add(x: {
+    kind: 'session' | 'remind';
+    threadId: string;
+    due: number;
+    text: string;
+    origin?: 'agent';
+    createdAt?: number;
+  }): number {
     const id = this.nextId++;
-    this.items.push({ id, kind: x.kind, threadId: x.threadId, due: x.due, text: x.text, status: 'open' });
+    this.items.push({
+      id,
+      kind: x.kind,
+      threadId: x.threadId,
+      due: x.due,
+      text: x.text,
+      status: 'open',
+      ...(x.origin ? { origin: x.origin, createdAt: x.createdAt ?? this.clock.now() } : {}),
+    });
     this.changed(x.threadId);
     return id;
   }

@@ -299,6 +299,13 @@ button:disabled {
 .pop .sch {
   margin-left: 18px;
 }
+.sch .ag {
+  font-size: 10px;
+  color: var(--pur);
+  border: 1px solid var(--pur);
+  border-radius: 6px;
+  padding: 0 4px;
+}
 .sch .tx {
   flex: 1;
   min-width: 0;
