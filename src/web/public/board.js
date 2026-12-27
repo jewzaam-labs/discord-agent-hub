@@ -1072,7 +1072,7 @@ function sessionRow(s, byThread) {
   const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
   ml.title = 'Model and context use';
   m.append(ml);
-  if (s.paused) m.append(tag('⏸ ' + (s.held || '')));
+  if (s.paused || s.quotaHeld) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
   m.append(...prTags(byThread, s.id));
   m.append(unreadBadge(s.id));
@@ -1084,9 +1084,12 @@ function sessionRow(s, byThread) {
   if (s.scheduleCount) tr.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
   if (s.todoCount) tr.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
   body.append(tr, m);
-  const dot = h('span', 'dot ' + shown);
-  dot.title =
-    shown !== s.state ? 'Green: a voice message is being recorded or transcribed' : DOT_HELP[s.state] || s.state;
+  const dot = h('span', 'dot ' + shown + (s.quotaHeld ? ' qh' : ''));
+  dot.title = s.quotaHeld
+    ? 'Yellow pause: held for quota (' + s.quotaGate + '); messages are queued and sent when the quota is green'
+    : shown !== s.state
+      ? 'Green: a voice message is being recorded or transcribed'
+      : DOT_HELP[s.state] || s.state;
   r.append(dot, body);
   on(r, 'mouseenter', () => showTip(r, s.lastUserText));
   on(r, 'mouseleave', hideTip);
@@ -1218,6 +1221,22 @@ function openMenu(id, x, y) {
     items.push(on(a, 'click', closeMenu));
   }
   items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
+  // run condition: the thread holds its messages while these quota windows are over (the board's red bar); resumes by itself
+  const qg = h('div', 'seg');
+  qg.title = 'Run only while the quota is green. Otherwise messages are held and sent when it is green again';
+  for (const [k, label] of [
+    ['always', 'Always'],
+    ['5h', '5h'],
+    ['7d', '7d'],
+    ['both', 'Both'],
+  ])
+    qg.append(
+      on(h('button', k === (s.quotaGate || 'always') ? 'on' : '', label), 'click', () => {
+        closeMenu();
+        post('/api/send', { threadId: id, text: '!quota ' + k });
+      }),
+    );
+  items.push(h('div', 'mh', 'Run only while quota is green'), qg);
   items.push(item('Group…', () => groupPicker(id, x, y)));
   items.push(
     twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => {
@@ -1326,7 +1345,7 @@ function buildChat() {
   const model = h('span', 'typ');
   const pause = on(h('button', 'ib'), 'click', () => {
     const s = session(sel);
-    sendCmd(s && s.paused ? '!resume' : '!pause');
+    if (!(s && s.paused && s.quotaHeld)) sendCmd(s && s.paused ? '!resume' : '!pause');
   });
   const compact = on(h('button', 'btn', 'Compact'), 'click', () => sendCmd('!compact'));
   compact.title = 'Compact the session context (!compact: dump, handoff note, compact, continue)';
@@ -1401,13 +1420,22 @@ function renderTitle() {
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
   for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);
   ui.pause.textContent = s && s.paused ? '▶️' : '⏸️';
+  ui.pause.disabled = !!(s && s.paused && s.quotaHeld); // no override while the quota holds the thread
   ui.pause.title =
-    s && s.paused ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '') : 'Pause: messages are queued until you resume';
-  ui.send.textContent = s && s.paused ? '⏸ Queue' : 'Send';
+    s && s.paused && s.quotaHeld
+      ? 'Held for quota (' + s.quotaGate + '): resume is off until the quota is green'
+      : s && s.paused
+        ? 'Resume' + (s.held ? ' (' + s.held + ' held)' : '')
+        : 'Pause: messages are queued until you resume';
+  ui.send.textContent = s && (s.paused || s.quotaHeld) ? '⏸ Queue' : 'Send';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
   // like Discord's "is typing…": visible above the composer while a turn or background tasks run
   const parts = [];
   if (s && s.state === 'running') parts.push((state.botName || 'claude') + ' is working');
+  if (s && s.quotaHeld)
+    parts.push(
+      '⏳ Held for quota (' + s.quotaGate + '): messages are queued' + (s.held ? ' (' + s.held + ' held)' : ''),
+    );
   if (s && s.paused) parts.push('⏸ Paused: messages are queued' + (s.held ? ' (' + s.held + ' held)' : ''));
   if (s && s.background) parts.push(s.background + ' background task' + (s.background > 1 ? 's' : '') + ' running');
   ui.act.textContent = parts.join(' · ');

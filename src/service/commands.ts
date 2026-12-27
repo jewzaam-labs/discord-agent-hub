@@ -1,5 +1,6 @@
 // Hub commands (the `!` prefix; `/` text goes to Claude unchanged). parse() returns null for ordinary text.
 // fable is allowed for a thread's main session (user decision); the "never fable" rule is for sub-agents inside sessions.
+import { QUOTA_GATES } from '../web/public/format.js';
 export const MODELS: string[] = ['sonnet', 'haiku', 'opus', 'fable'];
 
 export type Parsed =
@@ -7,6 +8,7 @@ export type Parsed =
   | { name: 'new' | 'review' | 'rule' | 'in' | 'at' | 'remind' | 'cancel'; text: string }
   | { name: 'todo'; text?: string; done?: boolean }
   | { name: 'model'; model: string }
+  | { name: 'quota'; gate: string }
   | { name: 'pr-owner'; pr: string; target?: string; end?: 'silent' | 'notify' }
   | { name: 'prs'; refresh?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
@@ -43,6 +45,11 @@ export const COMMANDS: [string, string, string][] = [
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
   [
+    'quota',
+    ' <always|5h|7d|both>',
+    'thread: run only while that quota window is green; otherwise messages are held and sent when it is green again',
+  ],
+  [
     'close',
     '',
     'thread: end the session and archive the thread (history kept; a new message in it, or board search, reopens it and resumes the session)',
@@ -78,7 +85,7 @@ export const COMMANDS: [string, string, string][] = [
 
 const GROUPS: [string, string[]][] = [
   ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner']],
-  ['Session control', ['stop', 'model', 'close', 'dump', 'compact']],
+  ['Session control', ['stop', 'model', 'quota', 'close', 'dump', 'compact']],
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
   ['To-dos', ['todo']],
@@ -184,6 +191,12 @@ export function parse(text: string): Parsed | null {
       const model = arg.toLowerCase();
       if (!MODELS.includes(model)) return { name: 'error', message: `!model takes one of: ${MODELS.join(', ')}` };
       return { name, model };
+    }
+    case 'quota': {
+      const gate = arg.toLowerCase();
+      if (!QUOTA_GATES.includes(gate))
+        return { name: 'error', message: `!quota takes one of: ${QUOTA_GATES.join(', ')}` };
+      return { name, gate };
     }
     default:
       return { name: 'error', message: `unknown command !${name}. Try !help` };
