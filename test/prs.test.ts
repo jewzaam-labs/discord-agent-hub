@@ -522,6 +522,7 @@ function fakeGh(
 }
 const fast = { sleep: async () => {}, random: () => 0.5 };
 const U = { githubUser: 'jewzaam', agentUser: 'thelenorith', owners: ['jewzaam', 'thelenorith'] };
+const TB = { bumpAuthors: ['thelenorith'], autoReviewOwners: ['o'] };
 
 test('ghFetch: tiers, caching (detail refetched only when head or updatedAt moves), dedup, merged PRs drop out', async () => {
   let prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:00:00Z' })];
@@ -1357,7 +1358,7 @@ test('ghFetch: bump PR Source lines resolve to source PRs, one REST lookup per c
     return gh.run(c, args, opt);
   };
   const cache = newPrCache();
-  const go = (now = NOW) => ghFetch({ ...U, cache, run, ...fast, now: () => now });
+  const go = (now = NOW) => ghFetch({ ...U, ...TB, cache, run, ...fast, now: () => now });
   const out = await go();
   assert.deepEqual(out[0]!.sources, [
     { repo: 'o/r', sha: A, prs: ['o/r#3'] },
@@ -1383,12 +1384,33 @@ test('ghFetch: source lookups are bounded per poll and a failed one is retried l
       : { code: 0, stdout: '[]', stderr: '', timedOut: false };
   };
   const cache = newPrCache();
-  const out = await ghFetch({ ...U, cache, run, ...fast, now: () => NOW });
+  const out = await ghFetch({ ...U, ...TB, cache, run, ...fast, now: () => NOW });
   assert.equal(n, 6);
   assert.equal(out.errors, undefined, 'a failed lookup is not a poll error');
   assert.ok(out[0]!.sources!.every((s) => s.prs === undefined));
   fail = false;
-  const again = await ghFetch({ ...U, cache, run, ...fast, now: () => NOW + MIN });
+  const again = await ghFetch({ ...U, ...TB, cache, run, ...fast, now: () => NOW + MIN });
   assert.equal(n, 12);
   assert.equal(again[0]!.sources!.filter((s) => s.prs).length, 6);
+});
+
+test('ghFetch: Source lookups only for a listed author and a covered repo owner', async () => {
+  const body = `Source: o/r@${'a'.repeat(40)}\nSource: evil/r@${'b'.repeat(40)}`;
+  const lookups = async (author: string, opt: { bumpAuthors?: string[] }) => {
+    const gh = fakeGh(() => [gql({ number: 7, body, author: { login: author } })]);
+    const seen: string[] = [];
+    const run: Run = async (c, args, o) => {
+      if (!args[1]?.startsWith('repos/')) return gh.run(c, args, o);
+      seen.push(args[1]);
+      return { code: 0, stdout: '[]', stderr: '', timedOut: false };
+    };
+    await ghFetch({ ...U, ...opt, autoReviewOwners: ['O'], run, ...fast, now: () => NOW });
+    return seen;
+  };
+  assert.deepEqual(await lookups('ci[bot]', {}), [], 'no bumpAuthors: never');
+  assert.deepEqual(await lookups('ci[bot]', { bumpAuthors: [] }), []);
+  assert.deepEqual(await lookups('mallory', { bumpAuthors: ['CI[bot]'] }), []);
+  assert.deepEqual(await lookups('ci[bot]', { bumpAuthors: ['CI[bot]'] }), [
+    `repos/o/r/commits/${'a'.repeat(40)}/pulls`,
+  ]);
 });

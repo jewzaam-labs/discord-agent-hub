@@ -33,7 +33,7 @@ import { fmtDue, parseWhen } from '../util/when.ts';
 import { HELP, parse } from './commands.ts';
 import type { Parsed } from './commands.ts';
 import * as media from './media.ts';
-import { DISMISS_LABEL, type PrFeed, type RawPr } from './prs.ts';
+import { DISMISS_LABEL, trustedSources, type PrFeed, type RawPr } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
@@ -2988,16 +2988,14 @@ fix critical and important findings`,
   inferBumpOwners(prs: RawPr[]): void {
     const st = this.store.state;
     const inferred = (st.prInferred ??= []);
-    const authors = (this.settings.bumpAuthors ?? []).map((a) => a.toLowerCase());
-    const owners = this.settings.autoReviewOwners.map((a) => a.toLowerCase());
     let changed = false;
     for (const p of prs) {
-      if (!p.sources?.length || !p.author || !authors.includes(p.author.toLowerCase())) continue; // fail closed
-      const lines = p.sources.filter((s) => owners.includes(s.repo.split('/')[0]!.toLowerCase()));
+      const lines = trustedSources(p, this.settings.bumpAuthors, this.settings.autoReviewOwners).reverse();
+      if (!lines.length) continue;
       const key = `${p.repo}#${p.number}`;
       if (st.prOrigin[key] && !inferred.includes(key)) continue;
       let owner: string | undefined;
-      for (const s of lines.reverse()) {
+      for (const s of lines) {
         if (!s.prs) break; // the newest line is not resolved yet: undecided, keep what is
         owner = s.prs.map((k) => st.prOrigin[k]).find((t) => t && t !== 'main');
         if (owner) break;
