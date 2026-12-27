@@ -97,7 +97,8 @@ test('idle prep: the next message gets the handoff once, rulesHash moves then; n
   const hash = meta(h, id)['rulesHash'];
   await h.hub.incoming({ threadId: id, text: 'carry on', origin: 'web' });
   const last = h.runner.sent.at(-1)!.text;
-  assert.match(last, /^The compaction removed[^]*\n\ncarry on$/);
+  assert.match(last, /^The compaction removed[^]*\n\n---\nAfter reading those, handle this message[^]*:\n\ncarry on$/);
+  assert.doesNotMatch(last, /Reply with one short line/);
   assert.equal(meta(h, id)['pendingHandoff'], undefined);
   assert.equal(meta(h, id)['prepped'], undefined);
   assert.equal(h.hub.snapshot().sessions.find((s) => s.id === id)!.prepped, undefined);
