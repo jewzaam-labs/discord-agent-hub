@@ -56,15 +56,16 @@ check('part first', (await post(q('part', '&n=9'), webm)) === 200); // the first
 await page.waitForFunction(() => document.body.textContent.includes('voice message'));
 await settleMs(300);
 // scroll up to read
-await page.evaluate(() => (document.querySelector('#msgs').scrollTop = 300));
+await page.mouse.move(500, 300); // a real wheel: it also releases the "New" line pin
+await page.mouse.wheel(0, 600);
 await settleMs(300);
 const before = await top();
-check('scrolled up, jump button shown', before === 300 && (await jumpShown()));
+check('scrolled up, jump button shown', before > 300 && (await jumpShown()));
 // voice bubble updates (every part), heartbeats and the 10 s relative-time window: nothing may move the chat
 for (let n = 0; n < 3; n++) {
-  await page.evaluate(() => (window.__vb = [...document.querySelectorAll('.msg.u')].pop())); // the bubble is repainted on each update
+  await page.evaluate(() => (window.__vb = document.querySelector('#msgs .msg.u'))); // the bubble is repainted on each update
   check('part ' + n, (await post(q('part', '&n=' + n), webm)) === 200);
-  await page.waitForFunction(() => [...document.querySelectorAll('.msg.u')].pop() !== window.__vb, null, {
+  await page.waitForFunction(() => document.querySelector('#msgs .msg.u') !== window.__vb, null, {
     timeout: 8000,
   });
   check('heartbeat ' + n, (await post(q('start'), '')) === 200);
@@ -77,6 +78,15 @@ hub.addChat({ threadId: id, role: 'assistant', text: 'a late reply' });
 await page.waitForFunction(() => document.body.textContent.includes('a late reply'));
 await settleMs(300);
 check('new reply while scrolled up: scrollTop unchanged, jump shown', (await top()) === before && (await jumpShown()));
+// a new voice message (a second recording's first bubble) while scrolled up does not move the chat
+const q2 = (k, x = '') => `/api/voice/${k}?threadId=${encodeURIComponent(id)}&rid=scrollrec2${x}`;
+check('second recording part', (await post(q2('part', '&n=0'), webm)) === 200);
+await page.waitForFunction(() => document.querySelectorAll('#msgs .msg.u').length >= 2);
+await settleMs(300);
+check(
+  'new voice message while scrolled up: scrollTop unchanged, jump shown',
+  (await top()) === before && (await jumpShown()),
+);
 // back at the bottom: a new reply and a voice update both stick
 await page.locator('.jump').click();
 await settleMs(300);
@@ -90,13 +100,18 @@ hub.addChat({ threadId: id, role: 'assistant', text: 'reply at the bottom\n'.rep
 await page.waitForFunction(() => document.body.textContent.includes('reply at the bottom'));
 await settleMs(300);
 check('new reply at the bottom sticks', await atBottom());
-await page.evaluate(() => (window.__vb = [...document.querySelectorAll('.msg.u')].pop()));
+await page.evaluate(() => (window.__vb = document.querySelector('#msgs .msg.u')));
 await post(q('part', '&n=3'), webm);
-await page.waitForFunction(() => [...document.querySelectorAll('.msg.u')].pop() !== window.__vb, null, {
+await page.waitForFunction(() => document.querySelector('#msgs .msg.u') !== window.__vb, null, {
   timeout: 8000,
 });
 await settleMs(300);
 check('voice update at the bottom sticks', await atBottom());
+const q3 = (k, x = '') => `/api/voice/${k}?threadId=${encodeURIComponent(id)}&rid=scrollrec3${x}`;
+await post(q3('part', '&n=0'), webm);
+await page.waitForFunction(() => document.querySelectorAll('#msgs .msg.u').length >= 3);
+await settleMs(300);
+check('new voice message at the bottom sticks', await atBottom());
 await browser.close();
 await svc.stop();
 process.exit(bad ? 1 : 0);

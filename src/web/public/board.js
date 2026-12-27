@@ -1421,6 +1421,8 @@ function buildChat() {
     markAnchor();
     updateJump();
   });
+  // the owner takes over the scrolling: the "New" line no longer pins the view (a size change would pull it back to the line)
+  for (const ev of ['wheel', 'touchmove', 'pointerdown']) on(msgs, ev, () => (divPin = false));
   // the pane shrinks or grows after a scroll (the "is working" line appears, the composer returns to one line): stay at the bottom
   new ResizeObserver(settle).observe(msgs);
   // the owner takes over the scroll: the "New" line is no longer re-aligned when something above it grows
@@ -1615,9 +1617,9 @@ function paintMsg(m, bulk) {
   }
   msgEls.set(m.id, el);
   grow.observe(el);
-  // follow new messages when already at the bottom, and always for what the owner just sent; an update of a message already shown
+  // follow new messages when already at the bottom, and always for what the owner typed (a new voice bubble does not force it); an update of a message already shown
   // (the voice bubble's "N parts received" while recording) never moves a chat scrolled up
-  if (!bulk && (near || (!old && (m.role === 'user' || m.role === 'voice')))) {
+  if (!bulk && (near || (!old && m.role === 'user'))) {
     divPin = false;
     box.scrollTop = box.scrollHeight;
   }
