@@ -107,8 +107,11 @@ export function prsByThread(cards) {
 // A PR queued to merge (merge queue or auto-merge) is not listed under Ready, chip or thread label (owner 2026-12-24: distracting; GitHub drops it from the queue when it cannot merge). Other states keep it.
 export const hideQueuedReady = (cards) => cards.filter((c) => !(c.state === 'ready' && c.queued));
 
-// The items (schedules, todos) of one thread; no id = all of them. One without a thread belongs to Main, as for PRs.
-export const ofThread = (items, id) => (id === undefined ? items : items.filter((x) => (x.threadId || 'main') === id));
+// The items (schedules, todos) of one thread, or of a Set of threads (a collapsed group); no id = all of them. One without a thread belongs to Main, as for PRs.
+export const ofThread = (items, id) =>
+  id === undefined
+    ? items
+    : items.filter((x) => (id instanceof Set ? id.has(x.threadId || 'main') : (x.threadId || 'main') === id));
 
 // Approved is not a chip of its own (owner 2026-12-18): a PR the owner approved stays in Ready, with "approved" as the label at the card's top right
 // (and the reason after it when something still blocks the merge: checks failing, behind, conflict).
