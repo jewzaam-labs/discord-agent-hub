@@ -11,6 +11,7 @@ export type Parsed =
   | { name: 'quota'; gate: string }
   | { name: 'pr-owner'; pr: string; target?: string; end?: 'silent' | 'notify' }
   | { name: 'prs'; refresh?: boolean }
+  | { name: 'threadmsg'; on?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
   | {
       name:
@@ -41,6 +42,11 @@ export const COMMANDS: [string, string, string][] = [
     'prs',
     ' [refresh]',
     'PRs awaiting your review, plus all open agent PRs by state; refresh polls GitHub first (at most every 5 s)',
+  ],
+  [
+    'threadmsg',
+    ' [on|off]',
+    'global switch for thread-to-thread messages (default on; also in the board Owner menu); without an argument it shows the state. Anywhere',
   ],
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
   ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
@@ -84,7 +90,7 @@ export const COMMANDS: [string, string, string][] = [
 ];
 
 const GROUPS: [string, string[]][] = [
-  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner']],
+  ['Main channel', ['new', 'review', 'rule', 'sessions', 'prs', 'pr-owner', 'threadmsg']],
   ['Session control', ['stop', 'model', 'quota', 'close', 'dump', 'compact']],
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
@@ -122,6 +128,12 @@ export function parse(text: string): Parsed | null {
       return { name };
     case 'prs':
       return /^refresh$/i.test(arg) ? { name, refresh: true } : { name };
+    case 'threadmsg':
+      return /^(on|off)$/i.test(arg)
+        ? { name, on: arg.toLowerCase() === 'on' }
+        : arg
+          ? { name: 'error', message: '!threadmsg takes on, off, or nothing (shows the state)' }
+          : { name };
     case 'signout-all':
     case 'signoutall':
       return { name: 'signout-all' };

@@ -2677,7 +2677,21 @@ function profileMenu() {
     });
     ir.append(b);
   }
-  menu.append(ir, h('div', 'mh', 'Model colours'));
+  menu.append(ir, h('div', 'mh', 'Thread messages'));
+  const tr = h('div', 'seg');
+  tr.title =
+    'Lets threads send each other messages (node scripts/thread-send.mjs). Off: none are delivered and the sender is told';
+  for (const [val, label] of [
+    [true, 'On'],
+    [false, 'Off'],
+  ]) {
+    const b = on(h('button', val === state.interThread ? 'on' : '', label), 'click', () => {
+      post('/api/inter-thread', { on: val }); // the hub's next state push is the truth; the highlight moves now
+      tr.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+    tr.append(b);
+  }
+  menu.append(tr, h('div', 'mh', 'Model colours'));
   for (const k of MODELS) {
     const row = h('label', 'crow');
     const inp = h('input');

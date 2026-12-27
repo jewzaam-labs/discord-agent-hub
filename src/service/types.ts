@@ -183,6 +183,7 @@ export interface BoardState {
   order: string[]; // open thread ids in the owner's list order (every open thread)
   groups: ThreadGroup[]; // owner's thread groups in display order; members are open threads, never 'main'
   discordGuildId: string | null; // for 'Open in Discord' links; null in dev mode
+  interThread: boolean; // global switch: threads may message each other (Owner menu, !threadmsg)
 }
 
 /** A named, collapsible set of threads in the board's list (flat: no nesting). Members keep the order shown inside the group. */
@@ -269,6 +270,8 @@ export interface HubApi {
   prefs(): Prefs;
   /** Merges validated board settings into the owner's prefs. */
   setSettings(s: { width?: string; colors?: Record<string, string>; unreadOnly?: boolean; imageScale?: string }): void;
+  /** Global switch for thread-to-thread messages (default on). */
+  setInterThread(on: boolean): void;
   /** Sets the list order. Unknown or closed ids are ignored; open threads not listed keep their place below. */
   setOrder(ids: string[]): void;
   /** Replaces the thread groups. Closed or unknown threads and 'main' are dropped; a thread joins at most one group. */
