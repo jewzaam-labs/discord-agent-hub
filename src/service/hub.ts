@@ -252,6 +252,8 @@ export const compactFocus = (focus: string, p: string, ruleFiles: string[] = [],
     ? `After the compaction read ${p} first, then continue with the next steps in it.`
     : 'After the compaction read the newest file in the handoff folder first.');
 // Compaction drops the rules text from the conversation: name the rules files (absolute paths) and say why they bind.
+const REPLY_LINE = ' Reply with one short line (do not summarise the rules).';
+
 export const resumePrompt = (p: string, ruleFiles: string[] = [], sessionFile = ''): string =>
   [
     sessionLine(sessionFile).trim(),
@@ -260,7 +262,7 @@ export const resumePrompt = (p: string, ruleFiles: string[] = [], sessionFile = 
       ? `Read now, in full, with the Read tool:\n${ruleFiles.map((f) => `- ${f}`).join('\n')}`
       : `Read now, in full: ${ruleNames([])}.`,
     "Why: they are the owner's standing instructions and override your defaults (work runs in background agents, PRs are reported as links in the reply, short replies, never share codes or credentials, no @-mentions). Sessions that skip them keep breaking things the owner already told them.",
-    `Then read ${p || 'the newest handoff note'} and continue with the next steps in it. Reply with one short line (do not summarise the rules).`,
+    `Then read ${p || 'the newest handoff note'} and continue with the next steps in it.${REPLY_LINE}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -2407,7 +2409,11 @@ export class Hub implements HubApi {
         this.store.save();
       }
       if (meta.pendingHandoff && !/^\s*\//.test(t)) {
-        out = meta.pendingHandoff + '\n\n' + out;
+        // the one-line-reply ask applies to a bare resume only, not to the message that woke the session
+        out =
+          meta.pendingHandoff.replace(REPLY_LINE, '') +
+          '\n\n---\nAfter reading those, handle this message (it is why you were woken; the handoff is background, not your task list):\n\n' +
+          out;
         handoff = true;
       }
     }
