@@ -120,12 +120,21 @@ test('idle prep: the next message gets the handoff once, rulesHash moves then; n
   assert.equal(meta(b.h, b.id)['pendingHandoff'], undefined);
 });
 
+test('idle prep: no minimum context, a 5% thread is prepped', async (t) => {
+  const { h, id } = await idle();
+  t.after(h.cleanup);
+  setSession(h, id, { contextPercent: 5 });
+  const n = sent(h);
+  await prep(h);
+  assert.ok(sent(h) > n);
+  assert.equal(meta(h, id)['prepped'], true);
+});
+
 test('idle prep: skip conditions', async (t) => {
   const cases: [string, Parameters<typeof makeHub>[0], number, (h: Harness, id: string) => void | Promise<void>][] = [
     ['disabled at 0', { settings: { idlePrepMinutes: 0 } }, 51, () => {}],
     ['too soon', {}, 49, () => {}],
     ['cache gone anyway', {}, 70, () => {}],
-    ['context below the minimum', {}, 51, (h, id) => setSession(h, id, { contextPercent: 29 })],
     ['background tasks', {}, 51, (h, id) => setSession(h, id, { background: 1 })],
     ['queued input', {}, 51, (h, id) => setSession(h, id, { queued: 1 })],
     ['open question', {}, 51, (h, id) => setSession(h, id, { question: { requestId: 'q' } })],

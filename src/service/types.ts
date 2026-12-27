@@ -398,5 +398,4 @@ export interface HubSettings {
   questionTimeoutSec?: number; // test override only (env HUB_QUESTION_TIMEOUT_SEC): seconds, never above the cap
   autoCompactPct?: number; // context percent that starts an automatic !compact (config.ts default 70, 0 = off)
   idlePrepMinutes?: number; // minutes idle after which a big thread is dumped and compacted while the prompt cache is warm (hub default 50, 0 = off)
-  idlePrepMinContextPct?: number; // only threads at or above this context percent are prepped (hub default 30)
 }

@@ -228,7 +228,6 @@ export function loadSettings(
   const qSec = Number(env.HUB_QUESTION_TIMEOUT_SEC) > 0 ? Math.floor(Number(env.HUB_QUESTION_TIMEOUT_SEC)) : 0; // test override
 
   const idlePrepMinutes = optInt(root, 'idlePrepMinutes', 'idlePrepMinutes', 0, 1440);
-  const idlePrepPct = optInt(root, 'idlePrepMinContextPct', 'idlePrepMinContextPct', 0, 100);
   return {
     board: {
       host: optStr(board, 'host', 'board.host') ?? '127.0.0.1',
@@ -261,7 +260,6 @@ export function loadSettings(
     ...(qSec ? { questionTimeoutSec: qSec } : {}),
     autoCompactPct: optInt(root, 'autoCompactPct', 'autoCompactPct', 0, 100) ?? 70,
     ...(idlePrepMinutes === undefined ? {} : { idlePrepMinutes }),
-    ...(idlePrepPct === undefined ? {} : { idlePrepMinContextPct: idlePrepPct }),
     ...(quotaFile ? { quotaFile } : {}),
   };
 }

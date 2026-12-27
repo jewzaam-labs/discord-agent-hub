@@ -1734,7 +1734,6 @@ export class Hub implements HubApi {
   // quiet thread is therefore dumped and compacted while the cache is warm; the resume message waits for the next message (pendingHandoff).
   private async idlePrep(): Promise<void> {
     const mins = this.settings.idlePrepMinutes ?? 50;
-    const minPct = this.settings.idlePrepMinContextPct ?? 30;
     const now = this.clock.now();
     // a red quota does not stop prep: it is a cached read and saves a cold resume later
     if (!mins || this.store.state.idlePrep === false) return; // a running sequence finishes either way
@@ -1745,7 +1744,7 @@ export class Hub implements HubApi {
       if (idle < mins * 60_000 || idle >= (mins + 10) * 60_000) continue; // too soon, or the cache is gone anyway
       const s = this.mirror.get(meta.id);
       const pct = s?.contextPercent ?? 0;
-      if (!s || threadState(s) !== 'idle' || s.background || s.queued || s.question || pct < minPct) continue;
+      if (!s || threadState(s) !== 'idle' || s.background || s.queued || s.question) continue;
       if (this.quotaHeld(meta)) continue;
       meta.prepped = true; // set first: a failure is not retried before the next activity
       this.store.save();
