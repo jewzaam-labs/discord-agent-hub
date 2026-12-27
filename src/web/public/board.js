@@ -2731,6 +2731,13 @@ function profileMenu() {
 }
 on($('newb'), 'click', newThread);
 on($('findb'), 'click', findThread);
+// the find / new-thread popup closes like the others: a press outside it (and its two buttons), or Escape anywhere
+const closeNewt = () => {
+  $('newt').replaceChildren();
+  delete $('newt').dataset.mode;
+};
+on(document, 'pointerdown', (e) => e.target.closest('#newt, #findb, #newb') || closeNewt());
+on(document, 'keydown', (e) => e.key === 'Escape' && closeNewt());
 on($('unrb'), 'click', () => {
   cfg.unreadOnly = !cfg.unreadOnly;
   saveCfg();
