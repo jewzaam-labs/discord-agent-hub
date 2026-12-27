@@ -5,3 +5,9 @@ export function parseArgs(
 export function stateDir(env?: Record<string, string | undefined>, platform?: string): string;
 export function prKey(url: string): string | null;
 export function register(dir: string, key: string, threadId: string, end: 'notify' | 'silent'): void;
+export function afterGh(r: { status: number | null; stdout?: string | null }): {
+  url?: string;
+  exit: number;
+  registerOwner: boolean;
+  createdDespiteError: boolean;
+};

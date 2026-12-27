@@ -48,6 +48,13 @@ export function register(dir, key, threadId, end) {
   fs.renameSync(`${f}.tmp`, f);
 }
 
+/** gh can exit non-zero after creating the PR (e.g. reviewer request failed): a URL on stdout means the PR exists. */
+export function afterGh({ status, stdout }) {
+  const url = (String(stdout ?? '').match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [])[0];
+  const exit = status === 0 ? 0 : (status ?? 1);
+  return { url, exit, registerOwner: status === 0 || !!url, createdDespiteError: exit !== 0 && !!url };
+}
+
 function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
@@ -62,8 +69,11 @@ function main() {
     timeout: 120_000,
   });
   if (r.stdout) process.stdout.write(r.stdout);
-  if (r.status !== 0) return r.status ?? 1;
-  const url = (r.stdout.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [])[0];
+  const plan = afterGh(r);
+  if (!plan.registerOwner) return plan.exit;
+  if (plan.createdDespiteError)
+    console.error('pr-create: PR was created despite gh error; registering ownership anyway.');
+  const url = plan.url;
   const key = url ? prKey(url) : null;
   const manual = `!pr-owner ${url ?? '<PR url>'} <thread id> ${a.end}`;
   if (!a.thread)
@@ -78,7 +88,7 @@ function main() {
     } catch (e) {
       console.error(`pr-create: registration failed: ${e.message}. Fallback: !pr-owner ${url} ${a.thread} ${a.end}`);
     }
-  return 0;
+  return plan.exit;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseArgs, prKey, register } from '../scripts/pr-create.mjs';
+import { afterGh, parseArgs, prKey, register } from '../scripts/pr-create.mjs';
 import { parse } from '../src/service/commands.ts';
 import { normalizeState } from '../src/service/state.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -32,6 +32,16 @@ test('pr-create args: --end required, thread from flag or HUB_THREAD_ID, gh args
   assert.equal(parseArgs(['--end', 'notify', '--thread', '9', '--'], { HUB_THREAD_ID: '7' }).thread, '9');
   assert.equal(parseArgs(['--end', 'notify', '--'], {}).thread, undefined);
   assert.equal(prKey(`see ${URL5}`), 'o/r#5');
+});
+
+test('pr-create: gh non-zero with a PR url still registers and keeps gh status', () => {
+  const ok = afterGh({ status: 0, stdout: `${URL5}\n` });
+  assert.deepEqual([ok.registerOwner, ok.exit, ok.createdDespiteError, ok.url], [true, 0, false, URL5]);
+  const partial = afterGh({ status: 1, stdout: `${URL5}\n` });
+  assert.deepEqual([partial.registerOwner, partial.exit, partial.createdDespiteError], [true, 1, true]);
+  const failed = afterGh({ status: 1, stdout: '' });
+  assert.deepEqual([failed.registerOwner, failed.exit, failed.createdDespiteError], [false, 1, false]);
+  assert.equal(afterGh({ status: null, stdout: undefined }).exit, 1);
 });
 
 test('registration file overrides the first-mention owner and sets silent; merged is board-only', async (t) => {
