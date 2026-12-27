@@ -117,7 +117,13 @@ const SKIP = ['skipped', 'skipped+ready'];
 /** First match wins. Row numbers are the rule numbers. A dimension not listed is a verified don't-care at that row. */
 export const RULES: Rule[] = [
   {
-    when: { requested: ['0'], changesReq: ['0'], everReq: ['0'], approvedHead: ['0'] },
+    when: {
+      requested: ['0'],
+      changesReq: ['0'],
+      everReq: ['0'],
+      approvedHead: ['0'],
+      label: ['none', 'pending', 'reviewing', 'ready', 'findings', 'error'],
+    },
     out: 'NONE',
     note: 'legit: never asked for the owner, no changes-requested, no approval of his: not his to review',
   },
@@ -134,11 +140,10 @@ export const RULES: Rule[] = [
     out: 'editing|conflict',
     note: 'skipped: no review needed, but a conflict needs the author',
   },
-  { when: { label: SKIP, requested: ['0'] }, out: 'NONE', note: 'legit: skipped, owner not currently asked' },
   {
-    when: { label: SKIP, requested: ['1'] },
+    when: { label: SKIP },
     out: 'ready|automated-review',
-    note: 'skipped counts as soon as the label is there: no review, running status, check or failure is looked at',
+    note: 'skipped counts as soon as the label is there, requested or not (the hub searches for it): no review, running status, check or failure is looked at',
   },
   {
     when: { autoOwner: ['0'], autoLabel: ['0'], label: ['none'], requested: ['1'] },
@@ -285,12 +290,12 @@ export function renderLabelTable(): string {
 }
 
 export const ORDER_TEXT = [
-  'Not requested of the owner (now or ever), no changes-requested by him, no approval of his: **NONE** (not his PR).',
+  'Not requested of the owner (now or ever), no changes-requested by him, no approval of his, not skipped: **NONE** (not his PR).',
   '`review-dismissed` label: dismissed.',
   'Owner requested changes and was not re-requested: editing / changes requested.',
   'Draft: editing / draft.',
   'Owner approved (GitHub says APPROVED, his approval not dismissed; any commit): approved.',
-  '`automated-review/skipped` label (alone or with `ready`; with any other state label it is the several-labels case, ignored): merge conflict: editing / conflict; owner requested: ready / automated-review; else **NONE**. No review is looked at.',
+  '`automated-review/skipped` label (alone or with `ready`; with any other state label it is the several-labels case, ignored): merge conflict: editing / conflict; ready / automated-review whether or not the owner is requested. No review is looked at.',
   'Not covered by the automatic review (owner not in `autoReviewOwners`, no `automated-review` label, no state label): manual (no auto review) if requested, else **NONE**.',
   'Agent review at the head and a merge conflict: editing / conflict.',
   'Running status fresh (no review at head) or the check run in progress: reviewing / running.',
