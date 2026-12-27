@@ -1,4 +1,7 @@
 import { recordingLogger } from '../testkit/recording-logger.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1433,4 +1436,117 @@ test('trustedSources: the Source repo owner list is separate; unlisted owners ar
     ['jewzaam-labs/x'],
   );
   assert.deepEqual(trustedSources(p, ['ci[bot]'], []), []);
+});
+
+// ---------- partial polls never shrink the list; restart serves the saved list; poll logging ----------
+test('ghFetch: a later page failing keeps the earlier list of that kind and says so', async () => {
+  const prs = [gql({ number: 7 }), gql({ number: 8 })];
+  const cache = newPrCache();
+  const ok = fakeGh(() => prs);
+  await ghFetch({ ...U, cache, run: ok.run, ...fast, now: () => NOW });
+  // the authored search now answers page 1 (only PR 8, more to come) and then fails on page 2
+  let authored = 0;
+  const inner = fakeGh(() => prs);
+  const run: Run = async (c, args) => {
+    const q = args.at(-1) ?? '';
+    if (!q.includes('author:')) return inner.run(c, args, {} as never);
+    if (authored++ === 0) {
+      const r = await inner.run(c, args, {} as never);
+      const d = JSON.parse(r.stdout);
+      d.data.s.nodes = d.data.s.nodes.filter((n: { number: number }) => n.number === 8);
+      d.data.s.pageInfo = { hasNextPage: true, endCursor: 'abc' };
+      return { ...r, stdout: JSON.stringify(d) };
+    }
+    return { code: 1, stdout: '', stderr: 'gh: HTTP 400', timedOut: false };
+  };
+  const sink: unknown[][] = [];
+  const out = await ghFetch({ ...U, cache, run, ...fast, now: () => NOW + MIN, log: recordingLogger(sink) });
+  assert.deepEqual(out.map((p) => p.number).sort(), [7, 8]);
+  assert.deepEqual(out.stats?.kept, ['authored']);
+  assert.match(String(sink[0]?.[1]), /authored search failed on page 2 .*kept 1 earlier PR\(s\), 1 refreshed/);
+});
+
+const card = (n: number) => ({ ...pr({ number: n }), reviewRequestedFrom: ['jewzaam'] });
+const feedOf = (fetch: () => Promise<RawPr[]>, extra: object = {}) =>
+  new PrFeed({ ...O, fetch, now: () => NOW, ...extra });
+
+test('PrFeed: a partial poll keeps the cards of the part that failed, marked stale', async () => {
+  let res: RawPr[] = [card(1), card(2), card(3)];
+  const f = feedOf(async () => res);
+  await f.poll();
+  assert.equal(f.cards().length, 3);
+  res = Object.assign([card(1)], { errors: ['authored search: gh failed: HTTP 502'] });
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => [c.number, !!c.stale]),
+    [
+      [1, false],
+      [2, true],
+      [3, true],
+    ],
+  );
+  // a complete poll drops what is really gone
+  res = [card(1)];
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => c.number),
+    [1],
+  );
+  // a PR whose detail is not read yet keeps its card without any error
+  res = Object.assign([card(1)], { missing: ['jewzaam-labs/hub#2'] });
+  await f.poll();
+  assert.deepEqual(
+    f.cards().map((c) => c.number),
+    [1],
+  ); // 2 was not in the list: nothing to keep
+});
+
+test('PrFeed: the saved list is served (stale) after a restart until the first poll succeeds', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'prs-'));
+  const cardsFile = path.join(dir, 'pr-cards.json');
+  const a = feedOf(async () => [card(1), card(2)], { cardsFile });
+  await a.poll();
+  assert.equal(
+    a.cards().every((c) => !c.stale),
+    true,
+  );
+  const b = feedOf(async () => [card(1)], { cardsFile });
+  assert.deepEqual(
+    b.cards().map((c) => [c.number, c.stale]),
+    [
+      [1, true],
+      [2, true],
+    ],
+  );
+  assert.equal(b.updatedAt, null);
+  assert.equal(b.asOf, NOW);
+  // the first poll fails: the saved list stays; a missing detail keeps its card too
+  const c = feedOf(async () => Object.assign([], { missing: ['jewzaam-labs/hub#2'] }) as RawPr[], { cardsFile });
+  await c.poll();
+  assert.deepEqual(
+    c.cards().map((x) => x.number),
+    [2],
+  );
+  const d = feedOf(async () => Promise.reject(new Error('boom')), { cardsFile });
+  await d.poll();
+  assert.equal(d.cards().length, 2);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('PrFeed: one INFO line per poll when the counts change, none when unchanged, a warning on failure', async () => {
+  const sink: unknown[][] = [];
+  const log = recordingLogger(sink);
+  let res: RawPr[] = Object.assign([card(1), card(2)], { stats: { kinds: { authored: 2 }, pages: 1, kept: [] } });
+  const f = feedOf(async () => res, { log });
+  await f.poll();
+  await f.poll();
+  assert.equal(sink.length, 1);
+  assert.match(String(sink[0]?.[1]), /poll: 2 cards \(ready 2\); searched authored 2; 1 page\(s\), 0 ms/);
+  res = Object.assign([card(1)], { stats: { kinds: { authored: 1 }, pages: 1, kept: [] } });
+  await f.poll();
+  assert.equal(sink.length, 2);
+  res = Object.assign([card(1)], { errors: ['authored search: x'] });
+  await f.poll();
+  assert.equal(sink.length, 3);
+  assert.match(String(sink[2]?.[1]), /failed 1x in a row/);
 });

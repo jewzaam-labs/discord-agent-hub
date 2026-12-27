@@ -148,6 +148,7 @@ export interface PrCard {
   queued?: boolean; // queued to merge (merge queue or auto-merge): the board adds a 'queued' label
   detail: string; // second line ('updated 6m', 'sha 5e3c217', 'sent back 22m ago')
   updatedAt: number;
+  stale?: boolean; // carried over from an earlier poll or a restart: the last refresh of this PR failed or has not happened yet
   threadId?: string; // the open thread whose session opened the PR (from the PR url in its final reply)
   threadName?: string;
 }

@@ -5,6 +5,7 @@ import { run as realRun } from './review.ts';
 import { healthNotices, prUrl, reviewLink } from './health.ts';
 import type { HealthNotice } from './health.ts';
 import type { Run } from './review.ts';
+import { readJson, writeJsonAtomic } from '../util/store.ts';
 
 export interface RawPr {
   repo: string; // owner/name
@@ -276,7 +277,13 @@ export class PrFeed {
     /** Every poll's PRs (bump PRs carry `sources`). */
     onPrs?: (prs: RawPr[]) => void;
     log?: Pick<Logger, 'info' | 'warn'>;
+    /** The last good card list is kept here (a file in the state dir) and served, marked stale, until the first poll of this run succeeds. */
+    cardsFile?: string;
   };
+  /** When the persisted cards were last refreshed (ms); null = never. Not `updatedAt`: that stays null until a poll of this run succeeded. */
+  asOf: number | null = null;
+  private lastCounts = '';
+  private lastStats: PrFetchResult['stats'];
   private list: PrCard[] = [];
   private findingsList: { key: string; url: string; sha: string; mine: boolean; review?: string }[] = [];
   private healthList: HealthNotice[] = [];
@@ -288,6 +295,11 @@ export class PrFeed {
   constructor(o: PrFeed['o']) {
     this.o = o;
     this.seen = new Set(o.announced ?? []);
+    const f = o.cardsFile ? readJson<{ asOf?: number; cards?: PrCard[] }>(o.cardsFile) : undefined;
+    if (f && Array.isArray(f.cards)) {
+      this.list = f.cards.filter((c) => c && typeof c.key === 'string').map((c) => ({ ...c, stale: true }));
+      this.asOf = typeof f.asOf === 'number' ? f.asOf : null;
+    }
   }
 
   /** `scheduled`: the timer's poll, which waits out the failure backoff; any other caller (an action, a refresh) polls now. */
@@ -326,6 +338,7 @@ export class PrFeed {
 
   private async pollOnce(): Promise<void> {
     const before = JSON.stringify([this.list, this.lastError, this.failures, this.nextTryAt]);
+    const t0 = (this.o.now ?? Date.now)();
     try {
       const prs = await this.o.fetch();
       try {
@@ -401,6 +414,13 @@ export class PrFeed {
       }
       this.conflictLogged = conflicting; // logged once per PR while it stays conflicting
       await this.detectMerged(prs);
+      // A partial poll never shrinks the list: a part that failed keeps its previous cards (marked stale), and so does a PR whose detail is not read yet.
+      const part = prs as PrFetchResult;
+      this.lastStats = part.stats;
+      const have = new Set(cards.map((c) => c.key));
+      const missing = new Set(part.missing ?? []);
+      for (const c of this.list)
+        if (!have.has(c.key) && (part.errors?.length || missing.has(c.key))) cards.push({ ...c, stale: true });
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
       this.findingsList = findings;
@@ -410,10 +430,18 @@ export class PrFeed {
       if (truncated && !this.incomplete)
         this.o.log?.warn('pr feed', { detail: `search hit the ${MAX_PAGES}-page bound: the PR list is incomplete` });
       this.incomplete = truncated;
-      const part = prs as RawPr[] & { errors?: string[]; retryAfterMs?: number };
       if (part.errors?.length) this.failed(part.errors.join('; '), part.retryAfterMs);
       else {
-        this.updatedAt = (this.o.now ?? Date.now)();
+        this.updatedAt = this.asOf = (this.o.now ?? Date.now)();
+        if (this.o.cardsFile && !missing.size)
+          try {
+            writeJsonAtomic(this.o.cardsFile, { asOf: this.asOf, cards: this.list });
+          } catch (e) {
+            this.o.log?.warn('pr feed', {
+              detail: `could not save the PR cards: ${String((e as Error)?.message ?? e)}`,
+            });
+          }
+        this.logPoll(t0);
         if (this.failures) this.o.log?.info('pr feed', { detail: `recovered after ${this.failures} failed poll(s)` });
         this.lastError = null;
         this.failures = 0;
@@ -423,6 +451,26 @@ export class PrFeed {
       this.failed(String((e as Error).message ?? e), (e as { retryAfterMs?: number }).retryAfterMs);
     }
     if (JSON.stringify([this.list, this.lastError, this.failures, this.nextTryAt]) !== before) this.o.onChange?.();
+  }
+
+  /** One INFO line per poll when the counts changed (per kind, per state); a failed poll is warned about in `failed` and in ghFetch (what failed, what was kept). */
+  private logPoll(t0: number): void {
+    if (!this.lastStats) return; // a fetch without stats (not ghFetch) has no kinds to report
+    const st = new Map<string, number>();
+    for (const c of this.list) st.set(c.state, (st.get(c.state) ?? 0) + 1);
+    const k = this.lastStats?.kinds;
+    const counts = `${this.list.length} cards (${[...st].map(([s, n]) => `${s} ${n}`).join(', ') || 'none'}); searched ${
+      k
+        ? Object.entries(k)
+            .map(([s, n]) => `${s} ${n}`)
+            .join(', ')
+        : 'n/a'
+    }`;
+    if (counts === this.lastCounts) return;
+    this.lastCounts = counts;
+    this.o.log?.info('pr feed', {
+      detail: `poll: ${counts}; ${this.lastStats?.pages ?? 0} page(s), ${(this.o.now ?? Date.now)() - t0} ms`,
+    });
   }
 
   private failed(why: string, retryAfterMs?: number): void {
@@ -755,6 +803,10 @@ export type PrFetchResult = RawPr[] & {
   retryAfterMs?: number;
   backlog?: boolean;
   truncated?: boolean;
+  /** Open PRs whose detail was never read (not in the list yet): the feed keeps their previous cards. */
+  missing?: string[];
+  /** Per search kind: PRs listed; pages fetched this poll; kinds whose list was only partly refreshed (the previous entries were kept). */
+  stats?: { kinds: Record<string, number>; pages: number; kept: string[] };
 };
 // `backlog`: more PRs changed than one poll reads; not a failure, the next regular poll continues.
 // `truncated`: a search hit MAX_PAGES, the list is incomplete; not a failure either, the feed logs it and `!prs` says so.
@@ -849,16 +901,21 @@ export async function ghFetch(
     ['authored', `author:${o.agentUser}`],
   ];
   let failedSearches = 0;
+  let pages = 0;
+  const kept: string[] = [];
+  const gid = (g: GqlPr) => g.id ?? `${g.repository.nameWithOwner}#${g.number}`;
   for (const [kind, q] of kinds) {
     const found: GqlPr[] = [];
     let hitBound = false;
+    let page = 0;
     try {
       let after = '';
-      for (let page = 0; ; page++) {
+      for (; ; page++) {
         const data = await ghGraphql(
           `query { s: search(query: "is:pr is:open archived:false ${users} ${q} sort:updated-desc", type: ISSUE, first: ${PAGE}${after}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${LIST_FIELDS} } } } }`,
           o,
         );
+        pages++;
         found.push(...((data.s?.nodes ?? []) as (GqlPr | null)[]).filter((g): g is GqlPr => !!g?.number));
         const pi = data.s?.pageInfo as { hasNextPage?: boolean; endCursor?: string } | undefined;
         if (!pi?.hasNextPage || !pi.endCursor || !NODE_ID.test(pi.endCursor)) break;
@@ -873,6 +930,14 @@ export async function ghFetch(
     } catch (e) {
       failedSearches++;
       fail(`${kind} search`, e);
+      // A failed page never shrinks the list: what this poll read is fresher, the rest of the previous list stays (a PR that is really gone drops out at the next complete poll).
+      const have = new Set(found.map(gid));
+      const old = (cache.searches.get(kind) ?? []).filter((g) => !have.has(gid(g)));
+      if (old.length || found.length) cache.searches.set(kind, [...found, ...old]);
+      kept.push(kind);
+      o.log?.warn('pr feed', {
+        detail: `${kind} search failed on page ${page + 1} (${String((e as Error)?.message ?? e).slice(0, 120)}): kept ${old.length} earlier PR(s), ${found.length} refreshed`,
+      });
     }
   }
   if (failedSearches === kinds.length) {
@@ -971,9 +1036,13 @@ export async function ghFetch(
   // merged / closed PRs drop out of the caches at once
   for (const m of [cache.details, cache.merge]) for (const id of m.keys()) if (!open.has(id)) m.delete(id);
   const out: PrFetchResult = [];
+  const missing: string[] = [];
   for (const [id, g] of open) {
     const d = cache.details.get(id);
-    if (!d) continue; // never read yet (its detail failed): shown from the next poll that gets it
+    if (!d) {
+      missing.push(`${g.repository.nameWithOwner}#${g.number}`); // never read yet (its detail failed or waits): its previous card is kept
+      continue;
+    }
     const mg = cache.merge.get(id);
     const mq = cache.mergeQueues.get(`${g.repository.nameWithOwner} ${g.baseRefName}`);
     out.push(
@@ -1022,6 +1091,12 @@ export async function ghFetch(
     }
   if (errors.length) out.errors = errors;
   if (backlog) out.backlog = true;
+  if (missing.length) out.missing = missing;
+  out.stats = {
+    kinds: Object.fromEntries(kinds.map(([k]) => [k, cache.searches.get(k)?.length ?? 0])),
+    pages,
+    kept,
+  };
   if ([...cache.truncated.values()].some(Boolean)) out.truncated = true;
   if (retryAfterMs) out.retryAfterMs = retryAfterMs;
   return out;

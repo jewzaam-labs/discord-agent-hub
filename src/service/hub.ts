@@ -1666,7 +1666,7 @@ export class Hub implements HubApi {
       sessions,
       schedules: this.schedules.all(),
       todos: this.todos.recent(),
-      prsUpdatedAt: this.prFeed?.updatedAt ?? null,
+      prsUpdatedAt: this.prFeed?.updatedAt ?? this.prFeed?.asOf ?? null, // the persisted list's time until the first poll of this run
       prsError: this.prFeed?.lastError ?? null,
       prsFailures: this.prFeed?.failures ?? 0,
       prsFailingSince: this.prFeed?.failingSince ?? null,
