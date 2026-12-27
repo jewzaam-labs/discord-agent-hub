@@ -35,6 +35,8 @@ export interface RawPr {
   // The k3s orchestrator's state label (`automated-review/<state>`, docs/operations.md); absent = none, or several (then reviewLabelConflict).
   reviewLabel?: ReviewLabel;
   reviewLabelConflict?: boolean;
+  // `automated-review/skipped` (alone, or with `ready`): no automated review is needed; counts as soon as the label is there, not bound to a head.
+  reviewSkipped?: boolean;
   // When the automatic review started, from the pending commit status `automated-review/running` that the orchestrator sets on the
   // head commit while it works. Absent = no review running.
   reviewRunningSince?: string;
@@ -69,6 +71,7 @@ export function parseSources(body: string | undefined): NonNullable<RawPr['sourc
 
 export type ReviewLabel = 'pending' | 'reviewing' | 'ready' | 'findings' | 'error';
 const REVIEW_LABELS: ReviewLabel[] = ['pending', 'reviewing', 'ready', 'findings', 'error'];
+export const SKIPPED_LABEL = 'automated-review/skipped';
 export const REVIEW_LABEL_PREFIX = 'automated-review/';
 export const ERROR_LABEL = `${REVIEW_LABEL_PREFIX}error`;
 
@@ -167,6 +170,12 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // else it is for the owner to look at.
   const repoOwner = p.repo.split('/')[0] ?? '';
   const covered = (o.autoReviewOwners ?? DEFAULT_AUTO_REVIEW_OWNERS).some((x) => same(x, repoOwner));
+  // Skipped (owner 2026-12-27): no automated review is needed, so the PR is the owner's to look at as soon as the label is there (setup-k3s image bumps).
+  if (p.reviewSkipped) {
+    if (p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY')
+      return { state: 'editing', tag: 'conflict', tone: 'y', detail: `updated ${ago(now - updated)}` };
+    return requested ? { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` } : null;
+  }
   if (!(covered || p.labels?.includes(AUTO_LABEL) || p.reviewLabel))
     return requested
       ? { state: 'dismissed', tag: 'no auto review', tone: 'r', detail: `updated ${ago(now - updated)}` }
@@ -686,6 +695,10 @@ export function toRawPr(g: GqlPr): RawPr {
   const sources = parseSources(g.body);
   const labels = (g.labels?.nodes ?? []).flatMap((n) => (n ? [n.name] : []));
   const stateLabels = REVIEW_LABELS.filter((l) => labels.includes(REVIEW_LABEL_PREFIX + l));
+  // skipped alone, or with `ready`, is skipped; with any other state label it is the several-labels case
+  const skipped = labels.includes(SKIPPED_LABEL);
+  const effSkipped = skipped && stateLabels.every((l) => l === 'ready');
+  const conflict = skipped ? !effSkipped : stateLabels.length > 1;
   return {
     repo: g.repository.nameWithOwner,
     number: g.number,
@@ -708,8 +721,9 @@ export function toRawPr(g: GqlPr): RawPr {
     ...(errorAtHead ? { reviewErrorAtHead: true } : {}),
     ...(errorWhy ? { reviewErrorWhy: errorWhy } : {}),
     labels,
-    ...(stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
-    ...(stateLabels.length > 1 ? { reviewLabelConflict: true } : {}),
+    ...(!skipped && stateLabels.length === 1 ? { reviewLabel: stateLabels[0] } : {}),
+    ...(conflict ? { reviewLabelConflict: true } : {}),
+    ...(effSkipped ? { reviewSkipped: true } : {}),
     changesRequestedBy,
     changesRequests,
     everRequestedFrom: (g.timelineItems?.nodes ?? []).flatMap((n) =>
