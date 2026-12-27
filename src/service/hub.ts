@@ -37,7 +37,7 @@ import { DISMISS_LABEL, trustedSources, type PrFeed, type RawPr } from './prs.ts
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
-import { quotaBar, quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
+import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
@@ -1614,24 +1614,13 @@ export class Hub implements HubApi {
   // quiet thread is therefore dumped and compacted while the cache is warm; the resume message waits for the next message (pendingHandoff).
   private async idlePrep(): Promise<void> {
     const mins = this.settings.idlePrepMinutes ?? 50;
-    if (!mins || this.store.state.idlePrep === false) return; // a running sequence finishes either way
     const minPct = this.settings.idlePrepMinContextPct ?? 30;
     const now = this.clock.now();
-    let q: Quota | null = null;
-    try {
-      q = this.quotaFn();
-    } catch {
-      // unknown quota counts as green, like quotaGateHeld
-    }
-    const w = q ? (q.fiveHour ?? q) : null;
-    if (w && quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now).over) return;
+    // a red quota does not stop prep: it is a cached read and saves a cold resume later
+    if (!mins || this.store.state.idlePrep === false) return; // a running sequence finishes either way
     for (const meta of Object.values(this.store.state.threads)) {
       if (meta.closed || meta.paused || meta.prepped || this.compacts.has(meta.id)) continue;
-      if (meta.lastTurnEndedAt === undefined) {
-        meta.lastTurnEndedAt = now; // unknown (restart, old record): counts as just ended
-        this.store.save();
-        continue;
-      }
+      if (meta.lastTurnEndedAt === undefined) continue; // no real turn end recorded yet: never prepped
       const idle = now - meta.lastTurnEndedAt;
       if (idle < mins * 60_000 || idle >= (mins + 10) * 60_000) continue; // too soon, or the cache is gone anyway
       const s = this.mirror.get(meta.id);

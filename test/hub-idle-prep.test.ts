@@ -131,7 +131,6 @@ test('idle prep: skip conditions', async (t) => {
     ['open question', {}, 51, (h, id) => setSession(h, id, { question: { requestId: 'q' } })],
     ['running', {}, 51, (h, id) => setSession(h, id, { state: 'running' })],
     ['paused', {}, 51, async (h, id) => void (await h.hub.incoming({ threadId: id, text: '!pause', origin: 'web' }))],
-    ['quota over', { hub: { quota: () => OVER } }, 51, () => {}],
   ];
   for (const [name, o, mins, mut] of cases) {
     const { h, id } = await idle(o, mins);
@@ -150,10 +149,31 @@ test('idle prep: skip conditions', async (t) => {
   await prep(h);
   assert.equal(sent(h), n);
   // the same thread passes when nothing is wrong
-  const ok = await idle({ hub: { quota: () => ({ ...OVER, fiveHour: { ...OVER.fiveHour!, percentLeft: 90 } }) } });
+  const ok = await idle();
   t.after(ok.h.cleanup);
   await prep(ok.h);
   assert.equal(sent(ok.h), 2);
+});
+
+test('idle prep: runs while the 5-hour window is over', async (t) => {
+  const { h } = await idle({ hub: { quota: () => OVER } });
+  t.after(h.cleanup);
+  await prep(h);
+  assert.equal(sent(h), 2);
+});
+
+test('idle prep: a thread without a recorded turn end is never stamped or prepped', async (t) => {
+  const { h, id } = await idle();
+  t.after(h.cleanup);
+  const m = (h.hub as unknown as { store: { state: { threads: Record<string, { lastTurnEndedAt?: number }> } } }).store
+    .state.threads[id]!;
+  delete m.lastTurnEndedAt;
+  const n = sent(h);
+  await prep(h);
+  h.clock.advance(51 * MIN);
+  await prep(h);
+  assert.equal(m.lastTurnEndedAt, undefined);
+  assert.equal(sent(h), n);
 });
 
 test('idle prep: quota-held thread is skipped; the 60 s timer drives it', async (t) => {
@@ -220,7 +240,7 @@ test('prompts: PRs are opened silent through pr-create, triage only when asked',
   assert.doesNotMatch(c, /{(triage|hub|thread)}/);
 });
 
-test('restart: lastTurnEndedAt, prepped, pendingHandoff and lastDumpAt persist; unknown end time counts as just ended', async (t) => {
+test('restart: lastTurnEndedAt, prepped, pendingHandoff and lastDumpAt persist; a missing end time is never stamped', async (t) => {
   const { h, id } = await idle();
   await prep(h);
   await finish(h, id, `HANDOFF: ${HANDOFF}`);
@@ -233,12 +253,12 @@ test('restart: lastTurnEndedAt, prepped, pendingHandoff and lastDumpAt persist; 
   await h2.hub.start();
   const m = meta(h2, id);
   for (const k of ['lastTurnEndedAt', 'prepped', 'pendingHandoff', 'lastDumpAt']) assert.equal(m[k], was[k], k);
-  // a record without the end time: stamped now, not prepped in a burst
+  // a record without the end time: left alone, not prepped
   delete m['lastTurnEndedAt'];
   delete m['prepped'];
   h2.clock.advance(5 * MIN);
   await priv(h2).idlePrep();
-  assert.equal(m['lastTurnEndedAt'], h2.clock.now());
+  assert.equal(m['lastTurnEndedAt'], undefined);
   h2.clock.advance(5 * MIN);
   await priv(h2).idlePrep();
   assert.equal(h2.runner.sent.length, 0);
