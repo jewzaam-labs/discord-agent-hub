@@ -509,6 +509,7 @@ function fakeGh(
           .filter((p) => ids.includes(p.id))
           .map((p) => ({
             id: p.id,
+            body: (p as { body?: string }).body,
             reviews: p.reviews,
             reviewThreads: p.reviewThreads,
             timelineItems: { nodes: [{ requestedReviewer: { login: 'jewzaam' } }] },
@@ -1331,4 +1332,63 @@ test('classifyPr: Manual bucket holds review-dismissed (tag dismissed, restorabl
   const dis = classifyPr(pr({ labels: ['review-dismissed'] }), NOW, O);
   assert.deepEqual([man?.state, man?.tag], ['dismissed', 'no auto review']);
   assert.deepEqual([dis?.state, dis?.tag], ['dismissed', 'dismissed']);
+});
+
+test('ghFetch: bump PR Source lines resolve to source PRs, one REST lookup per commit, malformed lines ignored', async () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const body = [
+    'bump',
+    `Source: o/r@${A}`,
+    `Source: o/r@${B}
+`,
+    `Source: o/r@${'C'.repeat(40)}`,
+    `Source: o/r@${'d'.repeat(39)}`,
+    `  Source: o/r@${'e'.repeat(40)}`,
+    `Source: o/r@${'f'.repeat(40)} extra`,
+  ].join('\n');
+  const gh = fakeGh(() => [gql({ number: 7, body })]);
+  const rest: string[] = [];
+  const run: Run = async (c, args, opt) => {
+    if (args[1]?.startsWith('repos/')) {
+      rest.push(args[1]);
+      return { code: 0, stdout: args[1].includes(A) ? '["o/r#3"]' : '[]', stderr: '', timedOut: false };
+    }
+    return gh.run(c, args, opt);
+  };
+  const cache = newPrCache();
+  const go = (now = NOW) => ghFetch({ ...U, cache, run, ...fast, now: () => now });
+  const out = await go();
+  assert.deepEqual(out[0]!.sources, [
+    { repo: 'o/r', sha: A, prs: ['o/r#3'] },
+    { repo: 'o/r', sha: B, prs: [] },
+  ]);
+  assert.deepEqual(rest, [`repos/o/r/commits/${A}/pulls`, `repos/o/r/commits/${B}/pulls`]);
+  await go(NOW + MIN); // cached: no new lookups
+  assert.equal(rest.length, 2);
+  await go(NOW + 16 * MIN); // an empty answer is asked again after the detail TTL, a hit never
+  assert.deepEqual(rest.slice(2), [`repos/o/r/commits/${B}/pulls`]);
+});
+
+test('ghFetch: source lookups are bounded per poll and a failed one is retried later', async () => {
+  const shas = Array.from({ length: 8 }, (_, i) => String(i).repeat(40));
+  const gh = fakeGh(() => [gql({ number: 7, body: shas.map((s) => `Source: o/r@${s}`).join('\n') })]);
+  let n = 0;
+  let fail = true;
+  const run: Run = async (c, args, opt) => {
+    if (!args[1]?.startsWith('repos/')) return gh.run(c, args, opt);
+    n++;
+    return fail
+      ? { code: 1, stdout: '', stderr: 'HTTP 500', timedOut: false }
+      : { code: 0, stdout: '[]', stderr: '', timedOut: false };
+  };
+  const cache = newPrCache();
+  const out = await ghFetch({ ...U, cache, run, ...fast, now: () => NOW });
+  assert.equal(n, 6);
+  assert.equal(out.errors, undefined, 'a failed lookup is not a poll error');
+  assert.ok(out[0]!.sources!.every((s) => s.prs === undefined));
+  fail = false;
+  const again = await ghFetch({ ...U, cache, run, ...fast, now: () => NOW + MIN });
+  assert.equal(n, 12);
+  assert.equal(again[0]!.sources!.filter((s) => s.prs).length, 6);
 });

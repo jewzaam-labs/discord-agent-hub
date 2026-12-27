@@ -116,6 +116,10 @@ Reading the log (`hub.prs`): a failure is logged at warn as `failed 12x in a row
 
 Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/pr-stale-check.mjs [shotDir]` (throwaway dev hub with a stub feed on port 18481; not part of `make check`): healthy button, two failed polls turn it red with the full tooltip, one success clears it, the phone Owner entry is red with its explanation and the phone top bar is unchanged.
 
+### Bump PRs: the `Source:` line contract
+
+A CI-opened bump PR (for example `bot/bump-<image>` in `setup-k3s`) puts one line per source commit it carries in its body, exactly `Source: <owner>/<repo>@<40-char lowercase hex sha>`, the newest last. The hub reads these lines in tier 2 (the PR body), asks `GET /repos/<o>/<r>/commits/<sha>/pulls` through `gh api` (once per commit, cached; an empty answer is asked again after 15 minutes; at most 6 lookups a poll, a failed one is retried by a later poll and is not a poll error) and gives the bump PR to the thread of the newest line whose source PR is registered in `prOrigin`, with the merge/close notice on (`prEnd` = notify). An explicit registration (`pr-create`, `!pr-owner`, first mention) is never overridden; an inferred owner follows body edits (a newer line moves it). Other lines are ignored; no match leaves the PR in the generic bucket. `prOrigin` entries are never pruned (merged or closed PRs keep theirs), so the notice still finds its thread.
+
 ### Review checkouts
 
 `!review <PR url>` opens no thread and checks nothing out: it adds the GitHub label `automated-review` to the PR (creating the label in the repo first when missing), which opts the PR in to the machine's automatic review (about 10 minutes, once the PR is not a draft). Remove the label to stop. The rest of this section is about repository and `/tree/<branch>` URLs.

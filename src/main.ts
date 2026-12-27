@@ -69,6 +69,7 @@ export function makePrFeed(
   hub: () => {
     onMerged(p: { repo: string; number: number; url: string }): void;
     onClosed(p: { repo: string; number: number; url: string }): void;
+    inferBumpOwners?(prs: RawPr[]): void;
   } | null,
   fetch?: () => Promise<RawPr[]>,
   log: Pick<Logger, 'info' | 'warn'> = nullLogger,
@@ -92,6 +93,7 @@ export function makePrFeed(
     log,
     onMerged: (p) => hub()?.onMerged(p),
     onClosed: (p) => hub()?.onClosed(p),
+    onPrs: (prs) => hub()?.inferBumpOwners?.(prs),
     isMerged: (p) => ghIsMerged(p),
   });
 }
