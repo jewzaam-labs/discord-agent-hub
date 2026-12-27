@@ -51,6 +51,7 @@ export interface PersistedState {
   errorNotified?: string[]; // same for automated-review/error notices
   healthNotified?: string[]; // kind-prefixed keys of the PR health notices already sent (src/service/health.ts); absent = first poll only records
   findingsNotified?: string[]; // 'owner/repo#n@sha' whose automated-review findings were announced; absent = never polled (the first poll only records)
+  interThread?: boolean; // global switch for thread-to-thread messages; absent = on
   fiveHourMissingSince?: number; // ms: first fresh quota read without a 5-hour window; cleared by any read that has one (hub.ts checkFiveHour)
   loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
 }
@@ -157,6 +158,7 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
     }
   if (badFinals) warn(`state: dropped ${badFinals} malformed pending final(s)`);
+  if (raw['interThread'] === false) s.interThread = false;
   if (num(raw['fiveHourMissingSince'])) s.fiveHourMissingSince = raw['fiveHourMissingSince'] as number;
   const lw = raw['loginWarned'];
   if (isObj(lw) && num(lw['expiresAt']) && num(lw['level']))

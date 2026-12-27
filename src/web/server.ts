@@ -552,6 +552,11 @@ data: ${JSON.stringify(e.prefs)}
       }[p]!;
       return send(res, 200, await act.call(hub, url));
     }
+    if (p === '/api/inter-thread') {
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'invalid on');
+      hub.setInterThread(b.on);
+      return send(res, 200, { ok: true });
+    }
     if (p === '/api/prs/refresh') return send(res, 200, await hub.refreshPrs());
     if (p === '/api/answer') {
       const threadId = await requireThread(b.threadId);
