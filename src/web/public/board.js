@@ -1615,8 +1615,9 @@ function paintMsg(m, bulk) {
   }
   msgEls.set(m.id, el);
   grow.observe(el);
-  // follow new messages when already at the bottom, and always for what the owner just sent
-  if (!bulk && (near || m.role === 'user' || m.role === 'voice')) {
+  // follow new messages when already at the bottom, and always for what the owner just sent; an update of a message already shown
+  // (the voice bubble's "N parts received" while recording) never moves a chat scrolled up
+  if (!bulk && (near || (!old && (m.role === 'user' || m.role === 'voice')))) {
     divPin = false;
     box.scrollTop = box.scrollHeight;
   }
