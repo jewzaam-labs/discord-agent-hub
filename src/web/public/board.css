@@ -370,6 +370,16 @@ button:disabled {
   font-size: 12px;
   cursor: pointer;
 }
+.sch.td {
+  align-items: flex-start;
+}
+.sch.td .tx {
+  white-space: normal;
+  overflow-wrap: anywhere; /* the whole todo shows: normal word wrap, long tokens break */
+}
+.sch.td .cb {
+  flex: none;
+}
 .sch.dim .tx {
   color: var(--mut);
 }
@@ -1649,6 +1659,9 @@ button:disabled {
     display: grid;
     place-items: center;
     font-size: 24px;
+  }
+  .pop.sheet .sch.td .tx {
+    padding: 10px 0; /* first line level with the 44px checkbox */
   }
   #main {
     grid-template-columns: minmax(0, 1fr); /* 1fr alone grows to the widest thread name */

@@ -748,11 +748,11 @@ function todoPop(only, label) {
     items,
     (it) => {
       const done = !!it.done;
-      const row = h('div', 'sch' + (done ? ' dim' : ''));
+      const row = h('div', 'sch td' + (done ? ' dim' : ''));
       const cb = h('span', 'cb', done ? '☑' : '☐');
       cb.title = done ? 'Mark not done' : 'Mark done';
       on(cb, 'click', () => act('/api/todo/' + it.id + '/done', { done: !done }));
-      const tx = h('span', 'tx t1' + (done ? ' strk' : ''), it.text);
+      const tx = h('span', 'tx' + (done ? ' strk' : ''), it.text);
       tx.title = it.text;
       row.append(cb, tx);
       return row;
