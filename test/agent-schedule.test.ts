@@ -37,9 +37,10 @@ test('schedule writes an inject file only while the hub runs', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-'));
   try {
     assert.throws(() => send(d, { op: 'schedule-cancel' }), /not running/);
-    assert.throws(() => readSchedules(d), /no schedule list/);
+    assert.throws(() => readSchedules(d, '1'), /not running/);
     fs.mkdirSync(path.join(d, 'inject'));
     fs.writeFileSync(path.join(d, 'inject-ready'), 'x');
+    assert.deepEqual(readSchedules(d, '1'), []);
     send(d, { op: 'schedule-cancel', threadId: '1', id: 2 });
     const [f] = fs.readdirSync(path.join(d, 'inject'));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(d, 'inject', f!), 'utf8')), {
@@ -68,11 +69,18 @@ const setup = async (t: { after(f: () => unknown): void }) => {
     await h.settle();
   };
   const to = (id: string) => h.runner.sent.filter((s) => s.key === id).map((s) => s.text);
-  const file = () => JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'schedules.json'), 'utf8'));
-  return { h, a, b, put, poll, to, file };
+  const fileOf = (t: string) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'schedules', `${t}.json`), 'utf8'));
+    } catch {
+      return [];
+    }
+  };
+  const file = () => [...fileOf(a), ...fileOf(b)];
+  return { h, a, b, put, poll, to, file, fileOf };
 };
 
-test('add: own thread only, silent success, schedules.json, fires as a thread-scheduled message', async (t) => {
+test('add: own thread only, silent success, per-thread schedules file, fires as a thread-scheduled message', async (t) => {
   const { h, a, b, put, poll, to, file } = await setup(t);
   const sent0 = to(a).length;
   put({ threadId: a, due: h.clock.now() + 10 * 60_000, text: 'check the build' });
@@ -157,4 +165,33 @@ test('a paused thread holds the fired item; it survives a restart', async (t) =>
   );
   const peek = await h2.hub.incoming({ threadId: a, text: '!peek', origin: 'discord' });
   assert.ok(peek.kind === 'text' && /scheduled by this thread at .*id \d+\] later/.test(peek.text));
+});
+
+test('files are per thread: no owner reminders, no other thread, deleted when empty or closed', async (t) => {
+  const { h, a, b, put, poll, fileOf } = await setup(t);
+  const dir = path.join(h.settings.stateDir, 'schedules');
+  await h.hub.incoming({ threadId: a, text: '!remind 1h secret reminder', origin: 'web' });
+  put({ threadId: a, due: h.clock.now() + 3_600_000, text: 'alpha item' });
+  put({ threadId: b, due: h.clock.now() + 3_600_000, text: 'beta item' });
+  await poll();
+  assert.deepEqual(
+    fileOf(a).map((i: { text: string }) => i.text),
+    ['alpha item'],
+  );
+  assert.deepEqual(
+    fileOf(b).map((i: { text: string }) => i.text),
+    ['beta item'],
+  );
+  assert.ok(!fs.existsSync(path.join(h.settings.stateDir, 'schedules.json')));
+  const id = fileOf(b)[0].id;
+  fs.writeFileSync(
+    path.join(h.settings.stateDir, 'inject', 'c.json'),
+    JSON.stringify({ op: 'schedule-cancel', threadId: b, id }),
+  );
+  await poll();
+  assert.ok(!fs.existsSync(path.join(dir, `${b}.json`)), 'empty thread: no file');
+  assert.ok(fs.existsSync(path.join(dir, `${a}.json`)));
+  await h.hub.incoming({ threadId: a, text: '!close', origin: 'web' });
+  await h.settle();
+  assert.ok(!fs.existsSync(path.join(dir, `${a}.json`)), 'closed thread: no file');
 });

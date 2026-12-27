@@ -385,7 +385,8 @@ export class Hub implements HubApi {
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
   private peerTurn = new Set<string>(); // threads whose running turn a thread message started and who are not its spokesperson: the final is not posted
-  private schedulesFile = ''; // last content written to <stateDir>/schedules.json
+  private scheduleFiles = new Map<string, string>(); // thread id -> content last written to <stateDir>/schedules/<id>.json
+  private schedulesInit = false;
   private threadsFile = ''; // last content written to <stateDir>/threads.json
   private injectFails = new Map<string, number>(); // inject file name -> failed deliveries so far (kept for a retry)
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -840,22 +841,47 @@ export class Hub implements HubApi {
     });
   }
 
-  // <stateDir>/schedules.json: open items for scripts/schedule.mjs list; rewritten only on change.
-  private writeScheduleFile(): void {
-    const list = this.schedules.open().map((i) => ({
-      id: i.id,
-      threadId: i.threadId,
-      at: new Date(i.due).toISOString(),
-      origin: i.origin === 'agent' ? 'agent' : 'owner',
-      text: i.text.slice(0, 120),
-    }));
-    const s = JSON.stringify(list);
-    if (s === this.schedulesFile) return;
+  // <stateDir>/schedules/<threadId>.json: that thread's open session items (no owner reminders, no other thread's items) for
+  // scripts/schedule.mjs list. Rewritten only on change; a thread with no items (or a closed one) has no file.
+  private writeScheduleFiles(): void {
+    const dir = path.join(this.settings.stateDir, 'schedules');
+    const per = new Map<string, string>();
+    const ok = /^[A-Za-z0-9_-]{1,64}$/;
+    for (const t of new Set(this.schedules.open().map((i) => i.threadId))) {
+      if (!ok.test(t) || (t !== 'main' && !this.live(t))) continue;
+      const list = this.schedules
+        .open(t)
+        .filter((i) => i.kind === 'session')
+        .map((i) => ({
+          id: i.id,
+          threadId: t,
+          at: new Date(i.due).toISOString(),
+          origin: i.origin === 'agent' ? 'agent' : 'owner',
+          text: i.text.slice(0, 120),
+        }));
+      if (list.length) per.set(t, JSON.stringify(list));
+    }
     try {
-      writeJsonAtomic(path.join(this.settings.stateDir, 'schedules.json'), list);
-      this.schedulesFile = s;
+      if (!this.schedulesInit) {
+        // first run: drop the old shared file and files left by an earlier run
+        this.schedulesInit = true;
+        fs.rmSync(path.join(this.settings.stateDir, 'schedules.json'), { force: true });
+        for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+          if (n.endsWith('.json') && !per.has(n.slice(0, -5))) fs.rmSync(path.join(dir, n), { force: true });
+      }
+      for (const t of [...this.scheduleFiles.keys()])
+        if (!per.has(t)) {
+          fs.rmSync(path.join(dir, `${t}.json`), { force: true });
+          this.scheduleFiles.delete(t);
+        }
+      for (const [t, js] of per)
+        if (this.scheduleFiles.get(t) !== js) {
+          fs.mkdirSync(dir, { recursive: true });
+          writeJsonAtomic(path.join(dir, `${t}.json`), JSON.parse(js));
+          this.scheduleFiles.set(t, js);
+        }
     } catch (e) {
-      this.logOnce('schedules.json', full(e));
+      this.logOnce('schedules files', full(e));
     }
   }
 
@@ -2041,7 +2067,7 @@ export class Hub implements HubApi {
     queueMicrotask(() => {
       this.publishQueued = false;
       this.writeThreadDirectory();
-      this.writeScheduleFile();
+      this.writeScheduleFiles();
       if (this.subs.size) this.emit({ type: 'state', state: this.snapshot() });
     });
   }
