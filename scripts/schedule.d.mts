@@ -9,5 +9,6 @@ export function parseArgs(
 ): { error?: string; cmd?: string; thread?: string; id?: number; due?: number; text?: string };
 export function readSchedules(
   dir: string,
+  thread: string,
 ): { id: number; threadId: string; at: string; origin: 'owner' | 'agent'; text: string }[];
 export function send(dir: string, msg: Record<string, unknown>): void;

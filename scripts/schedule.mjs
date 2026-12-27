@@ -50,14 +50,16 @@ export function parseArgs(argv, env = process.env, now = Date.now()) {
   return { cmd, thread, due: w.due, text: w.text };
 }
 
-export function readSchedules(dir) {
+/** This thread's pending items from <stateDir>/schedules/<thread>.json (the hub writes only that thread's; no file = none). */
+export function readSchedules(dir, thread) {
+  if (!fs.existsSync(path.join(dir, 'inject-ready'))) throw new Error(`hub not running (no ${dir}/inject-ready)`);
   try {
-    const v = JSON.parse(fs.readFileSync(path.join(dir, 'schedules.json'), 'utf8'));
-    if (Array.isArray(v)) return v;
-  } catch {
-    /* handled below */
+    const v = JSON.parse(fs.readFileSync(path.join(dir, 'schedules', `${thread}.json`), 'utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
   }
-  throw new Error(`no schedule list (${path.join(dir, 'schedules.json')}): is the hub running?`);
 }
 
 /** Writes the inject file; throws with the reason when the hub is not taking files. */
@@ -79,13 +81,13 @@ function main() {
   try {
     const dir = stateDir();
     if (a.cmd === 'list') {
-      const mine = readSchedules(dir).filter((i) => i.threadId === a.thread);
+      const mine = readSchedules(dir, a.thread);
       if (!mine.length) console.log('nothing scheduled for this thread');
       for (const i of mine) console.log(`#${i.id}\t${i.at}\t${i.origin === 'agent' ? 'yours' : 'owner'}\t${i.text}`);
       return 0;
     }
     if (a.cmd === 'cancel') {
-      const it = readSchedules(dir).find((i) => i.id === a.id && i.threadId === a.thread);
+      const it = readSchedules(dir, a.thread).find((i) => i.id === a.id);
       if (!it) {
         console.error(`schedule: no pending item #${a.id} in this thread`);
         return 1;
@@ -98,7 +100,7 @@ function main() {
       console.log(`cancel #${a.id} queued; the hub applies it within about 30 s.`);
       return 0;
     }
-    const mine = readSchedules(dir).filter((i) => i.threadId === a.thread && i.origin === 'agent');
+    const mine = readSchedules(dir, a.thread).filter((i) => i.origin === 'agent');
     if (mine.length >= MAX_PENDING) {
       console.error(`schedule: ${MAX_PENDING} items are already pending for this thread; cancel one first`);
       return 1;
