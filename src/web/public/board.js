@@ -1071,8 +1071,8 @@ function sessionRow(s, byThread) {
   const r = h('div', 's ' + shown + (sel === s.id ? ' sel' : ''));
   const body = h('div', 'minw0 sp');
   const m = h('div', 'm');
-  const ml = paintModel(tag(modelLine(s.model, s.contextPercent)), s.model);
-  ml.title = 'Model and context use';
+  const ml = paintModel(tag(modelLine(s.model, s.prepped ? null : s.contextPercent)), s.model);
+  ml.title = s.prepped ? 'Compacted while idle, waiting for the next message' : 'Model and context use';
   m.append(ml);
   if (s.paused || s.quotaHeld) m.append(tag('⏸ ' + (s.held || '')));
   if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
@@ -1433,7 +1433,8 @@ function renderTitle() {
   if (!ui) return;
   const s = session(sel);
   ui.title.textContent = threadName(sel);
-  ui.model.textContent = s ? modelLine(s.model, s.contextPercent) : '';
+  ui.model.textContent = s ? modelLine(s.model, s.prepped ? null : s.contextPercent) : '';
+  ui.model.title = s && s.prepped ? 'Compacted while idle, waiting for the next message' : '';
   ui.model.style.color = (s && modelColor(cfg, s.model)) || '';
   ui.stop.classList.toggle('invis', !(s && s.state === 'running'));
   for (const b of [ui.pause, ui.compact, ui.close]) b.classList.toggle('hidden', !s);

@@ -37,7 +37,7 @@ import { DISMISS_LABEL, trustedSources, type PrFeed, type RawPr } from './prs.ts
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Schedules } from './schedules.ts';
-import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
+import { quotaBar, quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
 import { HubStore, realClock, stripIcons } from './state.ts';
@@ -157,14 +157,14 @@ const STATE_RETENTION_MS = 30 * 24 * 3600_000; // closed thread records, unused 
 export const DUMP_STEPS = `1. Run the dump skill.
 2. Record non-obvious facts, decisions and gotchas in the shared memory repo: {memory} add "<title>" "<body>" -Kind <fact|decision|gotcha|preference>, then run {memory} sync (commits all notes and pushes them to the memory remote; report if it says FAILED).
 3. Update .agent/NEXT.md and STATUS.md of every project you touched so a fresh session can resume.
-4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (use the commit skill), push to your fork remote, and open a PR against the upstream default branch with: gh pr create{reviewer}. If the reviewer request is refused, say so. Never push to the upstream origin.`;
+4. If knowledgebase or standards ({source}/knowledgebase, {source}/standards) gained changes: check {registry} list, commit on branch claude/dump-<thread-topic>-<yyyymmdd> (use the commit skill), push to your fork remote, and open a PR against the upstream default branch. Run it as: node {hub}/scripts/pr-create.mjs --end silent --thread {thread} -- <the arguments of gh pr create{reviewer}> (the script runs gh pr create itself and registers the PR as silent: its merge or close is not sent back to this session). If the reviewer request is refused, say so. Never push to the upstream origin.`;
 export const DUMP_PROMPT = `The owner sent !dump: persist all context from this thread now so it can be closed. Act, do not ask. Steps:
 ${DUMP_STEPS}
 5. Reply in at most 3 lines: "Persisted: <what> | PRs: <urls or none>". Nothing to persist = say so.`;
 // !compact step 1 (ported from the router's compact.js): the full dump plus a handoff note.
 export const COMPACT_PROMPT = `The context of this conversation is about to be compacted. Do two things, in order, acting without asking.
 PART 1 - persist this thread (the owner sent !dump):
-${DUMP_STEPS}
+{triage}${DUMP_STEPS}
 PART 2 - write a HANDOFF NOTE so that a fresh context can continue without this conversation.
 File: {handoffDir}/{date}-<short-slug>.md (slug from the card number or the topic of this thread). Max 90 lines, markdown, links for every PR, commit and issue.
 Content: what exists and works; the decisions and standing rules the user set (one line each); the current state and what is running right now (verify, do not guess); open items and the next steps in order; traps learned; the card numbers involved; where each thing lives.
@@ -181,7 +181,10 @@ type PromptSettings = {
   sourceRoot?: string;
   githubUser?: string;
   handoffDir?: string;
+  threadId?: string; // filled into the pr-create command of the dump prompt (older sessions lack HUB_THREAD_ID)
+  hubDir?: string;
 };
+const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fwd = (p: string): string => p.replaceAll('\\', '/');
 function fill(tpl: string, o: PromptSettings, date = ''): string {
   const src = fwd(o.sourceRoot ?? path.join(os.homedir(), 'source'));
@@ -190,6 +193,9 @@ function fill(tpl: string, o: PromptSettings, date = ''): string {
     .replaceAll('{registry}', fwd(o.registryScript ?? `${src}/_claude/tools/registry.ps1`))
     .replaceAll('{source}', src)
     .replaceAll('{reviewer}', o.githubUser ? ` --reviewer ${o.githubUser}` : '')
+    .replaceAll('{hub}', fwd(o.hubDir ?? HUB_DIR))
+    .replaceAll('{thread}', o.threadId ?? '<thread id>')
+    .replaceAll('{triage}', '')
     .replaceAll('{handoffDir}', fwd(o.handoffDir ?? `${src}/work/handoff`))
     .replaceAll('{date}', date);
 }
@@ -206,10 +212,20 @@ export const compactDumpPrompt = (
   date: string,
   ruleFiles: string[] = [],
   sessionFile = '',
+  triage = '',
 ): string =>
-  fill(COMPACT_PROMPT, o, date)
+  fill(
+    COMPACT_PROMPT.replace('{triage}', () => triage),
+    o,
+    date,
+  )
     .replaceAll('{rules}', ruleNames(ruleFiles))
     .replaceAll('{sessionFile}', sessionFile || 'your session instructions file');
+/** Idle prep: the dump part opens with a triage so an unchanged thread costs one line (lastDumpAt in ms, 0 = never). */
+export const triageText = (lastDumpAt: number): string => {
+  const at = lastDumpAt ? new Date(lastDumpAt).toISOString() : 'never';
+  return `TRIAGE first: list what is new since this thread's last dump at ${at} (decisions, gotchas, facts, open PRs). If nothing is new, write one line 'nothing new since ${at}' and skip the dump steps below, going straight to PART 2; otherwise run the full dump.\n`;
+};
 export const parseHandoffPath = (text: string): string => /HANDOFF:\s*(\S.*)/.exec(text)?.[1]?.trim() ?? '';
 const ruleNames = (files: string[]): string =>
   files.length
@@ -375,8 +391,17 @@ export class Hub implements HubApi {
   // !compact sequence per thread (dump -> compact -> resume). shortcut: in memory only, a hub restart abandons it; upgrade if restarts mid-compact matter.
   private compacts = new Map<
     string,
-    { stage: 'dump' | 'compact' | 'resume'; focus: string; path: string; auto: boolean; pct: number; native?: boolean }
+    {
+      stage: 'dump' | 'compact' | 'resume';
+      focus: string;
+      path: string;
+      auto: boolean;
+      pct: number;
+      native?: boolean;
+      prep?: boolean; // idle prep: quiet, and the resume text is kept for the next message instead of sent
+    }
   >();
+  private dumping = new Set<string>(); // threads with a !dump turn in flight (lastDumpAt is set when it ends well)
   private autoCompactAt = new Map<string, number>(); // shortcut: not persisted, so a restart resets the 30 min cooldown
   private uploads = new Map<string, string>(); // opaque handle -> saved path; only these may be attached from the board
   private needPut = new Set<string>();
@@ -591,6 +616,7 @@ export class Hub implements HubApi {
       if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
       this.checkFiveHour();
       await this.releaseQuotaHolds();
+      await this.safe('idle prep', () => this.idlePrep());
       this.publish(); // quota and countdowns change without any event
     });
     this.every(10 * 60_000, async () => this.sweepVoice());
@@ -1065,7 +1091,10 @@ export class Hub implements HubApi {
         this.turnFiles.delete(id);
         this.ackPending.delete(id);
         this.peerTurn.delete(id);
-        if (e.result === 'error')
+        meta.lastTurnEndedAt = this.clock.now();
+        if (this.dumping.delete(id) && e.result === 'success') meta.lastDumpAt = meta.lastTurnEndedAt; // shortcut: a turn queued before the dump may end first
+        this.store.save();
+        if (e.result === 'error' && !this.compacts.get(id)?.prep)
           await this.notify(id, '⚠ The turn ended with an error. Send a message to try again.', true);
         if (this.compacts.has(id)) await this.compactStep(meta, e.result);
         else if (e.result === 'success') await this.autoCompact(meta, e.contextPercent);
@@ -1440,13 +1469,19 @@ export class Hub implements HubApi {
     }
   }
 
-  private async startCompact(meta: ThreadMeta, focus: string, auto: boolean, pct: number): Promise<void> {
-    this.compacts.set(meta.id, { stage: 'dump', focus, path: '', auto, pct });
+  private async startCompact(meta: ThreadMeta, focus: string, auto: boolean, pct: number, prep = false): Promise<void> {
+    this.compacts.set(meta.id, { stage: 'dump', focus, path: '', auto, pct, ...(prep ? { prep } : {}) });
     try {
       const date = new Date(this.clock.now()).toISOString().slice(0, 10);
       await this.toSession(
         meta,
-        compactDumpPrompt(this.settings, date, this.ruleFiles(), this.sessionPromptFile(meta)),
+        compactDumpPrompt(
+          { ...this.settings, threadId: meta.id },
+          date,
+          this.ruleFiles(),
+          this.sessionPromptFile(meta),
+          prep ? triageText(meta.lastDumpAt ?? 0) : '',
+        ),
         { typing: true, raw: true }, // raw: a pending rules notice stays pending until the resume message
       );
     } catch (e) {
@@ -1462,17 +1497,30 @@ export class Hub implements HubApi {
     if (!c) return;
     if (result !== 'success') {
       this.compacts.delete(id);
-      await this.notify(id, 'Compaction abandoned: the turn did not finish.', false);
+      if (c.prep) this.quietLine(id, 'Idle prep abandoned: the turn did not finish.');
+      else await this.notify(id, 'Compaction abandoned: the turn did not finish.', false);
       return;
     }
     try {
       if (c.stage === 'dump') {
         c.stage = 'compact';
+        meta.lastDumpAt = this.clock.now();
         if (!c.path) this.logOnce('compact', 'no HANDOFF line in the dump reply', id);
         await this.toSession(meta, compactFocus(c.focus, c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
           typing: true,
           raw: true,
         });
+      } else if (c.stage === 'compact' && c.prep) {
+        // the resume message waits for the next message to the session (toSession); rulesHash moves when it is delivered
+        this.compacts.delete(id);
+        meta.pendingHandoff = resumePrompt(c.path, this.ruleFiles(), this.sessionPromptFile(meta));
+        meta.prepped = true;
+        this.store.save();
+        this.quietLine(
+          id,
+          'Prepped while idle: dump, handoff note, compacted. The handoff is delivered with the next message.',
+        );
+        this.publish();
       } else if (c.stage === 'compact') {
         c.stage = 'resume';
         await this.toSession(meta, resumePrompt(c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
@@ -1492,11 +1540,51 @@ export class Hub implements HubApi {
       }
     } catch (e) {
       this.compacts.delete(id);
-      await this.notify(
-        id,
-        `Compaction abandoned: ${safeText(e instanceof Error ? e.message : String(e), 120)}`,
-        false,
-      );
+      const why = `abandoned: ${safeText(e instanceof Error ? e.message : String(e), 120)}`;
+      if (c.prep) this.quietLine(id, `Idle prep ${why}`);
+      else await this.notify(id, `Compaction ${why}`, false);
+    }
+  }
+
+  private quietLine(threadId: string, text: string): void {
+    this.addChat({ threadId, role: 'system', text, quiet: true }); // board only: not unread, not Discord, not the session
+  }
+
+  // Idle prep: the prompt cache of a session lives about an hour after its last turn, and a turn after that re-writes the whole context. A big,
+  // quiet thread is therefore dumped and compacted while the cache is warm; the resume message waits for the next message (pendingHandoff).
+  private async idlePrep(): Promise<void> {
+    const mins = this.settings.idlePrepMinutes ?? 50;
+    if (!mins) return;
+    const minPct = this.settings.idlePrepMinContextPct ?? 30;
+    const now = this.clock.now();
+    let q: Quota | null = null;
+    try {
+      q = this.quotaFn();
+    } catch {
+      // unknown quota counts as green, like quotaGateHeld
+    }
+    const w = q ? (q.fiveHour ?? q) : null;
+    if (w && quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now).over) return;
+    for (const meta of Object.values(this.store.state.threads)) {
+      if (meta.closed || meta.paused || meta.prepped || this.compacts.has(meta.id)) continue;
+      if (meta.lastTurnEndedAt === undefined) {
+        meta.lastTurnEndedAt = now; // unknown (restart, old record): counts as just ended
+        this.store.save();
+        continue;
+      }
+      const idle = now - meta.lastTurnEndedAt;
+      if (idle < mins * 60_000 || idle >= (mins + 10) * 60_000) continue; // too soon, or the cache is gone anyway
+      const s = this.mirror.get(meta.id);
+      const pct = s?.contextPercent ?? 0;
+      if (!s || threadState(s) !== 'idle' || s.background || s.queued || s.question || pct < minPct) continue;
+      if (this.quotaHeld(meta)) continue;
+      meta.prepped = true; // set first: a failure is not retried before the next activity
+      this.store.save();
+      try {
+        await this.startCompact(meta, '', true, Math.round(pct), true);
+      } catch (e) {
+        this.quietLine(meta.id, `Idle prep failed: ${safeText(e instanceof Error ? e.message : String(e), 120)}`);
+      }
     }
   }
 
@@ -1559,6 +1647,7 @@ export class Hub implements HubApi {
         held: m.held?.length ?? 0,
         quotaGate: m.quotaGate ?? 'always',
         quotaHeld: this.quotaHeld(m),
+        ...(m.prepped && m.pendingHandoff ? { prepped: true } : {}),
         ...(m.review ? { review: m.review } : {}),
         folder: this.folders.get(m.id) ?? m.folder,
       });
@@ -2108,6 +2197,18 @@ export class Hub implements HubApi {
     await this.ensureSession(meta);
     let out = t;
     let newHash: string | undefined; // stored only after the runner accepted the send
+    let handoff = false;
+    if (!this.compacts.has(meta.id)) {
+      // activity: idle prep may run again after this; a pending handoff goes in front once (never in front of a slash command)
+      if (meta.prepped) {
+        delete meta.prepped;
+        this.store.save();
+      }
+      if (meta.pendingHandoff && !/^\s*\//.test(t)) {
+        out = meta.pendingHandoff + '\n\n' + out;
+        handoff = true;
+      }
+    }
     let afterSend: (() => Promise<void>) | undefined;
     if (!o.raw) {
       const snap = this.curRules();
@@ -2115,7 +2216,7 @@ export class Hub implements HubApi {
         const ch = this.rulesChange(meta, snap);
         newHash = snap.hash;
         if (ch) {
-          out = rules.bundle(ch, { ack: false }) + t;
+          out = rules.bundle(ch, { ack: false }) + out;
           const note = '📜 Global rules changed while this session was stopped (sent with your message).';
           afterSend = async () => {
             this.addChat({
@@ -2131,10 +2232,12 @@ export class Hub implements HubApi {
     if (o.typing) this.setTyping(meta.id, true);
     try {
       await this.runner.send(meta.id, out, o.attachments?.length ? o.attachments : undefined);
-      if (newHash) {
-        meta.rulesHash = newHash;
-        this.store.save();
+      if (handoff) {
+        delete meta.pendingHandoff;
+        newHash = this.curRules().hash; // the handoff names the freshly written prompt file and the rules
       }
+      if (newHash) meta.rulesHash = newHash;
+      if (newHash || handoff) this.store.save();
       await afterSend?.();
       // a /compact the owner typed (or the session ran) gets the same resume message, with no dump or handoff
       if (!o.raw && /^\s*\/compact\b/.test(t) && !this.compacts.has(meta.id))
@@ -2297,7 +2400,8 @@ export class Hub implements HubApi {
             return text(`!${p.name} failed: ${what} not found at ${file}, set ${key} in config.json.`);
         }
         if (p.name === 'dump') {
-          await this.toSession(meta, dumpPrompt(this.settings), { typing: true });
+          await this.toSession(meta, dumpPrompt({ ...this.settings, threadId: meta.id }), { typing: true });
+          this.dumping.add(meta.id);
           return NONE;
         }
         if (this.compacts.has(meta.id)) return text('A compaction is already running in this thread.');
