@@ -17,7 +17,7 @@ export function unreadFrom(list, marker) {
   let count = 0;
   for (let i = readCount(list, marker); i < list.length; i++) {
     const m = list[i];
-    if (!UNREAD_ROLES.includes(m.role) || m.id.startsWith('local-')) continue;
+    if (!UNREAD_ROLES.includes(m.role) || m.quiet || m.id.startsWith('local-')) continue; // quiet: routine hub notes (quota settings)
     if (index < 0) index = i;
     count++;
   }

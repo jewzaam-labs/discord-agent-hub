@@ -79,6 +79,17 @@ for (const [label, vp] of [
   check(label + ': yellow pause icon on held row', (await row('Nightly build').locator('.dot.qh').count()) === 1);
   check(label + ': icon only on the two quota-held rows', (await page.locator('.dot.qh').count()) === 2);
   await page.screenshot({ path: `${OUT}/quota-hold-list-${label}.png` });
+  // the menu stays open across quota clicks: Never -> 5h -> 5h + 7d in one visit
+  await row('Docs pass').click({ button: 'right' });
+  await page.waitForSelector('.ctx:not(.hidden) .seg');
+  await page.locator('.ctx .seg button', { hasText: '5h' }).click();
+  await page.locator('.ctx .seg button', { hasText: '7d' }).click();
+  const stayOn = await page.locator('.ctx .seg button.on').allInnerTexts();
+  check(label + ': menu stays open after quota clicks', await page.locator('.ctx:not(.hidden) .seg').isVisible());
+  check(label + ': 5h and 7d both selected in the open menu', stayOn.join('|') === '✓ 5h|✓ 7d');
+  if (label === 'desktop') await page.screenshot({ path: `${OUT}/quota-menu-stays-open.png` });
+  await page.keyboard.press('Escape');
+  await say(manual, '!quota never'); // the hub is shared by the next viewport
   // greyed resume on the paused + quota-held thread
   await row('Review helper').click();
   await page.waitForSelector('#comp .ib');

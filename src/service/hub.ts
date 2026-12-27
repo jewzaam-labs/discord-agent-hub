@@ -1777,7 +1777,14 @@ export class Hub implements HubApi {
 
   private async handle(i: Incoming, record: boolean): Promise<CommandResult> {
     const r = await this.handleInner(i, record);
-    if (r.kind === 'text') this.addChat({ threadId: i.threadId, role: 'system', text: r.text }); // every text result, once
+    // every text result, once; the reply to `!quota` is quiet (the board menu sends it on every click)
+    if (r.kind === 'text')
+      this.addChat({
+        threadId: i.threadId,
+        role: 'system',
+        text: r.text,
+        ...(/^\s*!quota(\s|$)/i.test(i.text) ? { quiet: true } : {}),
+      });
     return r;
   }
 
@@ -2421,7 +2428,12 @@ export class Hub implements HubApi {
       if (m.quotaGate === 'both') m.quotaGate = '7d';
       else delete m.quotaGate;
       if (!m.closed)
-        this.addChat({ threadId: m.id, role: 'system', text: '5-hour quota gone for 24 h: auto-pause on 5h removed.' });
+        this.addChat({
+          threadId: m.id,
+          role: 'system',
+          text: '5-hour quota gone for 24 h: auto-pause on 5h removed.',
+          quiet: true,
+        });
     }
     delete st.fiveHourMissingSince;
     this.store.save();
