@@ -290,3 +290,13 @@ test('global switch: !idleprep on|off, persisted, off means no trigger (a runnin
   assert.equal(normalizeState({ idlePrep: false }).idlePrep, false);
   assert.equal(normalizeState({}).idlePrep, undefined);
 });
+
+test('idle prep sends leave an auto thread auto', async (t) => {
+  const { h, id } = await idle();
+  t.after(h.cleanup);
+  meta(h, id)['origin'] = 'auto';
+  await prep(h);
+  assert.equal(meta(h, id)['origin'], 'auto', 'dump');
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  assert.equal(meta(h, id)['origin'], 'auto', '/compact');
+});

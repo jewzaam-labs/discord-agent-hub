@@ -1540,7 +1540,7 @@ export class Hub implements HubApi {
           this.sessionPromptFile(meta),
           prep ? triageText(meta.lastDumpAt ?? 0) : '',
         ),
-        { typing: true, raw: true }, // raw: a pending rules notice stays pending until the resume message
+        { typing: true, raw: true, auto }, // raw: a pending rules notice stays pending until the resume message; auto: not the owner's input
       );
     } catch (e) {
       this.compacts.delete(meta.id);
@@ -1567,6 +1567,7 @@ export class Hub implements HubApi {
         await this.toSession(meta, compactFocus(c.focus, c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
           typing: true,
           raw: true,
+          auto: c.auto,
         });
       } else if (c.stage === 'compact' && c.prep) {
         // the resume message waits for the next message to the session (toSession); rulesHash moves when it is delivered
@@ -1584,6 +1585,7 @@ export class Hub implements HubApi {
         await this.toSession(meta, resumePrompt(c.path, this.ruleFiles(), this.sessionPromptFile(meta)), {
           typing: true,
           raw: true,
+          auto: c.auto,
         });
         meta.rulesHash = this.curRules().hash; // delivered: the resume message names the freshly written prompt file
         this.store.save();
