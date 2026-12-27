@@ -124,6 +124,8 @@ export interface ScheduleItem {
   status: 'open' | 'fired' | 'cancelled' | 'failed'; // failed: out of retries, kept until restored or cancelled
   closedAt?: number; // ms epoch; set when fired or cancelled (kept one hour for the "Show last hour" list)
   tries?: number;
+  origin?: 'agent'; // set by the thread's own session (scripts/schedule.mjs); absent = the owner
+  createdAt?: number; // ms epoch; agent items only
 }
 
 export interface TodoItem {
