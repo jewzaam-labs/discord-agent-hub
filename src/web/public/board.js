@@ -1229,7 +1229,7 @@ function openMenu(id, x, y) {
   const gate = s.quotaGate || 'always';
   const qg = h('div', 'seg');
   qg.title =
-    'Messages are held while the burn rate would reach 100% before the window resets, and sent when it is back on pace';
+    'Messages are held while the burn rate would reach 100% before the window resets, and sent when it is back on pace with about 30 min of headroom';
   const hasFive = !!(state.quota && state.quota.fiveHour);
   for (const k of ['never', ...(hasFive ? ['5h'] : []), '7d']) {
     const sel1 = k === 'never' ? gate === 'always' : gate === k || gate === 'both';

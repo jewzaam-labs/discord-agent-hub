@@ -69,9 +69,18 @@ export function quotaGateToggle(gate, key) {
 }
 // '5h', '7d' or '5h & 7d': the windows a stored gate covers, as the owner sees them (never the word both).
 export const quotaGateWindows = (gate) => (gate === 'both' ? '5h & 7d' : String(gate));
+// A held thread is released only with this much headroom (in minutes of the window) on every gated window: one threshold both ways
+// released it, let it work and held it again within minutes (owner 2026-12-26).
+export const QUOTA_RELEASE_BUFFER_MS = 30 * 60_000;
 // true = held. A missing window, or one with unknown reset or length, counts as green (fail open: no data must never lock a thread).
-export function quotaGateHeld(gate, quota, now) {
-  const over = (w) => !!w && quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now).over;
+// wasHeld: the thread is held now, so it stays held until every window has QUOTA_RELEASE_BUFFER_MS of headroom (hysteresis).
+export function quotaGateHeld(gate, quota, now, wasHeld = false) {
+  const over = (w) => {
+    if (!w) return false;
+    const b = quotaBar(w.percentLeft, w.resetsAt, w.windowMs, now);
+    if (!wasHeld || b.elapsed == null) return b.over;
+    return ((b.elapsed - b.used) / 100) * w.windowMs < QUOTA_RELEASE_BUFFER_MS;
+  };
   if (!quota) return false;
   if (gate === '5h') return over(quota.fiveHour);
   if (gate === '7d') return over(quota);

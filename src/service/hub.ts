@@ -1446,7 +1446,7 @@ export class Hub implements HubApi {
         paused: !!m.paused,
         held: m.held?.length ?? 0,
         quotaGate: m.quotaGate ?? 'always',
-        quotaHeld: quotaGateHeld(m.quotaGate, quota, this.clock.now()),
+        quotaHeld: this.quotaHeld(m),
         ...(m.review ? { review: m.review } : {}),
         folder: this.folders.get(m.id) ?? m.folder,
       });
@@ -2130,6 +2130,7 @@ export class Hub implements HubApi {
       case 'quota': {
         if (p.gate === 'always') delete meta.quotaGate;
         else meta.quotaGate = p.gate as NonNullable<ThreadMeta['quotaGate']>;
+        delete meta.quotaHeld; // a changed condition starts from the plain rule, no buffer
         this.store.save();
         this.publish();
         await this.releaseQuotaHolds(); // a condition that is already met frees the held messages at once
@@ -2379,12 +2380,17 @@ export class Hub implements HubApi {
     return NONE;
   }
 
-  // True while the thread's quota condition is not met. Derived from the quota file on every call, so a restart needs no stored flag;
-  // the manual pause (meta.paused) is a separate trigger.
+  // True while the thread's quota condition is not met. Derived from the quota file, but a held thread needs a headroom buffer to be released,
+  // so the held state is kept in meta.quotaHeld (persisted: a restart neither releases early nor holds a running thread). The manual pause is separate.
   private quotaHeld(meta: ThreadMeta): boolean {
-    if (!meta.quotaGate) return false;
     try {
-      return quotaGateHeld(meta.quotaGate, this.quotaFn(), this.clock.now());
+      const now = !!meta.quotaGate && quotaGateHeld(meta.quotaGate, this.quotaFn(), this.clock.now(), !!meta.quotaHeld);
+      if (now !== !!meta.quotaHeld) {
+        if (now) meta.quotaHeld = true;
+        else delete meta.quotaHeld;
+        this.store.save();
+      }
+      return now;
     } catch (e) {
       this.logOnce('quota', full(e));
       return false;

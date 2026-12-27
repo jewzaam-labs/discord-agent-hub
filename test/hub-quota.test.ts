@@ -192,3 +192,46 @@ test('5-hour quota gone: the timer survives a state reload', () => {
   assert.equal(back.fiveHourMissingSince, 12345);
   assert.equal(normalizeState({ version: 1, fiveHourMissingSince: 'x' }, () => {}).fiveHourMissingSince, undefined);
 });
+
+// 5h window half over (elapsed 50%): used% sets the headroom. 7d: elapsed 50% of 168h.
+const five = (used: number) => ({ percentLeft: 100 - used, resetsAt: NOW + 2.5 * H, windowMs: 5 * H });
+const seven = (used: number) => ({ percentLeft: 100 - used, resetsAt: NOW + 84 * H, windowMs: 168 * H });
+
+test('quotaGateHeld: held stays held below 30 min headroom, released at 30 min; 7d buffer scales with the window', () => {
+  assert.equal(quotaGateHeld('5h', q(five(55), GREEN), NOW), true, 'over: held');
+  assert.equal(quotaGateHeld('5h', q(five(45), GREEN), NOW), false, 'not held: plain rule');
+  assert.equal(quotaGateHeld('5h', q(five(45), GREEN), NOW, true), true, '15 min headroom: stays held');
+  assert.equal(quotaGateHeld('5h', q(five(40), GREEN), NOW, true), false, 'exactly 30 min: released');
+  assert.equal(quotaGateHeld('7d', q(null, seven(49.8)), NOW, true), true, '0.2 points of 7d: stays held');
+  assert.equal(quotaGateHeld('7d', q(null, seven(49.7)), NOW, true), false, '0.3 points of 7d: released');
+  assert.equal(quotaGateHeld('both', q(five(40), seven(49.8)), NOW, true), true, 'every window needs the buffer');
+  assert.equal(quotaGateHeld('5h', q(null, GREEN), NOW, true), false, 'missing window: green');
+});
+
+test('quota hold: stays held in the buffer, released with headroom, survives reload; Never releases at once', async (t) => {
+  const { h, set } = hubWith(q(five(55), GREEN));
+  t.after(h.cleanup);
+  await h.hub.start();
+  const id = await h.thread();
+  await say(h, id, '!quota 5h');
+  await say(h, id, 'one');
+  assert.equal(row(h, id).quotaHeld, true);
+  set(q(five(45), GREEN)); // back under, 15 min headroom
+  h.clock.advance(60_000);
+  await h.settle();
+  assert.equal(h.runner.sent.length, 0);
+  assert.equal(row(h, id).quotaHeld, true);
+  const raw = JSON.parse(JSON.stringify(h.hub['store'].state)) as unknown;
+  assert.equal(normalizeState(raw, () => {}).threads[id]!.quotaHeld, true, 'held flag persisted');
+  await say(h, id, '!quota always'); // Never: immediate
+  assert.equal(h.runner.sent.length, 1);
+  assert.equal(row(h, id).quotaHeld, false);
+  await say(h, id, '!quota 5h');
+  set(q(five(55), GREEN));
+  await say(h, id, 'two');
+  set(q(five(40), GREEN)); // 30 min headroom
+  h.clock.advance(60_000);
+  await h.settle();
+  assert.equal(h.runner.sent.length, 2);
+  assert.equal(row(h, id).quotaHeld, false);
+});
