@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse } from '../src/service/commands.ts';
+import { normalizeState } from '../src/service/state.ts';
 import test from 'node:test';
 import { compactDumpPrompt, dumpPrompt, triageText } from '../src/service/hub.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -256,4 +260,33 @@ test('a manual !compact after an idle prep drops the stale handoff', async (t) =
   await finish(h, id, 'ok');
   await h.hub.incoming({ threadId: id, text: 'next', origin: 'web' });
   assert.equal(h.runner.sent.at(-1)!.text, 'next');
+});
+
+test('global switch: !idleprep on|off, persisted, off means no trigger (a running sequence finishes)', async (t) => {
+  const { h, id } = await idle({}, 0);
+  t.after(h.cleanup);
+  const say = async (x: string) => {
+    const r = await h.hub.incoming({ threadId: 'main', text: x, origin: 'discord' });
+    return r.kind === 'text' ? r.text : '';
+  };
+  assert.equal(h.hub.snapshot().idlePrep, true);
+  assert.match(await say('!idleprep'), /is on/);
+  assert.match(await say('!idleprep off'), /is off/);
+  assert.equal(parse('!idleprep maybe')?.name, 'error');
+  assert.equal(h.hub.snapshot().idlePrep, false);
+  h.clock.advance(51 * MIN);
+  await prep(h);
+  assert.equal(sent(h), 1, 'off: nothing starts');
+  assert.match(await say('!idleprep on'), /is on/);
+  await prep(h);
+  assert.equal(sent(h), 2, 'on again: starts');
+  // switching off mid-sequence does not stop it
+  h.hub.setIdlePrep(false);
+  await finish(h, id, `HANDOFF: ${HANDOFF}`);
+  await finish(h, id, 'compacted');
+  assert.ok(meta(h, id)['pendingHandoff']);
+  await h.hub.stop();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'hub.json'), 'utf8')).idlePrep, false);
+  assert.equal(normalizeState({ idlePrep: false }).idlePrep, false);
+  assert.equal(normalizeState({}).idlePrep, undefined);
 });

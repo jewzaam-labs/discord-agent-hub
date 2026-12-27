@@ -2706,7 +2706,21 @@ function profileMenu() {
     });
     tr.append(b);
   }
-  menu.append(tr, h('div', 'mh', 'Model colours'));
+  menu.append(tr, h('div', 'mh', 'Idle prep'));
+  const ip = h('div', 'seg');
+  ip.title =
+    'Compacts big idle threads while the prompt cache is still warm (dump, handoff note, /compact); the handoff goes with the next message. Off: no new run starts';
+  for (const [val, label] of [
+    [true, 'On'],
+    [false, 'Off'],
+  ]) {
+    const b = on(h('button', val === state.idlePrep ? 'on' : '', label), 'click', () => {
+      post('/api/idle-prep', { on: val });
+      ip.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+    ip.append(b);
+  }
+  menu.append(ip, h('div', 'mh', 'Model colours'));
   for (const k of MODELS) {
     const row = h('label', 'crow');
     const inp = h('input');

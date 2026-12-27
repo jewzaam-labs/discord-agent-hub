@@ -138,11 +138,13 @@ A thread with an auto-pause setting (row menu: 5h, 7d, both; `!quota`) is held w
 
 ### Idle prep (compact before the cache expires)
 
+Global switch: board Owner menu ("Idle prep", On/Off, desktop and phone) or `!idleprep on|off`; see the upgrade note below. `idlePrepMinutes: 0` still disables it entirely.
+
 Anthropic's prompt cache keeps a session's context warm for about an hour after its last turn; the first turn after that re-writes the whole context at full price, which is expensive on a large one. So the hub, on its 60 s tick, takes a thread that has been idle for `idlePrepMinutes` (default 50, 0 = off) since its last turn ended, with at least `idlePrepMinContextPct` (default 30) context, and runs the `!compact` sequence while the cache is still warm: a dump (opening with a triage, so a thread with nothing new since `lastDumpAt` writes one line), a handoff note, and `/compact`. The resume message is not sent: it is stored (`pendingHandoff`) and goes in front of the next message of any kind to that session (owner message, held flush, notices, thread messages, PR notices), once. Dump PRs are opened through `scripts/pr-create.mjs --end silent`. The thread shows no context percentage on the board until then (`prepped`); the only trace is a quiet board line (not unread, nothing in Discord).
 
 It does not run for a thread that is running, has background tasks, queued input or an open question, is paused or quota-held, is already compacting, or was prepped since its last activity; nor when the 5-hour quota (the main window if the plan has none) is on course to run out; nor once the cache is gone anyway (idle for more than `idlePrepMinutes` + 10 minutes). A failure or abandon is not retried until the thread has new activity. The end time of the last turn and the flags are persisted, so a restart does not start a burst; a thread with no recorded end time counts as just ended. 50 minutes leaves ten for the sequence itself. `!compact` and `!dump` by hand work as before and also record `lastDumpAt`.
 
-Upgrade note: idle prep is on by default (the owner's choice), so an existing install starts prepping idle threads after the restart that loads this version. Set `idlePrepMinutes: 0` in `config.json` to keep the old behaviour.
+Upgrade note: idle prep is on by default (the owner's choice), so an existing install starts prepping idle threads after the restart that loads this version. Switch it off with the board Owner menu ("Idle prep", On/Off) or `!idleprep off` (`!idleprep` shows it; kept in `hub.json` as `idlePrep`, absent = on): no new run starts, a running one finishes. Set `idlePrepMinutes: 0` in `config.json` to disable the feature entirely.
 
 ### Closed threads
 
