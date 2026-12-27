@@ -88,6 +88,18 @@ for (const [label, vp] of [
   check(label + ': menu stays open after quota clicks', await page.locator('.ctx:not(.hidden) .seg').isVisible());
   check(label + ': 5h and 7d both selected in the open menu', stayOn.join('|') === '✓ 5h|✓ 7d');
   if (label === 'desktop') await page.screenshot({ path: `${OUT}/quota-menu-stays-open.png` });
+  // a failed send reverts the optimistic redraw
+  await page.route('**/api/send', (rt) =>
+    rt.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }),
+  );
+  await page.locator('.ctx .seg button', { hasText: 'Never' }).click();
+  await page.waitForResponse((r) => r.url().includes('/api/send'));
+  await page.waitForFunction(() => document.querySelector('.ctx .seg button.on')?.textContent === '✓ 5h');
+  check(
+    label + ': failed send reverts the quota buttons',
+    (await page.locator('.ctx .seg button.on').allInnerTexts()).join('|') === '✓ 5h|✓ 7d',
+  );
+  await page.unroute('**/api/send');
   await page.keyboard.press('Escape');
   await say(manual, '!quota never'); // the hub is shared by the next viewport
   // greyed resume on the paused + quota-held thread

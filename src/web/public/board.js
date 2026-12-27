@@ -1237,11 +1237,20 @@ function openMenu(id, x, y) {
     qg.replaceChildren(
       ...keys.map((k) => {
         const sel1 = k === 'never' ? gate === 'always' : gate === k || gate === 'both';
-        return on(h('button', sel1 ? 'on' : '', (sel1 ? '✓ ' : '') + (k === 'never' ? 'Never' : k)), 'click', () => {
-          gate = quotaGateToggle(gate, k);
-          post('/api/send', { threadId: id, text: '!quota ' + gate });
-          drawSeg();
-        });
+        return on(
+          h('button', sel1 ? 'on' : '', (sel1 ? '✓ ' : '') + (k === 'never' ? 'Never' : k)),
+          'click',
+          async () => {
+            const prev = gate;
+            gate = quotaGateToggle(gate, k);
+            drawSeg();
+            const r = await post('/api/send', { threadId: id, text: '!quota ' + gate });
+            if (r.ok) return;
+            gate = prev; // not applied: show the old state and the failure, as sendCmd does
+            if (!menu.classList.contains('hidden')) drawSeg();
+            localMsg(id, 'Send failed: ' + errText(r));
+          },
+        );
       }),
     );
   drawSeg();
