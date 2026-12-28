@@ -239,7 +239,7 @@ export type CommandResult =
 // ---------- ports the service drives (Discord adapter implements ChatPort) ----------
 export interface ChatPort {
   /** Creates a thread under the main channel; returns its id. */
-  createThread(title: string): Promise<string>;
+  createThread(title: string, parentChannelId?: string): Promise<string>;
   /** Applies the status prefix (running/pending/stopped icon, hourglass when asking) to the thread name, skipping no-op renames. */
   /** Discord thread title: only slow-changing markers (paused, question, scheduled); live state is board-only (renames are rate limited). */
   setThreadStatus(threadId: string, s: { name: string; asking: boolean; scheduled: boolean }): Promise<void>;
@@ -271,6 +271,8 @@ export interface Incoming {
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */
 export interface HubApi {
+  /** Alertmanager webhook body (version 4, already checked); absent when alerts are not configured. */
+  alertsIngest?(payload: Record<string, unknown>): void;
   /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
   hostProcs(): Promise<HostProcs>;
   setDiscordUp(up: boolean): void;
@@ -377,6 +379,7 @@ export interface HubSettings {
   };
   runner: { url: string; tokenFile?: string };
   drop?: { url: string; secretFile: string; folderRoot?: string };
+  alerts?: { token: string; threadName: string; parentChannelId?: string };
   transcribeCommand: string[]; // argv with '{file}' placeholder
   quarantineRoot: string;
   sourceRoot: string;

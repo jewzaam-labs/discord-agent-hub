@@ -414,8 +414,8 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   }
 
   // ---------- ChatPort ----------
-  async createThread(title: string): Promise<string> {
-    const main = await this.channel('main');
+  async createThread(title: string, parentChannelId?: string): Promise<string> {
+    const main = await this.channel(parentChannelId ?? 'main');
     const name =
       title
         .split(/\r?\n/)[0]!

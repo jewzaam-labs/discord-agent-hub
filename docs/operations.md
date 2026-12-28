@@ -250,6 +250,21 @@ A session schedules work for its own thread with `node scripts/schedule.mjs in <
 
 Usage limit: when a turn ends with `limit.reached` and a parseable reset time, the hub adds ONE item for that thread (`origin: "limit"`) due at the reset plus 2 minutes; a second limit hit moves it, it is never duplicated. It reaches the session as `[automated, limit] The usage limit stopped your last turn; it has reset now. Continue where you left off; background work started before the limit may have died, check it.` through the same path as agent items (replies are quiet, a paused or quota-held thread queues it, a stopped session is woken). The limit notice says "continues automatically at <time>", or "no automatic continue: reset time unknown" (nothing is scheduled then). The Schedules list shows it with a "limit" tag and the owner can cancel it there; any owner message to the thread cancels it (the owner already restarted the work).
 
+### Alertmanager triage thread
+
+`POST /api/alerts/alertmanager` receives Alertmanager webhooks (version 4, `send_resolved: true`) and feeds ONE triage thread. Off unless `config.json` has an `alerts` section (without it the route answers 404).
+
+| Key                      | Meaning                                                                                                                                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alerts.token`           | Required. The bearer token Alertmanager sends (`Authorization: Bearer <token>`). Keep the real value out of git.                                                                               |
+| `alerts.threadName`      | Triage thread title, default `k3s alert triage`.                                                                                                                                               |
+| `alerts.parentChannelId` | Optional channel to create the thread in (default: the hub's main channel). Threads outside the main channel do not take owner replies from Discord; leave it unset unless you only read them. |
+
+- No cookie, Origin or Host check; only the bearer token (constant-time compare). Responses: 202 accepted (also when all alerts were filtered), 400 bad JSON or not version 4, 401 bad or missing token, 413 body over 512 KiB, 404 not configured. One global limit of 60 requests a minute (429), and failed tokens count against the sign-in limiter.
+- Public URL via Tailscale Funnel (owner-run, not done by the hub): `https://thelenorith.taildd0025.ts.net:10000/api/alerts/alertmanager`, exposed with `tailscale funnel --bg --https=10000 --set-path=/api/alerts/alertmanager https+insecure://100.115.134.81:8443/api/alerts/alertmanager`.
+- Rules: `Watchdog` and `InfoInhibitor` are dropped. A critical firing alert wakes a turn. A warning is recorded and listed in the next woken turn; it wakes a turn only when it flaps (3 or more firing to resolved cycles of one fingerprint within 6 h). Alerts are coalesced for 2 minutes. At most 4 woken turns an hour and 20 a day; beyond that the alert lines are posted to the thread without a turn, plus one "cap reached" line per window.
+- The thread id and the fingerprint history are kept in `<stateDir>/alerts.json`. A thread that is missing or closed is recreated with the same name and the fixed brief. Alerts waiting in the 2 minute window are lost on a restart. The thread runs in normal mode.
+
 ### Thread-to-thread messages
 
 A thread's session sends a self-contained brief to another thread; the reply comes back later the same way. Inside a session (`HUB_THREAD_ID` is set by the runner):
