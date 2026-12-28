@@ -191,6 +191,10 @@ export class Alerts {
     if (!/^\d+$/.test(id) || (this.s.lastId !== undefined && BigInt(id) <= BigInt(this.s.lastId))) return;
     this.s.lastId = id;
     if (text === null) return this.save();
+    if (!text.trim()) {
+      this.log.warn('alert message has no text (check the Message Content intent)', { id });
+      return this.save();
+    }
     const { alerts, errors } = parseAlerts(text);
     for (const e of errors) this.log.warn('alert message block skipped', { id, reason: e });
     if (text.trim() && !alerts.length && !errors.length) this.log.warn('alert message has no hub-alert block', { id });

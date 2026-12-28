@@ -1,4 +1,7 @@
 import { test } from 'node:test';
+const ticks = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await new Promise((x) => setImmediate(x));
+};
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -272,6 +275,15 @@ function adapterRig(cursor?: string) {
   const got: [string, string | null][] = [];
   const logs: unknown[][] = [];
   const history: DMessage[] = [];
+  const timeouts: { fn: () => void; ms: number }[] = [];
+  const fault = { fetch: false };
+  const clock = {
+    now: () => 0,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    setTimeout: (fn: () => void, ms: number) => (timeouts.push({ fn, ms }), timeouts.length),
+    clearTimeout: () => {},
+  };
   let cur = cursor;
   const msg = (id: string, o: Partial<DMessage>): DMessage =>
     ({ id, channelId: 'ALERTS', content: '', channel: {} as never, author: { id: 'w', bot: true }, ...o }) as DMessage;
@@ -281,16 +293,19 @@ function adapterRig(cursor?: string) {
     send: async () => msg('0', {}),
     messages: {
       delete: async () => {},
-      fetch: async (o: { after?: string; limit: number }) => ({
-        values: () =>
-          (o.after === undefined
-            ? history.slice(-o.limit)
-            : history
-                .filter((m) => BigInt(m.id) > BigInt(o.after!))
-                .sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
-                .slice(0, o.limit)
-          ).values(),
-      }),
+      fetch: async (o: { after?: string; limit: number }) => {
+        if (fault.fetch) throw new Error('discord 500');
+        return {
+          values: () =>
+            (o.after === undefined
+              ? history.slice(-o.limit)
+              : history
+                  .filter((m) => BigInt(m.id) > BigInt(o.after!))
+                  .sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
+                  .slice(0, o.limit)
+            ).values(),
+        };
+      },
     },
   };
   const client = {
@@ -316,10 +331,10 @@ function adapterRig(cursor?: string) {
       transcribeCommand: ['t'],
       alerts: { channelId: 'ALERTS', webhookId: 'WH' },
     },
-    deps: { log: recordingLogger(logs) },
+    deps: { log: recordingLogger(logs), clock: clock as never },
   });
   a.attach(hub, {} as never);
-  return { a, got, logs, history, handlers, msg };
+  return { a, got, logs, history, handlers, msg, timeouts, fault };
 }
 
 test('adapter: only the alert webhook counts, embed description first, content as fallback', () => {
@@ -482,4 +497,47 @@ test('I3: a failing post or wake is logged with names and the batch stays queued
   await r.advance(1);
   const w = r.logs.find((l) => l[0] === 'alerts resolved lines not posted')!;
   assert.deepEqual(w[2], ['resolved critical A/ns1']);
+});
+
+test('I0: a failed catch-up keeps live messages buffered and retries with backoff; the cursor never passes unfetched ones', async () => {
+  const r = adapterRig('1');
+  r.history.push(r.msg('2', { webhookId: 'WH', content: 'two' }), r.msg('3', { webhookId: 'WH', content: 'three' }));
+  r.fault.fetch = true;
+  await r.a.catchUp();
+  r.handlers.get('messageCreate')!(r.msg('9', { webhookId: 'WH', content: 'nine' }));
+  assert.deepEqual(r.got, []); // nothing, in particular not 9
+  assert.deepEqual(
+    r.timeouts.map((t) => t.ms),
+    [30_000],
+  );
+  assert.ok(r.logs.some((l) => l[0] === 'alerts catch-up failed, will retry'));
+  r.timeouts.shift()!.fn(); // the retry fails again: a longer delay
+  await ticks();
+  assert.deepEqual(
+    r.timeouts.map((t) => t.ms),
+    [60_000],
+  );
+  assert.deepEqual(r.got, []);
+  r.fault.fetch = false;
+  r.timeouts.shift()!.fn();
+  await ticks();
+  assert.deepEqual(
+    r.got.map((g) => g[0]),
+    ['2', '3', '9'],
+  ); // oldest first, the buffered 9 once
+});
+
+test('I1: a first start on an empty channel stores cursor 0', async () => {
+  const r = adapterRig();
+  await r.a.catchUp();
+  assert.deepEqual(r.got, [['0', null]]);
+});
+
+test('I2: an empty webhook message warns with its id and still moves the cursor', () => {
+  const r = rig();
+  r.a.message('40', '  \n');
+  assert.ok(
+    r.logs.some((l) => l[0] === 'alert message has no text (check the Message Content intent)' && l[1] === '40'),
+  );
+  assert.equal(r.a.cursor(), '40');
 });
