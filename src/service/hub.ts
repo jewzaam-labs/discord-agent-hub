@@ -514,13 +514,13 @@ export class Hub implements HubApi {
           },
           post: async (id, text) => {
             this.addChat({ threadId: id, role: 'inject', text, quiet: true });
-            await this.safe('alert post', () => this.chat.say(id, { text, silent: true }));
+            await this.chat.say(id, { text, silent: true }); // a failure propagates: Alerts logs it with the names and retries
           },
           wake: async (id, text) => {
             const meta = this.live(id);
             if (!meta) throw new Error('alert triage thread is gone');
             this.addChat({ threadId: id, role: 'inject', text, quiet: true });
-            await this.safe('alert post', () => this.chat.say(id, { text, silent: true }));
+            await this.chat.say(id, { text, silent: true });
             if (meta.paused || this.quotaHeld(meta)) {
               (meta.held ??= []).push({ t: this.clock.now(), text });
               this.store.save();
