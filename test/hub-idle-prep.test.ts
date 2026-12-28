@@ -244,7 +244,7 @@ test('prompts: PRs are opened silent through pr-create, triage only when asked',
   const p = dumpPrompt({ threadId: '123', hubDir: 'C:\\hub' });
   assert.match(p, /node C:\/hub\/scripts\/pr-create\.mjs --end silent --thread 123 -- <the arguments of gh pr create/);
   assert.doesNotMatch(compactDumpPrompt({ threadId: '1' }, 'd'), /TRIAGE/);
-  const c = compactDumpPrompt({ threadId: '1' }, 'd', [], '', triageText(0));
+  const c = compactDumpPrompt({ threadId: '1' }, 'd', '', triageText(0));
   assert.match(c, /PART 1[^]*TRIAGE first[^]*1\. Run the dump skill/);
   assert.match(c, /--end silent --thread 1 --/);
   assert.doesNotMatch(c, /{(triage|hub|thread)}/);

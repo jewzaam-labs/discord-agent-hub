@@ -8,7 +8,6 @@ import { ensureOwnerOnlyDir } from '../util/store.ts';
 
 export interface RulesConfig {
   files: string[];
-  userRulesFile: string;
   sourceRoot: string;
 }
 export interface RulesSnapshot {
@@ -16,17 +15,23 @@ export interface RulesSnapshot {
   map: Record<string, string>;
 }
 
+/** Claude Code loads these itself; the hub only fingerprints them to tell live sessions what changed. The rules dir is listed at each read. */
 export function defaultRulesConfig(sourceRoot: string, homeDir: string): RulesConfig {
-  const userRulesFile = path.join(sourceRoot, '_claude', 'templates', 'USER-RULES.md');
+  const rulesDir = path.join(sourceRoot, '.claude', 'rules');
   return {
-    files: [
-      path.join(sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md'),
-      path.join(sourceRoot, '_claude', 'PROCESS.md'),
-      userRulesFile,
-      path.join(homeDir, '.claude', 'CLAUDE.md'),
-      path.join(sourceRoot, 'CLAUDE.md'),
-    ],
-    userRulesFile,
+    get files(): string[] {
+      let rules: string[] = [];
+      try {
+        rules = fs
+          .readdirSync(rulesDir)
+          .filter((n) => n.endsWith('.md'))
+          .sort()
+          .map((n) => path.join(rulesDir, n));
+      } catch {
+        /* no rules dir yet */
+      }
+      return [path.join(homeDir, '.claude', 'CLAUDE.md'), path.join(sourceRoot, 'CLAUDE.md'), ...rules];
+    },
     sourceRoot,
   };
 }
@@ -123,10 +128,10 @@ export function diff(oldMap: Record<string, string> | null, newMap: Record<strin
   return cap(out.join('\n'), max);
 }
 
-// No earlier version to diff against: the two files that hold the rules, in full.
+// No earlier version to diff against: every rules file under .claude/rules, in full.
 export function full(map: Record<string, string>, max = 9000): string {
   const s = Object.entries(map)
-    .filter(([f]) => /SESSION-BOOT|USER-RULES/.test(f))
+    .filter(([f]) => /[\\/]\.claude[\\/]rules[\\/]/.test(f))
     .map(([f, t]) => `### ${baseName(f)} (complete)\n${t}`)
     .join('\n\n');
   return cap(s, max);
@@ -149,11 +154,11 @@ export function curatorPrompt(text: string, cfg: RulesConfig): string {
     '<rule>',
     String(text).slice(0, 2000),
     '</rule>',
-    `1. Read these files: ${cfg.files.join(', ')}. (Rules also live in claude-home: ${src}/_claude/claude-home/CLAUDE.md mirrors the home CLAUDE.md; keep the pair identical if you edit either.)`,
+    `1. Read these files: ${cfg.files.join(', ')}. Claude Code loads them by itself at session start.`,
     '2. Decide: ADD (new rule), MODIFY (an existing rule changes), or REMOVE (the user stops a previous rule; delete or rewrite the line that required it, in whichever file holds it). Find every existing rule it overlaps with, contradicts or makes obsolete.',
     '3. If the intent is ambiguous, it contradicts an existing rule, or a removal could take out more than the user means, ask with the AskUserQuestion tool (recommend one option) BEFORE editing. Otherwise do not ask: just do it.',
-    `4. Edit minimally. New rules go in ${cfg.userRulesFile} (create it with a one-line header if missing) as one imperative line ending "(user, <date>)". Fix contradictions in place; leave no stale or duplicate rule behind. Keep each file's line endings. Never write secrets.`,
-    '5. Commit with the commit skill in the repo that owns each changed file (the _claude repo for templates, PROCESS and claude-home; the work repo if you touched its PROCESS) and push to main.',
+    `4. Edit minimally. A new rule is one plain imperative line in the matching file under ${src}/.claude/rules/ (create a file only if no topic fits), with no date, no "(user, ...)" suffix and no provenance. Fix contradictions in place; leave no stale or duplicate rule behind. Keep each file's line endings. Never write secrets.`,
+    '5. The source root is not a git repository; if a changed file sits inside a git repo, commit it there with the commit skill, otherwise leave it saved.',
     '6. Do NOT message other sessions or restart anything. The hub fingerprints these files and, within about a minute of your file save, sends the changed lines to every live session (posted in each thread) and to stopped ones on their next message.',
     'Final reply (short): ADD/MODIFY/REMOVE, then each changed line as before -> after, and the commit link.',
   ].join('\n');

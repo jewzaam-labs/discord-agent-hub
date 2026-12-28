@@ -366,9 +366,9 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
   const dir = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
   const src = path.join(dir, 'src');
   fs.mkdirSync(path.join(src, 'proj-a'), { recursive: true });
-  fs.mkdirSync(path.join(src, '_claude', 'templates'), { recursive: true });
+  fs.mkdirSync(path.join(src, '.claude', 'rules'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'home', '.claude'), { recursive: true });
-  const boot = path.join(src, '_claude', 'templates', 'SESSION-BOOT.md');
+  const boot = path.join(src, '.claude', 'rules', 'boot.md');
   if (!fs.existsSync(boot)) fs.writeFileSync(boot, 'BOOT RULE ONE: be brief.');
   const settings: HubSettings = {
     board: { host: '127.0.0.1', port: 0 },

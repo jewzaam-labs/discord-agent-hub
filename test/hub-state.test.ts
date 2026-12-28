@@ -389,7 +389,7 @@ test('rules note and chat entry are recorded only after the send succeeds', asyn
   const id = await h.thread('r');
   await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
   await h.hub.stop();
-  const boot = path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+  const boot = path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
   fs.writeFileSync(boot, 'BOOT RULE ONE: be brief.\nNEW RULE TWO.');
   const meta = (h.hub as unknown as { store: { state: { threads: Record<string, { rulesHash?: string }> } } }).store
     .state.threads[id]!;
