@@ -394,3 +394,16 @@ test('origin: an auto-compact sequence leaves an auto thread auto; a manual !com
   await say(h, id, '!compact');
   assert.equal(om(h, id).origin, 'owner');
 });
+
+test('the rules-gate hook gets the rules list at session start, and the start prompt says to read them after a compaction', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await started(h);
+  const list = JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'rules-files.json'), 'utf8')) as {
+    files: string[];
+  };
+  assert.ok(Array.isArray(list.files));
+  const prompt = h.runner.puts.find((p) => p.key === id)!.body.appendSystemPrompt!;
+  assert.doesNotMatch(prompt, /do not go looking/);
+  assert.match(prompt, /After a compaction or resume .* Read of the rules files/);
+});

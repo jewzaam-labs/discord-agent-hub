@@ -1626,7 +1626,14 @@ export class Hub implements HubApi {
 
   // ---------- board model ----------
   private ruleFiles(): string[] {
-    return this.rulesCfg.files.filter((f) => fs.existsSync(f));
+    const files = this.rulesCfg.files.filter((f) => fs.existsSync(f));
+    // The rules-gate hook (claude-code-hooks) reads this list after a compaction or resume: one list, owned by the hub.
+    try {
+      writeJsonAtomic(path.join(this.settings.stateDir, 'rules-files.json'), { files });
+    } catch (e) {
+      this.logOnce('rules-files.json', full(e));
+    }
+    return files;
   }
 
   /** What a new session is handed (systemPrompt), rebuilt now into <stateDir>/session-prompts/<thread>.md: read again after a compaction. */
@@ -2332,6 +2339,7 @@ export class Hub implements HubApi {
   }
 
   private systemPrompt(meta: ThreadMeta): string {
+    this.ruleFiles(); // publish the list for the rules-gate hook before any session can be compacted or resumed
     const snap = this.curRules();
     const ruleText = Object.entries(snap.map)
       .filter(([f, t]) => t && !/CLAUDE\.md$/i.test(f))
@@ -2344,7 +2352,7 @@ export class Hub implements HubApi {
       'If you do not know what the user wants, ask with the AskUserQuestion tool and wait. Be quiet: no mid-turn status. When you have nothing for the user, end the turn with exactly `[[quiet]]` as your whole reply.',
       `Questions you ask the owner expire after ${fmtSpan(this.questionMs())} (max 30 minutes); ask only when truly blocked, keep working on anything that does not depend on the answer, and never ask the same question twice.`,
       ruleText
-        ? `The following rules are part of your instructions; you already have them, do not go looking for them in files:\n${ruleText}`
+        ? `The following rules are part of your instructions; you already have them now. After a compaction or resume they are gone from your context: then a hook allows only Read of the rules files until you have read each in full:\n${ruleText}`
         : '',
       fileHint(this.settings.fileRoots),
       `Your thread folder: in\\${folder}, out\\${folder}`,
