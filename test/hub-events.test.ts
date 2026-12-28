@@ -377,21 +377,45 @@ test('turn.finished: typing off; error warns with mention; interrupted is silent
   assert.match(h.chat.said[0]!.text, /^⚠ /);
 });
 
-test('limit.reached and session.error notices carry a mention and no raw detail', async (t) => {
+test('limit.reached: thread line quiet and silent, one main notice per window; session.error keeps its mention', async (t) => {
   const h = await started(t);
   const id = await h.thread();
-  h.runner.emit({ type: 'limit.reached', key: id, resetsAt: '2026-12-12T20:30:00Z' });
-  h.runner.emit({ type: 'limit.reached', key: id });
+  const id2 = await h.thread();
+  const r = '2026-12-12T20:30:00Z';
+  h.runner.emit({ type: 'limit.reached', key: id, resetsAt: r });
+  h.runner.emit({ type: 'limit.reached', key: id2, resetsAt: r });
   h.runner.emit({ type: 'session.error', key: id, code: 'resume_failed', logRef: '4711\nsecret stderr' });
   await h.settle();
-  const [a, b, c] = h.chat.said;
+  const lim = h.chat.said.filter((s) => s.target !== 'main' && /usage limit/.test(s.text));
+  assert.equal(lim.length, 2);
   assert.equal(
-    a!.text,
+    lim[0]!.text,
     '⚠ usage limit reached, resets Sat 2026-12-12 3:30 PM ET (continues automatically at Sat 2026-12-12 3:32 PM ET)',
   );
-  assert.equal(b!.text, '⚠ usage limit reached, resets unknown (no automatic continue: reset time unknown)');
-  assert.equal(c!.text, '⚠ session error: resume_failed (log 4711?secret stderr)');
-  assert.ok(h.chat.said.every((s) => s.mention === true));
+  assert.ok(lim.every((s) => s.silent === true && !s.mention));
+  for (const i of [id, id2]) assert.ok(h.hub.history(i).some((m) => /usage limit/.test(m.text) && m.quiet === true));
+  const main = h.chat.said.filter((s) => s.target === 'main');
+  assert.equal(main.length, 1, 'one hub-level notice per limit window');
+  assert.equal(main[0]!.mention, true);
+  const err = h.chat.said.find((s) => /session error/.test(s.text))!;
+  assert.equal(err.text, '⚠ session error: resume_failed (log 4711?secret stderr)');
+  assert.equal(err.mention, true);
+  h.runner.emit({ type: 'limit.reached', key: id }); // unknown reset: a new window
+  await h.settle();
+  assert.match(h.chat.said.filter((s) => s.target === 'main').at(-1)!.text, /resets unknown/);
+});
+
+test('a turn error caused by the usage limit posts no turn-error notice; a later one does', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  await say(h, id, 'go');
+  h.runner.emit({ type: 'limit.reached', key: id, resetsAt: '2026-12-12T20:30:00Z' });
+  h.runner.emit({ type: 'turn.finished', key: id, result: 'error' });
+  await h.settle();
+  assert.ok(!h.chat.said.some((s) => /turn ended with an error/.test(s.text)));
+  h.runner.emit({ type: 'turn.finished', key: id, result: 'error' });
+  await h.settle();
+  assert.ok(h.chat.said.some((s) => /turn ended with an error/.test(s.text)));
 });
 
 test('PR urls in a final reply register the authoring thread; review threads do not', async (t) => {

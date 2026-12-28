@@ -154,6 +154,7 @@ const THREAD_MSG_MAX_MESSAGES = 12; // a conversation has hop 0..11; a message w
 const AGENT_MIN_MS = 30_000; // agent schedules: soonest due from the hub's now (the script enforces 1 min; this allows for the poll), longest horizon, longest horizon, pending per thread
 const AGENT_MAX_MS = 30 * 86_400_000;
 const AGENT_MAX_PENDING = 20;
+const LIMIT_NOTICE_MS = 60 * 60_000; // a repeat limit notice with the same reset time is one window
 const LIMIT_RESUME_MS = 120_000; // the automatic continue after a usage limit comes this long after the reset
 const LIMIT_CONTINUE =
   'The usage limit stopped your last turn; it has reset now. Continue where you left off; background work started before the limit may have died, check it.';
@@ -373,6 +374,8 @@ export class Hub implements HubApi {
   private shown = new Map<string, string>();
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
+  private limitHit = new Set<string>(); // threads whose turn a usage limit stopped: the limit notice covers the error that follows
+  private limitNotice = { key: '', at: -Infinity }; // the last hub-level (main) limit notice
   private peerTurn = new Set<string>(); // threads whose running turn a thread message started and who are not its spokesperson: the final is not posted
   private scheduleFiles = new Map<string, string>(); // thread id -> content last written to <stateDir>/schedules/<id>.json
   private schedulesInit = false;
@@ -1260,6 +1263,7 @@ export class Hub implements HubApi {
         if (e.result === 'success') this.authSignal({ reactive: false });
         else if (e.result === 'error' && isAuthError(this.lastFinal.get(id) ?? '')) this.authSignal({ reactive: true });
         this.lastFinal.delete(id);
+        const limited = this.limitHit.delete(id);
         this.setTyping(id, false);
         this.turnFiles.delete(id);
         this.ackPending.delete(id);
@@ -1267,13 +1271,14 @@ export class Hub implements HubApi {
         meta.lastTurnEndedAt = this.clock.now();
         if (this.dumping.delete(id) && e.result === 'success') meta.lastDumpAt = meta.lastTurnEndedAt; // shortcut: a turn queued before the dump may end first
         this.store.save();
-        if (e.result === 'error' && !this.compacts.get(id)?.prep)
+        if (e.result === 'error' && !limited && !this.compacts.get(id)?.prep)
           await this.notify(id, '⚠ The turn ended with an error. Send a message to try again.', true);
         if (this.compacts.has(id)) await this.compactStep(meta, e.result);
         else if (e.result === 'success') await this.autoCompact(meta, e.contextPercent);
         return;
       case 'limit.reached': {
         this.setTyping(id, false);
+        this.limitHit.add(id);
         this.compacts.delete(id); // a usage limit abandons the sequence
         this.autoCompactAt.set(id, this.clock.now()); // and the turn that follows must not start an auto-compact
         const at = e.resetsAt ? Date.parse(e.resetsAt) : NaN;
@@ -1293,11 +1298,21 @@ export class Hub implements HubApi {
             });
           tail = ` (continues automatically at ${fmtDue(due)})`;
         }
-        await this.notify(
-          id,
-          `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}${tail}`,
-          true,
-        );
+        const text = `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}${tail}`;
+        // every thread hits the limit at once: the thread line is board-only and silent, one main notice per window pings
+        const key = e.resetsAt ?? '';
+        const now = this.clock.now();
+        if (key !== this.limitNotice.key || now - this.limitNotice.at > LIMIT_NOTICE_MS) {
+          this.limitNotice = { key, at: now };
+          await this.safe('say', () =>
+            this.chat.say('main', {
+              text: `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}. Threads continue automatically.`,
+              mention: true,
+            }),
+          );
+        }
+        this.addChat({ threadId: id, role: 'system', text, quiet: true });
+        await this.safe('say', () => this.chat.say(id, { text, silent: true }));
         return;
       }
       case 'session.error':
