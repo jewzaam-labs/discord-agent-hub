@@ -101,7 +101,7 @@ test('agent todo: add posts one notifying message, prefixed, listed on the board
     [posts[0]!.text, posts[0]!.mention, !!posts[0]!.silent],
     ['[agent] todo: make the ghcr package public', true, false],
   );
-  assert.equal(unread(h, id), base + 1);
+  assert.equal(unread(h, id), base); // the agent to-do is not unread
   const items = h.hub.snapshot().todos;
   assert.equal(items.length, 1);
   assert.equal(items[0]!.text, '[agent] make the ghcr package public');

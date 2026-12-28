@@ -805,7 +805,7 @@ export class Hub implements HubApi {
     const note = `[agent] todo: ${t}`;
     await this.chat.say(threadId, { text: note, mention: true });
     this.todos.addAgent(threadId, t);
-    this.addChat({ threadId, role: 'system', text: note });
+    this.addChat({ threadId, role: 'system', text: note, quiet: true }); // the owner's to-do list is the unread signal
   }
 
   // {op:'schedule-add', threadId, due, text} / {op:'schedule-cancel', threadId, id} from scripts/schedule.mjs. A thread
