@@ -402,7 +402,24 @@ test('limit.reached: thread line quiet and silent, one main notice per window; s
   assert.equal(err.mention, true);
   h.runner.emit({ type: 'limit.reached', key: id }); // unknown reset: a new window
   await h.settle();
-  assert.match(h.chat.said.filter((s) => s.target === 'main').at(-1)!.text, /resets unknown/);
+  assert.match(
+    h.chat.said.filter((s) => s.target === 'main').at(-1)!.text,
+    /resets unknown. No automatic continue is scheduled./,
+  );
+  assert.match(main[0]!.text, /Threads continue automatically./);
+});
+
+test('a failed main limit notice is retried by the next limit event', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  const id2 = await h.thread();
+  h.chat.failSay = new Error('discord down');
+  h.runner.emit({ type: 'limit.reached', key: id, resetsAt: '2026-12-12T20:30:00Z' });
+  await h.settle();
+  assert.equal(h.chat.said.filter((s) => s.target === 'main').length, 0);
+  h.runner.emit({ type: 'limit.reached', key: id2, resetsAt: '2026-12-12T20:30:00Z' });
+  await h.settle();
+  assert.equal(h.chat.said.filter((s) => s.target === 'main').length, 1);
 });
 
 test('a turn error caused by the usage limit posts no turn-error notice; a later one does', async (t) => {
