@@ -158,10 +158,10 @@ export const RULES: Rule[] = [
   { when: { review: REV, conflict: ['1'] }, out: 'editing|conflict', note: 'reviewed head, base moved' },
   {
     when: { review: ['none'], running: ['fresh'] },
-    out: 'reviewing|running Nm',
+    out: 'reviewing|reviewing',
     note: 'running status fresh (<2h), no review at head',
   },
-  { when: { rc: ['in_progress'] }, out: 'reviewing|running Nm', note: 'the check run is in progress' },
+  { when: { rc: ['in_progress'] }, out: 'reviewing|reviewing', note: 'the check run is in progress' },
   { when: { review: ['none'], failed: ['new', 'old'] }, out: 'pending|review failed', note: '' },
   { when: { review: REV, failed: ['new'] }, out: 'pending|review failed', note: 'newer than the review' },
   {
@@ -298,7 +298,7 @@ export const ORDER_TEXT = [
   '`automated-review/skipped` label (alone or with `ready`; with any other state label it is the several-labels case, ignored): merge conflict: editing / conflict; ready / automated-review whether or not the owner is requested. No review is looked at.',
   'Not covered by the automatic review (owner not in `autoReviewOwners`, no `automated-review` label, no state label): manual (no auto review) if requested, else **NONE**.',
   'Agent review at the head and a merge conflict: editing / conflict.',
-  'Running status fresh (no review at head) or the check run in progress: reviewing / running.',
+  'Running status fresh (no review at head) or the check run in progress: reviewing.',
   'Running status ended with an error (newer than the review): pending / review failed.',
   'No review at head and label `error`: editing / review error; label `reviewing`: reviewing / reviewing.',
   'No review at head, or the check queued: pending / queued (or conflict, skipped).',

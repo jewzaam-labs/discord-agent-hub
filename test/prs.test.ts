@@ -105,7 +105,7 @@ const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
       agentReview: null,
       checks: [{ name: 'automated-review', status: 'in_progress', conclusion: null, startedAt: iso(4 * MIN + 5000) }],
     },
-    { state: 'reviewing', tag: 'running 4m', tone: 'b', detail: 'sha aaaaaaa' },
+    { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: 'in review 4m' },
   ],
   [
     'reviewing without startedAt falls back to the push time',
@@ -114,7 +114,7 @@ const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
       pushedAt: iso(9 * MIN),
       checks: [{ name: 'automated-review', status: 'in_progress', conclusion: null }],
     },
-    { state: 'reviewing', tag: 'running 9m' },
+    { state: 'reviewing', tag: 'reviewing', detail: 'in review 9m' },
   ],
   [
     'editing: findings at head',
@@ -943,7 +943,7 @@ test('a pending automated-review/running status on the head means Reviewing, wit
   assert.equal(running.checks.length, 0, 'it is not a CI check: it must not block or fail anything');
   assert.equal(withStatus('SUCCESS').reviewRunningSince, undefined);
   const card = classifyPr({ ...running, agentReview: null, approvals: [] }, NOW, O);
-  assert.deepEqual([card?.state, card?.tag], ['reviewing', 'running 5m']);
+  assert.deepEqual([card?.state, card?.tag], ['reviewing', 'reviewing']);
   // a crashed task's leftover (older than 2 h), or a review already posted at this head, is not "running"
   const stale = { ...running, reviewRunningSince: iso(3 * 60 * MIN), agentReview: null, approvals: [] };
   assert.equal(classifyPr(stale, NOW, O)?.state, 'pending');
@@ -1174,7 +1174,7 @@ test('state label without a review at the head, or after a push', () => {
 
 test('state labels leave the running status alone: it beats the label', () => {
   const running = { ...noRev, reviewRunningSince: iso(4 * MIN) };
-  assert.equal(lab('error', running)?.tag, 'running 4m');
+  assert.equal(lab('error', running)?.detail, 'in review 4m');
   assert.equal(lab('pending', running)?.state, 'reviewing');
 });
 
