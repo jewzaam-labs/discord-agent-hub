@@ -46,7 +46,7 @@ export interface RawPr {
   reviewErrorAtHead?: boolean;
   // Description of that status (the reason name), when it has one.
   reviewErrorWhy?: string;
-  // startedAt is an optional addition to the contract: it gives the 'running <m>m' tag a real start time.
+  // startedAt is an optional addition to the contract: it gives the 'in review' time a real start time.
   checks: {
     name: string;
     status: 'queued' | 'in_progress' | 'completed';
@@ -108,7 +108,6 @@ export const AUTO_LABEL = 'automated-review';
 const PASSING = new Set(['success', 'neutral', 'skipped']);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-const mins = (ms: number) => Math.max(0, Math.floor(ms / 60_000));
 const ago = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -152,7 +151,6 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
     return { state: 'editing', tag: 'changes requested', tone: 'y', detail: `updated ${ago(now - updated)}` };
   // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): Editing until it is ready.
   if (p.isDraft) return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
-  const sha7 = p.headSha.slice(0, 7);
 
   // Only the owner's approval counts (another user's must not trigger a merge). Not tied to the head: the ruleset dismisses an approval on a
   // push that changes the diff and keeps it on a rebase, so GitHub's reviewDecision plus his non-dismissed approval is trusted
@@ -170,7 +168,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       state: 'approved',
       tag: blocking ?? 'ready to merge',
       tone: 'pu',
-      detail: `sha ${sha7}`,
+      detail: `updated ${ago(now - updated)}`,
       blocking,
       green,
       ...(inFlight ? { inFlight } : {}),
@@ -202,10 +200,10 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   const runStart = ms(p.reviewRunningSince);
   // A pending status beside a review at this head is a leftover
   if (runStart && !hasReview && now - runStart < RUNNING_MAX_MS)
-    return { state: 'reviewing', tag: `running ${mins(now - runStart)}m`, tone: 'b', detail: `sha ${sha7}` };
+    return { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: `in review ${ago(now - runStart)}` };
   if (rc?.status === 'in_progress') {
     const started = ms(rc.startedAt) || ms(p.pushedAt) || updated;
-    return { state: 'reviewing', tag: `running ${mins(now - started)}m`, tone: 'b', detail: `sha ${sha7}` };
+    return { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: `in review ${ago(now - started)}` };
   }
   const failedAt = ms(p.reviewFailed?.at);
   if (p.reviewFailed && newer(failedAt))
@@ -225,7 +223,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       detail: `remove the ${ERROR_LABEL} label to retry, or push`,
     };
   if (!hasReview && p.reviewLabel === 'reviewing')
-    return { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: `sha ${sha7}` };
+    return { state: 'reviewing', tag: 'reviewing', tone: 'b', detail: `in review ${ago(now - updated)}` };
   if (rc?.status === 'queued' || !hasReview) {
     const conflict = p.mergeable === 'CONFLICTING' || p.mergeStateStatus === 'DIRTY';
     return conflict
