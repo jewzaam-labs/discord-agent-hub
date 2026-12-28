@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Alerts, COALESCE_MS } from '../src/service/alerts.ts';
+import { recordingLogger } from '../testkit/recording-logger.ts';
+import { DiscordAdapter } from '../src/discord/adapter.ts';
+import type { DClient, DMessage } from '../src/discord/adapter.ts';
+import type { HubApi } from '../src/service/types.ts';
+import { Alerts, COALESCE_MS, MUTE_MS, parseAlerts } from '../src/service/alerts.ts';
 import type { AlertsPort } from '../src/service/alerts.ts';
 
-function rig(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-'))) {
-  let t = 1_000_000_000_000;
+function rig(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-')), t0 = 1_000_000_000_000) {
+  const logs: unknown[][] = [];
+  let t = t0;
   const timers: { at: number; fn: () => void }[] = [];
   const clock = {
     now: () => t,
@@ -20,14 +25,16 @@ function rig(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-'))) {
   };
   const log: string[] = [];
   const live = new Set<string>();
+  const state = { busy: false };
   let n = 0;
   const port: AlertsPort = {
     live: (id) => live.has(id),
+    busy: () => state.busy,
     create: async (name) => (log.push(`create:${name}`), live.add(`T${++n}`), `T${n}`),
     post: async (id, text) => void log.push(`post:${id}:${text}`),
     wake: async (id, text) => void log.push(`wake:${id}:${text}`),
   };
-  const a = new Alerts({ port, stateDir: dir, threadName: 'k3s alert triage', clock });
+  const a = new Alerts({ port, stateDir: dir, threadName: 'k3s alert triage', clock, log: recordingLogger(logs) });
   const advance = async (ms: number) => {
     t += ms;
     for (const h of timers.splice(0)) {
@@ -36,125 +43,355 @@ function rig(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-'))) {
     }
     await a.idle();
   };
-  const alert = (name: string, severity: string, status = 'firing', fp = name) => ({
-    status,
-    fingerprint: fp,
-    labels: { alertname: name, severity, namespace: 'ns1' },
-    annotations: { summary: `sum ${name}`, description: `desc ${name}` },
-    startsAt: '2026-01-01T00:00:00Z',
-  });
-  const send = (...alerts: unknown[]) => a.ingest({ version: '4', alerts });
-  return { a, log, live, advance, send, alert, dir, port, clock };
+  const alert = (name: string, severity = 'critical', status = 'firing', fp = name) =>
+    `hub-alert v1 ${status} ${fp} ${severity} ${name} ns1 2026-01-01T00:00:00Z\nsum ${name}`;
+  let mid = 100;
+  const send = (...blocks: string[]) => a.message(String(++mid), blocks.join('\n'));
+  const cycle = async (name: string) => {
+    send(alert(name, 'warning'));
+    send(alert(name, 'warning', 'resolved'));
+    await advance(60_000);
+  };
+  return { a, log, logs, live, state, advance, send, alert, dir, cycle, now: () => t };
 }
 const wakes = (log: string[]) => log.filter((l) => l.startsWith('wake:'));
 
-test('critical wakes one turn after the coalesce window, with the brief first', async () => {
+test('new critical and new warning both wake, one turn after the window, brief first', async () => {
   const r = rig();
   r.send(r.alert('A', 'critical'));
   await r.advance(COALESCE_MS - 1);
   assert.equal(r.log.length, 0);
-  r.send(r.alert('B', 'critical'));
+  r.send(r.alert('B', 'warning'));
   await r.advance(1);
   assert.equal(wakes(r.log).length, 1);
   const w = wakes(r.log)[0]!;
   assert.match(w, /triage thread/);
-  assert.match(w, /- firing critical A ns=ns1 startsAt=2026-01-01T00:00:00Z \| summary: sum A \| description: desc A/);
-  assert.match(w, /firing critical B/);
+  assert.match(w, /- firing critical A ns=ns1 startsAt=2026-01-01T00:00:00Z \| summary: sum A/);
+  assert.match(w, /firing warning B/);
   assert.deepEqual(
     r.log.filter((l) => l.startsWith('create:')),
     ['create:k3s alert triage'],
   );
 });
 
-test('warning does not wake; it is listed in the next woken turn; Watchdog is dropped', async () => {
+test('a repeat of a triaged firing alert posts and wakes nothing; Watchdog is dropped', async () => {
   const r = rig();
-  r.send(r.alert('W', 'warning'), r.alert('Watchdog', 'critical'), r.alert('InfoInhibitor', 'critical'));
-  await r.advance(COALESCE_MS * 2);
-  assert.equal(r.log.length, 0);
-  r.send(r.alert('C', 'critical'));
+  r.send(r.alert('A'), r.alert('Watchdog'), r.alert('InfoInhibitor'));
   await r.advance(COALESCE_MS);
-  const w = wakes(r.log)[0]!;
-  assert.match(w, /Recorded warnings[^]*firing warning W/);
-  assert.doesNotMatch(w, /Watchdog/);
-  // the second turn has no brief and no repeated warning
-  r.send(r.alert('D', 'critical'));
-  await r.advance(COALESCE_MS);
-  assert.doesNotMatch(wakes(r.log)[1]!, /triage thread|firing warning W/);
+  assert.equal(r.log.length - 1, 1); // create + one wake
+  assert.doesNotMatch(wakes(r.log)[0]!, /Watchdog/);
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS * 5);
+  assert.equal(wakes(r.log).length, 1);
+  assert.equal(r.log.filter((l) => l.startsWith('post:')).length, 0);
 });
 
-test('flapping warning wakes after 3 firing->resolved cycles', async () => {
+test('resolved: one line, no wake; after it the same alert is new again', async () => {
   const r = rig();
-  for (let i = 0; i < 3; i++) {
-    r.send(r.alert('F', 'warning'));
-    r.send(r.alert('F', 'warning', 'resolved'));
-  }
-  await r.advance(COALESCE_MS * 2);
-  assert.equal(r.log.length, 0); // resolved does not wake
-  r.send(r.alert('F', 'warning'));
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS);
+  r.send(r.alert('A', 'critical', 'resolved'));
+  await r.advance(1);
+  const posts = r.log.filter((l) => l.startsWith('post:'));
+  assert.equal(posts.length, 1);
+  assert.match(posts[0]!, /resolved critical A/);
+  assert.equal(wakes(r.log).length, 1);
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS);
+  assert.equal(wakes(r.log).length, 2);
+});
+
+test('a resolved alert is listed in the pending turn, not posted separately', async () => {
+  const r = rig();
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS);
+  r.send(r.alert('B'));
+  r.send(r.alert('A', 'critical', 'resolved'));
+  await r.advance(COALESCE_MS);
+  assert.equal(r.log.filter((l) => l.startsWith('post:')).length, 0);
+  assert.match(wakes(r.log)[1]!, /Resolved since the last turn:\n- resolved critical A/);
+});
+
+test('a storm becomes one turn with every alert', async () => {
+  const r = rig();
+  for (let i = 0; i < 50; i++) r.send(r.alert(`S${i}`, i % 2 ? 'warning' : 'critical'));
   await r.advance(COALESCE_MS);
   assert.equal(wakes(r.log).length, 1);
-  assert.match(wakes(r.log)[0]!, /firing warning F ns=ns1 FLAPPING/);
+  assert.equal((wakes(r.log)[0]!.match(/- firing /g) ?? []).length, 50);
 });
 
-test('cycles older than 6 h do not count', async () => {
+test('while the session is busy alerts queue into ONE turn after it stops', async () => {
   const r = rig();
-  for (let i = 0; i < 2; i++) {
-    r.send(r.alert('F', 'warning'));
-    r.send(r.alert('F', 'warning', 'resolved'));
-  }
-  await r.advance(7 * 3600_000);
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS);
+  r.state.busy = true;
+  r.send(r.alert('B'));
+  await r.advance(COALESCE_MS);
+  r.send(r.alert('C'));
+  await r.advance(COALESCE_MS * 3);
+  assert.equal(wakes(r.log).length, 1);
+  r.state.busy = false;
+  r.a.sessionChanged('T1');
+  await r.a.idle();
+  assert.equal(wakes(r.log).length, 2);
+  assert.match(wakes(r.log)[1]!, /firing critical B[^]*firing critical C/);
+});
+
+test('flapping: one flapping turn, then muted for 24 h, then one more', async () => {
+  const r = rig();
+  for (let i = 0; i < 3; i++) await r.cycle('F'); // each first firing is a normal new alert
+  const before = wakes(r.log).length;
+  assert.equal(before, 1); // timer fires only after 2 min of cycles: one batched turn
   r.send(r.alert('F', 'warning'));
-  r.send(r.alert('F', 'warning', 'resolved'));
+  await r.advance(COALESCE_MS);
+  assert.equal(wakes(r.log).length, before + 1);
+  assert.match(wakes(r.log).at(-1)!, /FLAPPING: 3 cycles in 6 h, find why it flaps/);
+  // muted: fire and resolve post nothing and wake nothing
+  const n = r.log.length;
+  for (let i = 0; i < 4; i++) await r.cycle('F');
+  r.send(r.alert('F', 'warning'));
+  await r.advance(COALESCE_MS * 3);
+  assert.equal(r.log.length, n);
+  // after the mute, still flapping (cycles within 6 h): one more flapping turn
+  await r.advance(MUTE_MS - 7 * 60_000);
+  for (let i = 0; i < 3; i++) await r.cycle('F');
   r.send(r.alert('F', 'warning'));
   await r.advance(COALESCE_MS);
-  assert.equal(r.log.length, 0);
+  assert.equal(wakes(r.log).filter((w) => /FLAPPING/.test(w)).length, 2); // the cycles after the mute may also give plain new-alert turns
 });
 
-test('caps: 4 turns an hour, then lines only plus one cap line per window', async () => {
+test('restart keeps thread, episodes, mute and the queued alerts', async () => {
   const r = rig();
-  for (let i = 0; i < 6; i++) {
-    r.send(r.alert(`X${i}`, 'critical'));
-    await r.advance(COALESCE_MS);
-  }
-  assert.equal(wakes(r.log).length, 4);
-  const posts = r.log.filter((l) => l.startsWith('post:'));
-  assert.equal(posts.length, 2);
-  assert.match(posts[0]!, /hour cap reached[^]*cap reached: at most 4 turns per hour/);
-  assert.doesNotMatch(posts[1]!, /at most 4 turns/); // one notice per window
-  await r.advance(3600_000);
-  r.send(r.alert('Y', 'critical'));
+  r.send(r.alert('A'));
   await r.advance(COALESCE_MS);
-  assert.equal(wakes(r.log).length, 5);
-});
-
-test('daily cap of 20', async () => {
-  const r = rig();
-  for (let i = 0; i < 22; i++) {
-    r.send(r.alert(`X${i}`, 'critical'));
-    await r.advance(COALESCE_MS);
-    await r.advance(16 * 60_000); // 3 per hour at most: stays under the hourly cap
-  }
-  assert.equal(wakes(r.log).length, 20);
-  assert.match(r.log.filter((l) => l.startsWith('post:')).join('\n'), /day cap reached/);
-});
-
-test('thread is reused, state survives a restart, and a closed thread is recreated', async () => {
-  const r = rig();
-  r.send(r.alert('A', 'critical'));
-  await r.advance(COALESCE_MS);
-  const r2 = rig(r.dir); // restart: same state dir, the port still knows T1
+  r.send(r.alert('Q')); // queued, not yet delivered when the hub restarts
+  const r2 = rig(r.dir, r.now());
   r2.live.add('T1');
-  r2.send(r2.alert('B', 'critical'));
+  r2.send(r2.alert('A')); // still an open episode: nothing
   await r2.advance(COALESCE_MS);
-  assert.deepEqual(
-    r2.log.map((l) => l.split(':')[0]),
-    ['wake'],
+  assert.equal(wakes(r2.log).length, 1);
+  assert.match(wakes(r2.log)[0]!, /^wake:T1:/);
+  assert.match(wakes(r2.log)[0]!, /firing critical Q/);
+  assert.doesNotMatch(wakes(r2.log)[0]!, /firing critical A|triage thread/);
+});
+
+test('a closed thread is recreated with the brief', async () => {
+  const r = rig();
+  r.send(r.alert('A'));
+  await r.advance(COALESCE_MS);
+  r.live.delete('T1');
+  r.send(r.alert('B'));
+  await r.advance(COALESCE_MS);
+  assert.equal(r.log.filter((l) => l.startsWith('create:')).length, 2);
+  assert.match(wakes(r.log)[1]!, /^wake:T2:[^]*triage thread/);
+});
+
+test('parser: valid, multi-alert with multi-line summary, dash namespace, malformed, outside text', () => {
+  const p = parseAlerts(
+    [
+      'noise before',
+      'hub-alert v1 firing abc123 critical KubePodCrashLooping monitoring 2026-01-01T00:00:00Z',
+      'Pod is crash looping',
+      'second line',
+      'hub-alert v1 resolved def456 warning NodeDisk - 2026-01-01T00:00:00.5+02:00',
+      'hub-alert v1 firing x',
+      'hub-alert v1 bogus a b c d 2026-01-01T00:00:00Z',
+      'hub-alert v1 firing g critical N ns yesterday',
+      'hub-alert v2 firing g critical N ns 2026-01-01T00:00:00Z',
+    ].join('\n'),
   );
-  assert.match(r2.log[0]!, /^wake:T1:/);
-  assert.doesNotMatch(r2.log[0]!, /triage thread/); // briefed already
-  r2.live.delete('T1'); // closed
-  r2.send(r2.alert('C', 'critical'));
+  assert.equal(p.alerts.length, 2);
+  assert.deepEqual(p.alerts[0], {
+    status: 'firing',
+    fingerprint: 'abc123',
+    severity: 'critical',
+    alertname: 'KubePodCrashLooping',
+    namespace: 'monitoring',
+    startsAt: '2026-01-01T00:00:00Z',
+    summary: 'Pod is crash looping\nsecond line',
+  });
+  assert.equal(p.alerts[1]!.namespace, '');
+  assert.equal(p.alerts[1]!.status, 'resolved');
+  assert.deepEqual(p.errors, ['bad header', 'bad header', 'bad startsAt']);
+});
+
+test('malformed blocks are logged with the message id and skipped', async () => {
+  const r = rig();
+  r.a.message('7', 'hub-alert v1 nonsense\n' + r.alert('A'));
+  assert.ok(r.logs.some((l) => l[0] === 'alert message block skipped' && l[1] === '7' && l[2] === 'bad header'));
+  await r.advance(COALESCE_MS);
+  assert.equal(wakes(r.log).length, 1);
+});
+
+test('cursor: ids at or below it are never reprocessed, also after a restart', async () => {
+  const r = rig();
+  r.a.message('50', r.alert('A'));
+  assert.equal(r.a.cursor(), '50');
+  r.a.message('50', r.alert('B'));
+  r.a.message('49', r.alert('C'));
+  r.a.message('51', null); // not an alert: cursor only
+  await r.advance(COALESCE_MS);
+  assert.equal(r.a.cursor(), '51');
+  assert.equal((wakes(r.log)[0]!.match(/- firing /g) ?? []).length, 1);
+  assert.equal(rig(r.dir).a.cursor(), '51');
+});
+
+test('dropped, truncated and failed alerts leave a warn with count and names', async () => {
+  const r = rig();
+  const many = Array.from({ length: 205 }, (_, i) => r.alert(`M${i}`));
+  r.send(...many);
+  const w = r.logs.find((l) => l[0] === 'alerts dropped: too many in one message')!;
+  assert.equal(w[2], 5);
+  assert.deepEqual(w[3], ['M200/M200', 'M201/M201', 'M202/M202', 'M203/M203', 'M204/M204']);
+  r.send(`hub-alert v1 firing LONG critical Long ns 2026-01-01T00:00:00Z\n${'x'.repeat(1500)}`);
+  assert.ok(r.logs.some((l) => l[0] === 'alert summary truncated' && l[1] === 'Long'));
+  // delivery failure: the batch stays queued, the log names it, and the next window retries
+  const r2 = rig();
+  r2.live.add('T0');
+  const ok = r2.a as unknown as { o: { port: { wake: () => Promise<void> } } };
+  ok.o.port.wake = async () => {
+    throw new Error('boom');
+  };
+  r2.a.message('1', r2.alert('Z'));
   await r2.advance(COALESCE_MS);
-  assert.equal(r2.log.filter((l) => l.startsWith('create:')).length, 1);
-  assert.match(wakes(r2.log)[1]!, /triage thread/); // the new thread gets the brief again
+  const e = r2.logs.find((l) => l[0] === 'alerts delivery failed, kept queued for a retry')!;
+  assert.equal(e[1], 1);
+  assert.deepEqual(e[2], ['new critical Z/ns1']);
+  assert.match(String(e[3]), /boom/);
+  // shutdown with queued alerts
+  r2.a.stop();
+  assert.ok(r2.logs.some((l) => l[0] === 'alerts still queued at shutdown, kept for the next start' && l[1] === 1));
+});
+
+// ---------- the adapter side ----------
+function adapterRig(cursor?: string) {
+  const handlers = new Map<string, (...a: any[]) => void>(); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const got: [string, string | null][] = [];
+  const logs: unknown[][] = [];
+  const history: DMessage[] = [];
+  let cur = cursor;
+  const msg = (id: string, o: Partial<DMessage>): DMessage =>
+    ({ id, channelId: 'ALERTS', content: '', channel: {} as never, author: { id: 'w', bot: true }, ...o }) as DMessage;
+  const channel = {
+    id: 'ALERTS',
+    isThread: () => false,
+    send: async () => msg('0', {}),
+    messages: {
+      delete: async () => {},
+      fetch: async (o: { after?: string; limit: number }) => ({
+        values: () =>
+          (o.after === undefined
+            ? history.slice(-o.limit)
+            : history
+                .filter((m) => BigInt(m.id) > BigInt(o.after!))
+                .sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
+                .slice(0, o.limit)
+          ).values(),
+      }),
+    },
+  };
+  const client = {
+    on: (e: string, fn: (...a: unknown[]) => void) => handlers.set(e, fn),
+    channels: { fetch: async () => channel },
+  };
+  const hub = {
+    setDiscordUp: () => {},
+    alertMessage: (id: string, text: string | null) => {
+      got.push([id, text]);
+      cur = id;
+    },
+    alertsCursor: () => cur,
+  } as unknown as HubApi;
+  const a = new DiscordAdapter({
+    client: client as unknown as DClient,
+    config: {
+      mainChannelId: 'MAIN',
+      userId: 'U',
+      fileRoots: [],
+      deny: [],
+      quarantineRoot: os.tmpdir(),
+      transcribeCommand: ['t'],
+      alerts: { channelId: 'ALERTS', webhookId: 'WH' },
+    },
+    deps: { log: recordingLogger(logs) },
+  });
+  a.attach(hub, {} as never);
+  return { a, got, logs, history, handlers, msg };
+}
+
+test('adapter: only the alert webhook counts, embed description first, content as fallback', () => {
+  const r = adapterRig('1');
+  const live = r.handlers.get('messageCreate')!;
+  live(r.msg('10', { webhookId: 'WH', embeds: [{ description: 'EMBED' }], content: 'ignored' }));
+  live(r.msg('11', { webhookId: 'WH', content: 'PLAIN' }));
+  live(r.msg('12', { webhookId: 'OTHER', content: 'x' }));
+  live(r.msg('13', { content: 'a human' }));
+  assert.deepEqual(r.got, [
+    ['10', 'EMBED'],
+    ['11', 'PLAIN'],
+    ['12', null],
+    ['13', null],
+  ]);
+  assert.ok(r.logs.some((l) => l[0] === 'alerts channel: message not from the alert webhook, ignored'));
+});
+
+test('adapter catch-up: fetches after the cursor, oldest first, in pages; first start only sets the cursor', async () => {
+  const r = adapterRig('100');
+  for (let i = 99; i <= 330; i++) r.history.push(r.msg(String(i), { webhookId: 'WH', content: `m${i}` }));
+  r.history.reverse(); // newest first, as Discord returns it
+  await r.a.catchUp();
+  assert.equal(r.got.length, 230); // 101..330, none at or below the cursor
+  assert.equal(r.got[0]![0], '101');
+  assert.equal(r.got.at(-1)![0], '330');
+  const first = adapterRig();
+  first.history.push(first.msg('5', { webhookId: 'WH', content: 'old' }));
+  await first.a.catchUp();
+  assert.deepEqual(first.got, [['5', null]]);
+});
+
+test('adapter: a live message during catch-up waits until the catch-up is done', async () => {
+  const r = adapterRig('1');
+  r.history.push(r.msg('2', { webhookId: 'WH', content: 'two' }), r.msg('3', { webhookId: 'WH', content: 'three' }));
+  const p = r.a.catchUp();
+  r.handlers.get('messageCreate')!(r.msg('4', { webhookId: 'WH', content: 'four' }));
+  assert.equal(r.got.length, 0);
+  await p;
+  assert.deepEqual(
+    r.got.map((g) => g[0]),
+    ['2', '3', '4'],
+  );
+});
+
+test('parser: offsets, blank-line endings, empty summary, truncated tail', () => {
+  const p = parseAlerts(
+    [
+      'hub-alert v1 firing a1 warning One ns 2026-01-01T00:00:00+02:00',
+      'has a summary',
+      '',
+      'hub-alert v1 firing a2 critical Two - 2026-01-01T00:00:00Z',
+      '',
+      'hub-alert v1 firing a3 critical Three ns 2026-01-01T00:00:00Z',
+      'summary cut mid-sen',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    p.alerts.map((a) => [a.alertname, a.summary]),
+    [
+      ['One', 'has a summary'],
+      ['Two', ''],
+      ['Three', 'summary cut mid-sen'],
+    ],
+  );
+  assert.equal(p.alerts[0]!.startsAt, '2026-01-01T00:00:00+02:00');
+  assert.deepEqual(p.errors, []);
+  // a header cut off by the 4096 limit is an error, not an alert
+  const cut = parseAlerts('hub-alert v1 firing a4 critical Four ns 2026-01-01T00:0');
+  assert.equal(cut.alerts.length, 0);
+  assert.equal(cut.errors.length, 1);
+});
+
+test('a truncated header is warned with the message id and skipped', () => {
+  const r = rig();
+  r.a.message('9', 'hub-alert v1 firing a4 crit');
+  assert.ok(r.logs.some((l) => l[0] === 'alert message block skipped' && l[1] === '9'));
 });

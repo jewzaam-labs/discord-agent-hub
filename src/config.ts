@@ -181,15 +181,18 @@ export function loadSettings(
   const alertsSec = section(root, 'alerts');
   let alerts: HubSettings['alerts'];
   if (alertsSec) {
-    const token = optStr(alertsSec, 'token', 'alerts.token');
-    if (!token) throw new Error('config.json: "alerts" needs "token"');
-    const parent = optStr(alertsSec, 'parentChannelId', 'alerts.parentChannelId');
-    if (parent !== undefined && !SNOWFLAKE.test(parent))
-      throw new Error('config.json: "alerts.parentChannelId" must be a string of digits');
+    const channelId = optStr(alertsSec, 'channelId', 'alerts.channelId');
+    const webhookId = optStr(alertsSec, 'webhookId', 'alerts.webhookId');
+    if (!channelId || !webhookId) throw new Error('config.json: "alerts" needs "channelId" and "webhookId"');
+    for (const [k, v] of [
+      ['channelId', channelId],
+      ['webhookId', webhookId],
+    ] as const)
+      if (!SNOWFLAKE.test(v)) throw new Error(`config.json: "alerts.${k}" must be a string of digits`);
     alerts = {
-      token,
+      channelId,
+      webhookId,
       threadName: optStr(alertsSec, 'threadName', 'alerts.threadName') ?? 'k3s alert triage',
-      ...(parent ? { parentChannelId: parent } : {}),
     };
   }
 

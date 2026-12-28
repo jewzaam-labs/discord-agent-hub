@@ -500,16 +500,16 @@ export class Hub implements HubApi {
       this.alerts = new Alerts({
         stateDir: this.settings.stateDir,
         threadName: ac.threadName,
-        ...(ac.parentChannelId ? { parentChannelId: ac.parentChannelId } : {}),
         log: this.log,
         clock: this.tracked,
         port: {
           live: (id) => !!this.live(id),
-          create: async (name, parent) => {
+          busy: (id) => threadState(this.mirror.get(id)) === 'running',
+          create: async (name) => {
             const before = new Set(Object.keys(this.store.state.threads));
-            await this.newThread(name, undefined, false, parent);
+            const text = await this.newThread(name, undefined, false);
             const id = Object.keys(this.store.state.threads).find((x) => !before.has(x));
-            if (!id) throw new Error('alert triage thread could not be created');
+            if (!id) throw new Error(`alert triage thread could not be created: ${text}`);
             return id;
           },
           post: async (id, text) => {
@@ -531,9 +531,12 @@ export class Hub implements HubApi {
       });
   }
 
-  /** Alertmanager webhook body (HubApi); a no-op when alerts are not configured. */
-  alertsIngest(payload: Record<string, unknown>): void {
-    this.alerts?.ingest(payload);
+  /** A message of the alerts channel (HubApi); a no-op when alerts are not configured. */
+  alertMessage(id: string, text: string | null): void {
+    this.alerts?.message(id, text);
+  }
+  alertsCursor(): string | undefined {
+    return this.alerts?.cursor();
   }
 
   setAuth(auth: AuthPort | null): void {
@@ -1010,6 +1013,7 @@ export class Hub implements HubApi {
   /** stop(): shuts the hub down. stop(threadId): interrupts that thread's running turn (HubApi). */
   async stop(threadId?: string): Promise<void> {
     if (threadId !== undefined) return this.interrupt(threadId);
+    this.alerts?.stop();
     this.stopped = true;
     this.started = false;
     this.abort?.abort();
@@ -1167,6 +1171,7 @@ export class Hub implements HubApi {
     try {
       if (e.type === 'session.updated') {
         this.mirror.set(e.key, e.session);
+        this.alerts?.sessionChanged(e.key);
         this.watchQuestion(e.key);
         this.syncStatus(e.key);
         this.publish();
@@ -2673,7 +2678,7 @@ export class Hub implements HubApi {
     return NONE;
   }
 
-  private async newThread(arg: string, startText?: string, parseFolder = true, parent?: string): Promise<string> {
+  private async newThread(arg: string, startText?: string, parseFolder = true): Promise<string> {
     let title = arg;
     let cwd: string | undefined;
     let note = '';
@@ -2710,7 +2715,7 @@ export class Hub implements HubApi {
         .trim() || 'new session';
     let id: string;
     try {
-      id = await this.chat.createThread(title, parent);
+      id = await this.chat.createThread(title);
     } catch (e) {
       this.log.error('new thread', { detail: full(e) });
       return `!new failed: the thread could not be created (${short(e).slice(0, 100)}).`;

@@ -59,6 +59,8 @@ export interface DMessage {
   id: string;
   channelId: string;
   guildId?: string | null;
+  webhookId?: string | null;
+  embeds?: { description?: string | null }[];
   channel: DChannel;
   author: { id: string; bot?: boolean };
   content: string;
@@ -78,7 +80,10 @@ export interface DChannel {
   setName?(n: string): Promise<unknown>;
   setArchived?(v: boolean): Promise<unknown>;
   threads?: { create(o: { name: string; type: number; autoArchiveDuration: number }): Promise<DChannel> };
-  messages?: { delete(id: string): Promise<unknown> };
+  messages?: {
+    delete(id: string): Promise<unknown>;
+    fetch?(o: { after?: string; limit: number }): Promise<{ values(): Iterable<DMessage> }>;
+  };
 }
 export interface DInteraction {
   id: string;
@@ -129,6 +134,7 @@ export interface AdapterConfig {
   quarantineRoot: string;
   transcribeCommand: string[]; // resolved by loadSettings (no machine default here)
   maxDiscordFileBytes?: number; // default 20 MiB
+  alerts?: { channelId: string; webhookId: string }; // the channel the Alertmanager webhook posts into
 }
 export interface AdapterDeps {
   download?: typeof media.download;
@@ -193,8 +199,8 @@ const uaLabel = (ua: string): string => {
 
 export class DiscordAdapter implements ChatPort, AuthNotifier {
   private client: DClient;
-  private cfg: Required<Omit<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir'>> &
-    Pick<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir'>;
+  private cfg: Required<Omit<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir' | 'alerts'>> &
+    Pick<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir' | 'alerts'>;
   private deps: AdapterDeps;
   private clock: Clock;
   private gwGate: (key: string) => boolean; // gateway error events can arrive in bursts: once a minute per kind
@@ -224,7 +230,9 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.hub = hub;
     this.auth = auth;
     const c = this.client;
-    c.on('messageCreate', (m: DMessage) => this.incoming(m));
+    c.on('messageCreate', (m: DMessage) =>
+      this.cfg.alerts && m.channelId === this.cfg.alerts.channelId ? this.alertIn(m) : this.incoming(m),
+    );
     c.on('messagePollVoteAdd', (a: DPollAnswer, uid: string) => this.vote(a, uid, true));
     c.on('messagePollVoteRemove', (a: DPollAnswer, uid: string) => this.vote(a, uid, false));
     c.on('messageUpdate', (_o: unknown, n: DMessage) => this.pollEnded(n));
@@ -243,9 +251,61 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     c.on('shardResume', (id: unknown) => {
       this.log.info('discord shard resumed', { shard: id });
       this.hub?.setDiscordUp(true);
+      void this.catchUp();
     });
-    c.on('clientReady', () => this.hub?.setDiscordUp(true));
+    c.on('clientReady', () => {
+      this.hub?.setDiscordUp(true);
+      void this.catchUp();
+    });
     c.on('shardReady', () => this.hub?.setDiscordUp(true));
+  }
+
+  // ---------- alerts channel ----------
+  private alertBuf: DMessage[] | null = null; // live messages held while a catch-up runs, so the cursor never skips older ones
+  private alertIn(m: DMessage): void {
+    if (this.alertBuf) this.alertBuf.push(m);
+    else this.alertHandle(m);
+  }
+  private alertHandle(m: DMessage): void {
+    const a = this.cfg.alerts;
+    if (!a || !this.hub?.alertMessage) return;
+    if (m.webhookId !== a.webhookId) {
+      this.log.debug('alerts channel: message not from the alert webhook, ignored', { id: m.id });
+      this.hub.alertMessage(m.id, null);
+      return;
+    }
+    this.hub.alertMessage(m.id, m.embeds?.[0]?.description || m.content || '');
+  }
+  /** Processes alerts-channel messages posted after the stored cursor (oldest first), e.g. while the hub was off. */
+  async catchUp(): Promise<void> {
+    const a = this.cfg.alerts;
+    if (!a || !this.hub?.alertMessage || this.alertBuf) return;
+    this.alertBuf = [];
+    try {
+      const ch = await this.channel(a.channelId);
+      const fetch = ch.messages?.fetch?.bind(ch.messages);
+      if (!fetch) throw new Error('alerts channel cannot list messages');
+      let after = this.hub.alertsCursor?.();
+      if (after === undefined) {
+        // first start: no history to replay; the newest message becomes the cursor
+        const newest = [...(await fetch({ limit: 1 })).values()][0];
+        if (newest) this.hub.alertMessage(newest.id, null);
+      } else
+        for (;;) {
+          const page = [...(await fetch({ after, limit: 100 })).values()].sort((x, y) =>
+            BigInt(x.id) < BigInt(y.id) ? -1 : 1,
+          );
+          for (const m of page) this.alertHandle(m);
+          if (page.length < 100) break;
+          after = page[page.length - 1]!.id;
+        }
+    } catch (e) {
+      this.log.warn('alerts catch-up failed', { detail: msgOf(e) });
+    } finally {
+      const buf = this.alertBuf;
+      this.alertBuf = null;
+      for (const m of buf ?? []) this.alertHandle(m);
+    }
   }
 
   /** Resolves when all queued work has finished (tests, shutdown). */
@@ -414,8 +474,8 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   }
 
   // ---------- ChatPort ----------
-  async createThread(title: string, parentChannelId?: string): Promise<string> {
-    const main = await this.channel(parentChannelId ?? 'main');
+  async createThread(title: string): Promise<string> {
+    const main = await this.channel('main');
     const name =
       title
         .split(/\r?\n/)[0]!

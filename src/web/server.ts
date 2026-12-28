@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
@@ -38,8 +37,6 @@ export interface ServerOptions {
   /** Origin of the drop service, allowed in connect-src. */
   dropOrigin?: string;
   now?: () => number;
-  /** Bearer token of POST /api/alerts/alertmanager; absent = the route answers 404. */
-  alertsToken?: string;
   /** Unexpected request failures (method and path only; never query or cookies). */
   log?: Logger;
 }
@@ -120,7 +117,6 @@ export function createServer(o: ServerOptions) {
 
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
   const authLimit = new RateLimit(30, 60_000, now);
-  const alertLimit = new RateLimit(60, 60_000, now); // one global bucket: behind Tailscale Funnel every request has the same source address
   const pingLimit = new RateLimit(120, 60_000, now); // recording start/stop/heartbeat pings: one heartbeat per 30 s is the norm
   const decodeSegment = (s: string): string => {
     try {
@@ -332,24 +328,6 @@ data: ${JSON.stringify(e.prefs)}
       const ready = h.runner && h.discord && h.drop !== false;
       if (p === '/healthz') return send(res, 200, { ok: true, ...h });
       return send(res, ready ? 200 : 503, { ready, ...h });
-    }
-
-    // Machine endpoint: bearer token only (no cookie, Origin or Host check; Funnel sends Host ...:10000).
-    if (p === '/api/alerts/alertmanager') {
-      if (!o.alertsToken || !hub.alertsIngest) throw new HttpError(404, 'not found');
-      if (method !== 'POST') throw new HttpError(405, 'method not allowed');
-      const m = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''));
-      const sha = (s: string): Buffer => crypto.createHash('sha256').update(s).digest();
-      if (!m || !crypto.timingSafeEqual(sha(m[1]!), sha(o.alertsToken))) {
-        authLimit.take(source);
-        throw new HttpError(401, 'unauthorized');
-      }
-      if (!authLimit.canTake(source) || !alertLimit.take('alerts')) throw new HttpError(429, 'too many requests');
-      const b = await readJson(req, 512 * 1024);
-      if (b['version'] !== '4' || !Array.isArray(b['alerts']))
-        throw new HttpError(400, 'not an Alertmanager v4 payload');
-      hub.alertsIngest(b);
-      return send(res, 202, { ok: true });
     }
 
     if (method === 'POST') {
