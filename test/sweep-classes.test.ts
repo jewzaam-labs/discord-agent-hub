@@ -116,7 +116,7 @@ test('prs: a throwing merged consumer is logged, and the merge is still not anno
 
 test('rules: store is an exclusive create and never rewrites an existing snapshot', () => {
   const d = tmp();
-  const snap = { hash: 'abcdef012345', map: { '/a/SESSION-BOOT.md': 'one' } };
+  const snap = { hash: 'abcdef012345', map: { '/a/.claude/rules/boot.md': 'one' } };
   rules.store(d, snap);
   const file = path.join(d, 'rules', `${snap.hash}.json`);
   fs.writeFileSync(file, '{"kept":"yes"}');

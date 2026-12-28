@@ -618,7 +618,7 @@ test('schedules: a reminder waits while Discord is down without spending retries
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
 });
 
-const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
 
 test('rules: live sessions get the changed lines (after the change held for two checks), stopped ones with their next message', async (t) => {
   const h = await started(t);
@@ -669,7 +669,7 @@ test('rules: a thread with no stored fingerprint gets the full rules; the acknow
     id
   ]!.rulesHash = undefined;
   assert.equal(await h.hub.checkRules(true), 1);
-  assert.match(h.runner.sent.at(-1)!.text, /SESSION-BOOT\.md \(complete\)\nBOOT RULE ONE/);
+  assert.match(h.runner.sent.at(-1)!.text, /boot\.md \(complete\)\nBOOT RULE ONE/);
   await final(h, id, 'Rules updated: nothing changes for me.');
   assert.equal(h.chat.said.at(-1)!.mention, false);
   h.runner.emit({ type: 'turn.finished', key: id, result: 'success' });

@@ -205,7 +205,7 @@ test('I2: a failed send does not record the new rules fingerprint', async (t) =>
   await h.runner.stop(id);
   await h.settle();
   fs.writeFileSync(
-    path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md'),
+    path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md'),
     'BOOT RULE ONE: changed.\nRULE THREE: x',
   );
   h.runner.failNext('send', 500);
@@ -227,7 +227,7 @@ const final = async (h: Harness, key: string, text: string) => {
   h.runner.emit({ type: 'assistant.text', key, text, final: true });
   await h.settle();
 };
-const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '_claude', 'templates', 'SESSION-BOOT.md');
+const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
 
 test('C0: the board cannot send signin or signout-all; the others still work', async (t) => {
   const h = await started(t);

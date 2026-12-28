@@ -19,7 +19,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test('snapshot: hash follows content, tolerates BOM, CRLF and missing files', () => {
-  const a = path.join(tmp, 'SESSION-BOOT.md');
+  const a = path.join(tmp, 'CLAUDE.md');
   fs.writeFileSync(a, '\uFEFFone\r\ntwo\r\n');
   const missing = path.join(tmp, 'gone.md');
   const s1 = snapshot([a, missing]);
@@ -41,12 +41,9 @@ test('store/load round-trip; load rejects bad hashes and missing', () => {
 });
 
 test('diff: added and removed lines per file, unchanged files skipped', () => {
-  const o = { '/a/SESSION-BOOT.md': 'keep\nold rule', 'C:\\b\\PROCESS.md': 'same' };
-  const n = { '/a/SESSION-BOOT.md': 'keep\nnew rule', 'C:\\b\\PROCESS.md': 'same', '/c/USER-RULES.md': 'fresh' };
-  assert.equal(
-    diff(o, n),
-    ['### SESSION-BOOT.md', '- old rule', '+ new rule', '### USER-RULES.md', '+ fresh'].join('\n'),
-  );
+  const o = { '/a/git-prs.md': 'keep\nold rule', 'C:\\b\\state.md': 'same' };
+  const n = { '/a/git-prs.md': 'keep\nnew rule', 'C:\\b\\state.md': 'same', '/c/replies.md': 'fresh' };
+  assert.equal(diff(o, n), ['### git-prs.md', '- old rule', '+ new rule', '### replies.md', '+ fresh'].join('\n'));
   assert.equal(diff(n, n), '');
   assert.equal(diff(null, { '/x/A.md': 'l1' }), '### A.md\n+ l1');
   assert.equal(diff(null, { 'C:\\x\\B.md': 'l1' }), '### B.md\n+ l1');
@@ -59,12 +56,12 @@ test('diff: long lines and output are truncated', () => {
   assert.ok(big.length < 400);
 });
 
-test('full: only the rules files, in full, truncated at max', () => {
-  const m = { '/a/SESSION-BOOT.md': 'boot', '/a/PROCESS.md': 'proc', '/a/USER-RULES.md': 'user' };
+test('full: only the .claude/rules files, in full, truncated at max', () => {
+  const m = { '/a/.claude/rules/git.md': 'git', '/a/CLAUDE.md': 'root', 'C:\\a\\.claude\\rules\\x.md': 'win' };
   const s = full(m);
-  assert.ok(s.includes('### SESSION-BOOT.md (complete)\nboot') && s.includes('### USER-RULES.md (complete)\nuser'));
-  assert.ok(!s.includes('proc'));
-  assert.ok(full({ '/a/SESSION-BOOT.md': 'z'.repeat(100) }, 50).includes('truncated'));
+  assert.ok(s.includes('### git.md (complete)\ngit') && s.includes('### x.md (complete)\nwin'));
+  assert.ok(!s.includes('root'));
+  assert.ok(full({ '/a/.claude/rules/z.md': 'z'.repeat(100) }, 50).includes('truncated'));
 });
 
 test('bundle: ack vs prefix variants', () => {
@@ -75,28 +72,24 @@ test('bundle: ack vs prefix variants', () => {
   assert.ok(a.startsWith('[Hub notice') && p.startsWith('[Hub notice'));
 });
 
-test('defaultRulesConfig: the five watched files', () => {
-  const c = defaultRulesConfig('/src', '/home/u');
-  assert.deepEqual(
-    c.files.map((f) => f.replaceAll('\\', '/')),
-    [
-      '/src/_claude/templates/SESSION-BOOT.md',
-      '/src/_claude/PROCESS.md',
-      '/src/_claude/templates/USER-RULES.md',
-      '/home/u/.claude/CLAUDE.md',
-      '/src/CLAUDE.md',
-    ],
-  );
-  assert.equal(c.userRulesFile, c.files[2]);
-  assert.equal(c.sourceRoot, '/src');
+test('defaultRulesConfig: home and source CLAUDE.md plus every .claude/rules/*.md, listed at read time', () => {
+  const src = fs.mkdtempSync(path.join(tmp, 'src-'));
+  const c = defaultRulesConfig(src, '/home/u');
+  const rel = () => c.files.slice(1).map((f) => path.relative(src, f).replaceAll('\\', '/'));
+  assert.ok(c.files[0]!.replaceAll('\\', '/').endsWith('/home/u/.claude/CLAUDE.md'));
+  assert.deepEqual(rel(), ['CLAUDE.md']);
+  fs.mkdirSync(path.join(src, '.claude', 'rules'), { recursive: true });
+  for (const n of ['b.md', 'a.md', 'skip.txt']) fs.writeFileSync(path.join(src, '.claude', 'rules', n), 'x');
+  assert.deepEqual(rel(), ['CLAUDE.md', '.claude/rules/a.md', '.claude/rules/b.md']);
+  assert.equal(c.sourceRoot, src);
 });
 
-test('curatorPrompt: embeds the rule (capped), the files and the user rules file', () => {
+test('curatorPrompt: embeds the rule (capped), the files and the rules dir', () => {
   const cfg = defaultRulesConfig('/src', '/home/u');
   const p = curatorPrompt('never do ' + 'x'.repeat(5000), cfg);
   assert.ok(p.includes('<rule>\nnever do ') && !p.includes('x'.repeat(2001)));
   for (const f of cfg.files) assert.ok(p.includes(f));
-  assert.ok(p.includes(`New rules go in ${cfg.userRulesFile}`));
+  assert.ok(p.includes('/src/.claude/rules/') && !p.includes('(user, <date>)'));
   assert.ok(p.includes('AskUserQuestion'));
 });
 
