@@ -93,6 +93,8 @@ export interface Classified {
   detail: string;
   blocking?: string;
   green?: boolean;
+  // An approved PR whose review is still under way (label pending / reviewing): the board groups it by this, not by the approval.
+  inFlight?: 'pending' | 'reviewing';
 }
 
 const REVIEW_CHECK = 'automated-review';
@@ -163,7 +165,16 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       !blocking &&
       p.mergeStateStatus === 'CLEAN' &&
       checks.every((c) => c.status === 'completed' && PASSING.has((c.conclusion ?? '').toLowerCase()));
-    return { state: 'approved', tag: blocking ?? 'ready to merge', tone: 'pu', detail: `sha ${sha7}`, blocking, green };
+    const inFlight = p.reviewLabel === 'pending' || p.reviewLabel === 'reviewing' ? p.reviewLabel : undefined;
+    return {
+      state: 'approved',
+      tag: blocking ?? 'ready to merge',
+      tone: 'pu',
+      detail: `sha ${sha7}`,
+      blocking,
+      green,
+      ...(inFlight ? { inFlight } : {}),
+    };
   }
 
   // The automatic review covers every PR of an auto-review owner; any other PR only once it carries a state label (or the legacy label),
@@ -418,6 +429,7 @@ export class PrFeed {
           tone: c.tone,
           detail: c.detail,
           ...(p.queued ? { queued: true } : {}),
+          ...(c.inFlight ? { inFlight: c.inFlight } : {}),
           updatedAt: ms(p.updatedAt),
         });
       }

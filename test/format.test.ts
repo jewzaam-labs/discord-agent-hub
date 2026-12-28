@@ -107,6 +107,23 @@ test('foldApproved: an approved PR is a Ready card labelled approved, with the b
   );
 });
 
+test('foldApproved: approved with a review still pending / reviewing is grouped by that label, not Ready', () => {
+  const c = (key: string, inFlight: string) => ({
+    key,
+    state: 'approved',
+    tag: 'ready to merge',
+    tone: 'pu',
+    inFlight,
+  });
+  assert.deepEqual(
+    foldApproved([c('a#1', 'reviewing'), c('a#2', 'pending')]).map((x) => [x.state, x.tag]),
+    [
+      ['reviewing', 'approved · reviewing'],
+      ['pending', 'approved · pending'],
+    ],
+  );
+});
+
 test('voice recording helpers', () => {
   assert.equal(recExt('audio/mp4;codecs=mp4a.40.2'), '.m4a');
   assert.equal(recExt('audio/ogg;codecs=opus'), '.ogg');

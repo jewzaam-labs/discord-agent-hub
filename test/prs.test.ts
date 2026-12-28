@@ -1189,6 +1189,13 @@ test('state label precedence: draft, dismissed, approved, changes requested, con
   assert.equal(lab('ready', { ...atHead, mergeable: 'CONFLICTING' })?.tag, 'conflict');
 });
 
+test('approved + automated-review/reviewing or pending carries inFlight so the board does not show it as Ready', () => {
+  const appr = { ...atHead, reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN' };
+  assert.equal(lab('reviewing', appr)?.inFlight, 'reviewing');
+  assert.equal(lab('pending', appr)?.inFlight, 'pending');
+  assert.equal(lab('ready', appr)?.inFlight, undefined);
+});
+
 test('a state label opts a PR in to the review lists like the automated-review label', () => {
   const plain = { ...noRev, repo: 'someone/hub' };
   assert.equal(classifyPr(pr(plain), NOW, O)?.tag, 'no auto review');
