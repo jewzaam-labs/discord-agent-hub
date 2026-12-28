@@ -370,15 +370,19 @@ button:disabled {
   font-size: 12px;
   cursor: pointer;
 }
-.sch.td {
+.sch.wr {
   align-items: flex-start;
 }
-.sch.td .tx {
+.sch.wr .tx {
   white-space: normal;
   overflow-wrap: anywhere; /* the whole todo shows: normal word wrap, long tokens break */
 }
-.sch.td .cb {
-  flex: none;
+.sch.wr .cb,
+.sch.wr .x,
+.sch.wr .rs,
+.sch.wr .tm,
+.sch.wr .ag {
+  flex: none; /* row actions keep their size; only the text wraps */
 }
 .sch.dim .tx {
   color: var(--mut);
@@ -1593,6 +1597,7 @@ button:disabled {
   /* the PR feed is failing: the entry is muted red and says why on a second line (no hover on a phone) */
   #pmenu .pent.bad {
     flex-wrap: wrap;
+    align-items: center;
     color: #d9726b;
     padding-bottom: 8px;
   }
@@ -1660,8 +1665,17 @@ button:disabled {
     place-items: center;
     font-size: 24px;
   }
-  .pop.sheet .sch.td .tx {
+  .pop.sheet .sch.wr .tx {
     padding: 10px 0; /* first line level with the 44px checkbox */
+  }
+  .pop.sheet .sch.sc {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .pop.sheet .sch.sc .tx {
+    flex: 1 1 100%; /* narrow sheet: text takes its own full-width line under action, time and tag */
+    order: 1;
+    padding: 0 0 10px;
   }
   #main {
     grid-template-columns: minmax(0, 1fr); /* 1fr alone grows to the widest thread name */

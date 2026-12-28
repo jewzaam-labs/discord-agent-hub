@@ -714,7 +714,7 @@ function schedPop(only, label) {
     items,
     (it) => {
       const open = it.status === 'open';
-      const row = h('div', 'sch' + (open ? '' : ' dim'));
+      const row = h('div', 'sch wr sc' + (open ? '' : ' dim'));
       let actEl;
       if (open) actEl = on(h('span', 'x', '✕ Cancel'), 'click', () => act('/api/schedule/' + it.id + '/cancel'));
       else if (it.status === 'cancelled' || it.status === 'failed')
@@ -729,7 +729,7 @@ function schedPop(only, label) {
       if (open) tm.dataset.due = String(it.due);
       else tm.dataset.since = String(it.closedAt || it.due);
       paintTm(tm);
-      const tx = h('span', 'tx t1', it.text);
+      const tx = h('span', 'tx', it.text);
       tx.title = it.text;
       row.append(actEl, tm, tx);
       if (it.origin === 'agent')
@@ -750,7 +750,7 @@ function todoPop(only, label) {
     items,
     (it) => {
       const done = !!it.done;
-      const row = h('div', 'sch td' + (done ? ' dim' : ''));
+      const row = h('div', 'sch wr' + (done ? ' dim' : ''));
       const cb = h('span', 'cb', done ? '☑' : '☐');
       cb.title = done ? 'Mark not done' : 'Mark done';
       on(cb, 'click', () => act('/api/todo/' + it.id + '/done', { done: !done }));

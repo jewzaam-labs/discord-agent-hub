@@ -1,5 +1,5 @@
-// Todo-wrap check: throwaway dev hub (PORT, default 18464), a 140-char todo, headless Chrome on desktop and a 390px phone. Asserts the todos popup
-// shows the whole text (no overflow, more than one line) and saves screenshots to OUT. Not part of make check. Usage:
+// Wrap check: throwaway dev hub (PORT, default 18464), a 140-char todo and a 140-char schedule, headless Chrome on desktop and a 390px phone. Asserts the todos and
+// schedules popups show the whole text (no overflow, more than one line) and saves screenshots to OUT. Not part of make check. Usage:
 //   PW_DIR=<dir containing node_modules/playwright-core> OUT=<dir> node scripts/todo-wrap-check.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,6 +27,14 @@ const LONG =
   '[agent] After weather-service#7, weather-exporter#8, timeOfDay#9 and the nightly-rollup-job land, rerun the whole flat-frame calibration end to end';
 svc.hub.todos.add(A, LONG.slice(0, 140));
 svc.hub.todos.add(A, 'short one');
+svc.hub.schedules.add({
+  kind: 'session',
+  threadId: A,
+  due: now + 3600e3,
+  text: LONG.slice(0, 140),
+  origin: 'agent',
+  createdAt: now,
+});
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 let bad = 0;
 for (const [label, vp] of [
@@ -36,22 +44,24 @@ for (const [label, vp] of [
   const ctx = await browser.newContext({ viewport: vp });
   await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
   const page = await ctx.newPage();
-  await page.goto(`http://127.0.0.1:${PORT}/`);
-  await page.waitForSelector('.s');
-  await page.locator('[data-rp="todo:' + A + '"]').click();
-  const tx = page.locator('.sch.td .tx', { hasText: 'After weather' }).first();
-  await tx.waitFor();
-  const m = await tx.evaluate((e) => ({
-    sw: e.scrollWidth,
-    cw: e.clientWidth,
-    h: e.getBoundingClientRect().height,
-    lh: parseFloat(getComputedStyle(e).lineHeight) || 16,
-    t: e.textContent,
-  }));
-  const ok = m.sw <= m.cw && m.h > m.lh * 1.5 && m.t.length === 140;
-  console.log(ok ? 'OK  ' : 'FAIL', label, JSON.stringify(m));
-  if (!ok) bad++;
-  await page.screenshot({ path: `${OUT}/todo-wrap-${label}.png` });
+  for (const kind of ['todo', 'sched']) {
+    await page.goto(`http://127.0.0.1:${PORT}/`); // fresh page: an open popup covers the other chip
+    await page.waitForSelector('.s');
+    await page.locator('[data-rp="' + kind + ':' + A + '"]').click();
+    const tx = page.locator('.sch.wr .tx', { hasText: 'After weather' }).first();
+    await tx.waitFor();
+    const m = await tx.evaluate((e) => ({
+      sw: e.scrollWidth,
+      cw: e.clientWidth,
+      h: e.getBoundingClientRect().height,
+      lh: parseFloat(getComputedStyle(e).lineHeight) || 16,
+      t: e.textContent,
+    }));
+    const ok = m.sw <= m.cw && m.h > m.lh * 1.5 && m.t.length === 140;
+    console.log(ok ? 'OK  ' : 'FAIL', kind, label, JSON.stringify(m));
+    if (!ok) bad++;
+    await page.screenshot({ path: `${OUT}/${kind}-wrap-${label}.png` });
+  }
   await ctx.close();
 }
 await browser.close();
