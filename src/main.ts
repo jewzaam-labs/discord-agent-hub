@@ -161,6 +161,9 @@ export async function start(
           gzDir: hubGzDir(settings.stateDir),
           quarantineRoot: settings.quarantineRoot,
           transcribeCommand: settings.transcribeCommand,
+          ...(settings.alerts
+            ? { alerts: { channelId: settings.alerts.channelId, webhookId: settings.alerts.webhookId } }
+            : {}),
         },
         deps: { log: log.child('hub.discord') },
       });
@@ -214,7 +217,6 @@ export async function start(
       hub,
       auth,
       settings: settings.board,
-      ...(settings.alerts ? { alertsToken: settings.alerts.token } : {}),
       log: log.child('hub.web'),
       devInsecureLoopback: dev,
       dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,

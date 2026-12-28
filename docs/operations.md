@@ -252,18 +252,35 @@ Usage limit: when a turn ends with `limit.reached` and a parseable reset time, t
 
 ### Alertmanager triage thread
 
-`POST /api/alerts/alertmanager` receives Alertmanager webhooks (version 4, `send_resolved: true`) and feeds ONE triage thread. Off unless `config.json` has an `alerts` section (without it the route answers 404).
+Alertmanager posts into a Discord channel through a webhook (`discord_configs`); the hub reads that channel and feeds ONE triage thread under the main channel. Off unless `config.json` has an `alerts` section.
 
-| Key                      | Meaning                                                                                                                                                                                        |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `alerts.token`           | Required. The bearer token Alertmanager sends (`Authorization: Bearer <token>`). Keep the real value out of git.                                                                               |
-| `alerts.threadName`      | Triage thread title, default `k3s alert triage`.                                                                                                                                               |
-| `alerts.parentChannelId` | Optional channel to create the thread in (default: the hub's main channel). Threads outside the main channel do not take owner replies from Discord; leave it unset unless you only read them. |
+| Key                 | Meaning                                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `alerts.channelId`  | Required. The channel the webhook posts into.                                                                   |
+| `alerts.webhookId`  | Required. Only messages with this `webhookId` count; anything else in the channel is ignored (logged at debug). |
+| `alerts.threadName` | Triage thread title, default `k3s alert triage`.                                                                |
 
-- No cookie, Origin or Host check; only the bearer token (constant-time compare). Responses: 202 accepted (also when all alerts were filtered), 400 bad JSON or not version 4, 401 bad or missing token, 413 body over 512 KiB, 404 not configured. One global limit of 60 requests a minute (429), and failed tokens count against the sign-in limiter.
-- Public URL via Tailscale Funnel (owner-run, not done by the hub): `https://thelenorith.taildd0025.ts.net:10000/api/alerts/alertmanager`, exposed with `tailscale funnel --bg --https=10000 --set-path=/api/alerts/alertmanager https+insecure://100.115.134.81:8443/api/alerts/alertmanager`.
-- Rules: `Watchdog` and `InfoInhibitor` are dropped. A critical firing alert wakes a turn. A warning is recorded and listed in the next woken turn; it wakes a turn only when it flaps (3 or more firing to resolved cycles of one fingerprint within 6 h). Alerts are coalesced for 2 minutes. At most 4 woken turns an hour and 20 a day; beyond that the alert lines are posted to the thread without a turn, plus one "cap reached" line per window.
-- The thread id and the fingerprint history are kept in `<stateDir>/alerts.json`. A thread that is missing or closed is recreated with the same name and the fixed brief. Alerts waiting in the 2 minute window are lost on a restart. The thread runs in normal mode.
+Owner setup: create the channel, create a webhook in it (its id is `alerts.webhookId`; the webhook URL is the Alertmanager secret and stays out of git), and give the hub bot View Channel and Read Message History there.
+
+Message format. The cluster template puts one block per alert into the embed description (the hub falls back to the message content):
+
+```
+hub-alert v1 <status> <fingerprint> <severity> <alertname> <namespace> <startsAt RFC3339>
+<summary text, zero or more lines, until the next "hub-alert v1" line or the end>
+```
+
+`<status>` is `firing` or `resolved`; `<namespace>` is `-` when the label is absent. Text outside blocks is ignored. A malformed block is logged (message id and reason) and skipped.
+
+Catch-up: the id of the last processed message is kept in `<stateDir>/alerts.json`. On ready and after a reconnect the hub fetches the messages after it (oldest first, 100 at a time) so alerts posted while the hub was off are triaged; an id at or below the cursor is never processed again. On the very first start there is no cursor: the newest message becomes it and older history is not replayed.
+
+Rules:
+
+- `Watchdog` and `InfoInhibitor` are dropped.
+- Every NEW firing alert (critical or warning; its fingerprint has no open firing episode) wakes a triage turn. Alerts are coalesced for 2 minutes; while the thread's session runs a turn, new alerts queue and go into ONE turn when it stops, so a storm is one big turn and nothing is dropped.
+- A repeat notification of an already triaged firing alert posts and wakes nothing; the episode ends on resolved. A resolved alert is one line in the thread (or a line in the pending turn), never a wake.
+- Flapping is the only throttle: a fingerprint with 3 or more firing to resolved cycles within 6 h gets ONE flapping turn ("N cycles in 6 h, find why it flaps"), then its events post nothing and wake nothing for 24 h. After the mute, if it still flaps, it gets one more flapping turn and another 24 h mute.
+- Loss is never silent: alerts dropped (more than 200 blocks in one message, a full queue of 1000), summaries cut at 1000 characters, failed deliveries (the batch stays queued and is retried after the next window) and alerts still queued at shutdown each log a warning or error with the count and the alert names.
+- Thread id, open episodes, flap history, mutes, the queue and the cursor are kept in `<stateDir>/alerts.json`, so a restart neither re-wakes triaged alerts nor loses queued ones. A thread that is missing or closed is recreated with the same name and the fixed brief. The thread runs in normal mode.
 
 ### Thread-to-thread messages
 
