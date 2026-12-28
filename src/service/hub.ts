@@ -1303,13 +1303,16 @@ export class Hub implements HubApi {
         const key = e.resetsAt ?? '';
         const now = this.clock.now();
         if (key !== this.limitNotice.key || now - this.limitNotice.at > LIMIT_NOTICE_MS) {
-          this.limitNotice = { key, at: now };
-          await this.safe('say', () =>
-            this.chat.say('main', {
-              text: `⚠ usage limit reached, resets ${Number.isNaN(at) ? 'unknown' : fmtDue(at)}. Threads continue automatically.`,
-              mention: true,
-            }),
-          );
+          const when = Number.isNaN(at) ? 'unknown' : fmtDue(at);
+          const more = Number.isNaN(at) ? 'No automatic continue is scheduled.' : 'Threads continue automatically.';
+          const prev = this.limitNotice;
+          this.limitNotice = { key, at: now }; // claimed before the await: a concurrent thread's event must not post a second one
+          try {
+            await this.chat.say('main', { text: `⚠ usage limit reached, resets ${when}. ${more}`, mention: true });
+          } catch (err) {
+            this.limitNotice = prev; // a failed say is retried by the next thread's event
+            this.log.warn(`limit notice not sent: ${full(err)}`);
+          }
         }
         this.addChat({ threadId: id, role: 'system', text, quiet: true });
         await this.safe('say', () => this.chat.say(id, { text, silent: true }));
