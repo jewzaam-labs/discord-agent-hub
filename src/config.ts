@@ -183,15 +183,16 @@ export function loadSettings(
   if (alertsSec) {
     const channelId = optStr(alertsSec, 'channelId', 'alerts.channelId');
     const webhookId = optStr(alertsSec, 'webhookId', 'alerts.webhookId');
-    if (!channelId || !webhookId) throw new Error('config.json: "alerts" needs "channelId" and "webhookId"');
+    if (!channelId) throw new Error('config.json: "alerts" needs "channelId"');
     for (const [k, v] of [
       ['channelId', channelId],
       ['webhookId', webhookId],
     ] as const)
-      if (!SNOWFLAKE.test(v)) throw new Error(`config.json: "alerts.${k}" must be a string of digits`);
+      if (v !== undefined && !SNOWFLAKE.test(v))
+        throw new Error(`config.json: "alerts.${k}" must be a string of digits`);
     alerts = {
       channelId,
-      webhookId,
+      ...(webhookId ? { webhookId } : {}),
       threadName: optStr(alertsSec, 'threadName', 'alerts.threadName') ?? 'k3s alert triage',
     };
   }

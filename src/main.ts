@@ -162,7 +162,12 @@ export async function start(
           quarantineRoot: settings.quarantineRoot,
           transcribeCommand: settings.transcribeCommand,
           ...(settings.alerts
-            ? { alerts: { channelId: settings.alerts.channelId, webhookId: settings.alerts.webhookId } }
+            ? {
+                alerts: {
+                  channelId: settings.alerts.channelId,
+                  ...(settings.alerts.webhookId ? { webhookId: settings.alerts.webhookId } : {}),
+                },
+              }
             : {}),
         },
         deps: { log: log.child('hub.discord') },

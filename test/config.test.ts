@@ -248,3 +248,21 @@ test('loadSettings: bumpSourceOwners is read when set and left absent otherwise'
   );
   withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpSourceOwners, undefined));
 });
+
+test('loadSettings: alerts needs channelId; webhookId is optional but must be digits', () => {
+  const at = (alerts: unknown) => {
+    let out: ReturnType<typeof loadSettings> | undefined;
+    withDir({ ...ids, alerts }, (dir) => void (out = loadSettings(dir, {})));
+    return out!;
+  };
+  assert.deepEqual(at({ channelId: '123456789012345678' }).alerts, {
+    channelId: '123456789012345678',
+    threadName: 'k3s alert triage',
+  });
+  assert.equal(
+    at({ channelId: '123456789012345678', webhookId: '223456789012345678' }).alerts?.webhookId,
+    '223456789012345678',
+  );
+  assert.throws(() => at({}), /needs "channelId"/);
+  assert.throws(() => at({ channelId: '123456789012345678', webhookId: 'abc' }), /alerts.webhookId/);
+});

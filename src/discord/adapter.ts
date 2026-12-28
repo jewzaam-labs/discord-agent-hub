@@ -134,7 +134,7 @@ export interface AdapterConfig {
   quarantineRoot: string;
   transcribeCommand: string[]; // resolved by loadSettings (no machine default here)
   maxDiscordFileBytes?: number; // default 20 MiB
-  alerts?: { channelId: string; webhookId: string }; // the channel the Alertmanager webhook posts into
+  alerts?: { channelId: string; webhookId?: string }; // the channel the Alertmanager webhook posts into; webhookId pins one webhook, absent = any webhook
 }
 export interface AdapterDeps {
   download?: typeof media.download;
@@ -269,7 +269,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   private alertHandle(m: DMessage): void {
     const a = this.cfg.alerts;
     if (!a || !this.hub?.alertMessage) return;
-    if (m.webhookId !== a.webhookId) {
+    if (a.webhookId ? m.webhookId !== a.webhookId : !m.webhookId) {
       this.log.debug('alerts channel: message not from the alert webhook, ignored', { id: m.id });
       this.hub.alertMessage(m.id, null);
       return;

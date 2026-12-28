@@ -270,7 +270,7 @@ test('dropped, truncated and failed alerts leave a warn with count and names', a
 });
 
 // ---------- the adapter side ----------
-function adapterRig(cursor?: string) {
+function adapterRig(cursor?: string, webhookId: string | null = 'WH') {
   const handlers = new Map<string, (...a: any[]) => void>(); // eslint-disable-line @typescript-eslint/no-explicit-any
   const got: [string, string | null][] = [];
   const logs: unknown[][] = [];
@@ -329,7 +329,7 @@ function adapterRig(cursor?: string) {
       deny: [],
       quarantineRoot: os.tmpdir(),
       transcribeCommand: ['t'],
-      alerts: { channelId: 'ALERTS', webhookId: 'WH' },
+      alerts: { channelId: 'ALERTS', ...(webhookId ? { webhookId } : {}) },
     },
     deps: { log: recordingLogger(logs), clock: clock as never },
   });
@@ -540,4 +540,18 @@ test('I2: an empty webhook message warns with its id and still moves the cursor'
     r.logs.some((l) => l[0] === 'alert message has no text (check the Message Content intent)' && l[1] === '40'),
   );
   assert.equal(r.a.cursor(), '40');
+});
+
+test('adapter: without a pinned webhookId any webhook message counts, users and bots do not', () => {
+  const r = adapterRig('1', null);
+  const live = r.handlers.get('messageCreate')!;
+  live(r.msg('10', { webhookId: 'ANY', content: 'a' }));
+  live(r.msg('11', { webhookId: 'OTHER', content: 'b' }));
+  live(r.msg('12', { content: 'a user or bot' }));
+  assert.deepEqual(r.got, [
+    ['10', 'a'],
+    ['11', 'b'],
+    ['12', null],
+  ]);
+  assert.ok(r.logs.some((l) => l[0] === 'alerts channel: message not from the alert webhook, ignored'));
 });
