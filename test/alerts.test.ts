@@ -7,7 +7,17 @@ import { recordingLogger } from '../testkit/recording-logger.ts';
 import { DiscordAdapter } from '../src/discord/adapter.ts';
 import type { DClient, DMessage } from '../src/discord/adapter.ts';
 import type { HubApi } from '../src/service/types.ts';
-import { Alerts, COALESCE_MS, DEBOUNCE_MS, MUTE_MS, PRUNE_MS, alertKey, filterAlerts } from '../src/service/alerts.ts';
+import {
+  Alerts,
+  safeUrl,
+  triageBrief,
+  COALESCE_MS,
+  DEBOUNCE_MS,
+  MUTE_MS,
+  PRUNE_MS,
+  alertKey,
+  filterAlerts,
+} from '../src/service/alerts.ts';
 import type { AlertsPort } from '../src/service/alerts.ts';
 
 type L = Record<string, string>;
@@ -368,7 +378,11 @@ test('adapter: a pinned webhookId rings the doorbell only for that webhook', () 
   live(r.msg('11', { webhookId: 'OTHER' }));
   live(r.msg('12', { content: 'a human' }));
   assert.equal(r.rings(), 1);
-  assert.ok(r.logs.some((l) => l[0] === 'alerts channel: message not from the alert webhook, ignored'));
+  assert.deepEqual(
+    r.logs.filter((l) => l[0] === 'alerts channel: message from a different webhook, ignored'),
+    [['alerts channel: message from a different webhook, ignored', '11', 'OTHER']],
+  );
+  assert.ok(r.logs.some((l) => l[0] === 'alerts channel: message not from a webhook, ignored' && l[1] === '12'));
 });
 
 test('adapter: without a pinned webhookId any webhook message rings, users and bots do not; a reconnect rings', () => {
@@ -381,4 +395,25 @@ test('adapter: without a pinned webhookId any webhook message rings, users and b
   r.handlers.get('shardResume')!(0);
   r.handlers.get('clientReady')!();
   assert.equal(r.rings(), 4);
+});
+
+test('the Prometheus URL is logged and briefed without userinfo or query', async () => {
+  assert.equal(safeUrl('http://user:secret@p.example:9090/base/?token=x'), 'http://p.example:9090/base');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-'));
+  const logs: unknown[][] = [];
+  const a = new Alerts({
+    port: { live: () => true, busy: () => false, create: async () => 'T', post: async () => {}, wake: async () => {} },
+    stateDir: dir,
+    threadName: 'x',
+    prometheusUrl: 'http://user:secret@p.example:9090',
+    fetch: async () => {
+      throw new Error('down');
+    },
+    log: recordingLogger(logs),
+  });
+  await a.reconcile();
+  const line = logs.find((l) => l[0] === 'prometheus unreachable, reconcile skipped')!;
+  assert.equal(line[1], 'http://p.example:9090/api/v1/alerts');
+  assert.ok(!JSON.stringify(logs).includes('secret'));
+  assert.ok(!triageBrief('http://user:secret@p.example:9090').includes('secret'));
 });

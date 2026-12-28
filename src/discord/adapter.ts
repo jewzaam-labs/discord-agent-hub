@@ -264,7 +264,13 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const a = this.cfg.alerts;
     if (!a || !this.hub?.alertsDoorbell) return;
     if (a.webhookId ? m.webhookId !== a.webhookId : !m.webhookId) {
-      this.log.debug('alerts channel: message not from the alert webhook, ignored', { id: m.id });
+      // a webhook that is not the pinned one is worth a warning (wrong webhook, or an unwanted one); users and bots stay quiet
+      if (m.webhookId)
+        this.log.warn('alerts channel: message from a different webhook, ignored', {
+          id: m.id,
+          webhookId: m.webhookId,
+        });
+      else this.log.debug('alerts channel: message not from a webhook, ignored', { id: m.id });
       return;
     }
     this.hub.alertsDoorbell();
