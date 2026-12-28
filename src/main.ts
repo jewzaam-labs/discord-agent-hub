@@ -214,6 +214,7 @@ export async function start(
       hub,
       auth,
       settings: settings.board,
+      ...(settings.alerts ? { alertsToken: settings.alerts.token } : {}),
       log: log.child('hub.web'),
       devInsecureLoopback: dev,
       dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,

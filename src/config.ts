@@ -178,6 +178,21 @@ export function loadSettings(
     dropOut = { url, secretFile, ...(folderRoot ? { folderRoot } : {}) };
   }
 
+  const alertsSec = section(root, 'alerts');
+  let alerts: HubSettings['alerts'];
+  if (alertsSec) {
+    const token = optStr(alertsSec, 'token', 'alerts.token');
+    if (!token) throw new Error('config.json: "alerts" needs "token"');
+    const parent = optStr(alertsSec, 'parentChannelId', 'alerts.parentChannelId');
+    if (parent !== undefined && !SNOWFLAKE.test(parent))
+      throw new Error('config.json: "alerts.parentChannelId" must be a string of digits');
+    alerts = {
+      token,
+      threadName: optStr(alertsSec, 'threadName', 'alerts.threadName') ?? 'k3s alert triage',
+      ...(parent ? { parentChannelId: parent } : {}),
+    };
+  }
+
   const tc = root.transcribeCommand;
   if (tc !== undefined && (!Array.isArray(tc) || !tc.length || tc.some((x) => typeof x !== 'string')))
     throw new Error('config.json: "transcribeCommand" must be a non-empty array of strings');
@@ -241,6 +256,7 @@ export function loadSettings(
       ...(tokenFile ? { tokenFile } : {}),
     },
     ...(dropOut ? { drop: dropOut } : {}),
+    ...(alerts ? { alerts } : {}),
     transcribeCommand: (tc as string[] | undefined) ?? transcribeDefault(sourceRoot),
     quarantineRoot:
       optPath(root, 'quarantineRoot', 'quarantineRoot') ?? (win ? 'C:\\quarantine' : path.join(home, 'quarantine')),

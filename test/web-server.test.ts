@@ -881,3 +881,49 @@ test('events: prefs are sent on connect and pushed when they change', async () =
   await waitFor(/event: prefs\ndata: {"settings":null,"read":{"t1":{"id":"m","t":3}}}\n\n/);
   res.destroy();
 });
+
+test('alertmanager route: 404 unconfigured, bearer auth, 400, 413, 202, public Host, global 429', async () => {
+  const body = JSON.stringify({ version: '4', alerts: [] });
+  const got: unknown[] = [];
+  const ah = { ...hub, alertsIngest: (p: unknown) => void got.push(p) } as HubApi;
+  const mk = (alertsToken?: string) =>
+    createServer({
+      hub: ah,
+      auth,
+      settings: { host: '127.0.0.1', port: 0 },
+      devInsecureLoopback: true,
+      publicDir: dir,
+      ...(alertsToken ? { alertsToken } : {}),
+    });
+  const post = (port: number, b: string, headers: Record<string, string> = {}): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const rq = http.request(
+        { host: '127.0.0.1', port, path: '/api/alerts/alertmanager', method: 'POST', headers },
+        (res) => (res.resume(), res.on('end', () => resolve(res.statusCode!))),
+      );
+      rq.on('error', reject);
+      rq.end(b);
+    });
+  const off = mk();
+  const p0 = (await off.listen()).port;
+  assert.equal(await post(p0, body, { Authorization: 'Bearer tok' }), 404);
+  await off.close();
+  const s = mk('tok');
+  const port = (await s.listen()).port;
+  try {
+    assert.equal(await post(port, body), 401);
+    assert.equal(await post(port, body, { Authorization: 'Bearer nope' }), 401);
+    const ok = { Authorization: 'Bearer tok', Host: 'thelenorith.taildd0025.ts.net:10000' }; // no Origin header, public Host
+    assert.equal(await post(port, '{nope', ok), 400);
+    assert.equal(await post(port, JSON.stringify({ version: '3', alerts: [] }), ok), 400);
+    assert.equal(await post(port, 'x'.repeat(513 * 1024), ok), 413);
+    assert.equal(got.length, 0);
+    assert.equal(await post(port, body, ok), 202);
+    assert.equal(got.length, 1);
+    let last = 0;
+    for (let i = 0; i < 60; i++) last = await post(port, body, ok);
+    assert.equal(last, 429);
+  } finally {
+    await s.close();
+  }
+});

@@ -36,6 +36,7 @@ import * as media from './media.ts';
 import { DISMISS_LABEL, trustedSources, type PrFeed, type RawPr } from './prs.ts';
 import * as review from './review.ts';
 import * as rules from './rules.ts';
+import { Alerts } from './alerts.ts';
 import { Schedules } from './schedules.ts';
 import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
@@ -365,6 +366,7 @@ export class Hub implements HubApi {
   private folders: FolderMap;
   private schedules!: Schedules;
   private todos!: Todos;
+  private alerts?: Alerts;
   private mirror = new Map<string, RunnerSession>();
   private procs = new ProcSampler();
   private subs = new Set<(e: HubEvent) => void>();
@@ -493,6 +495,45 @@ export class Hub implements HubApi {
       now: () => this.clock.now(),
       onChange: () => this.publish(),
     });
+    const ac = this.settings.alerts;
+    if (ac)
+      this.alerts = new Alerts({
+        stateDir: this.settings.stateDir,
+        threadName: ac.threadName,
+        ...(ac.parentChannelId ? { parentChannelId: ac.parentChannelId } : {}),
+        log: this.log,
+        clock: this.tracked,
+        port: {
+          live: (id) => !!this.live(id),
+          create: async (name, parent) => {
+            const before = new Set(Object.keys(this.store.state.threads));
+            await this.newThread(name, undefined, false, parent);
+            const id = Object.keys(this.store.state.threads).find((x) => !before.has(x));
+            if (!id) throw new Error('alert triage thread could not be created');
+            return id;
+          },
+          post: async (id, text) => {
+            this.addChat({ threadId: id, role: 'inject', text, quiet: true });
+            await this.safe('alert post', () => this.chat.say(id, { text, silent: true }));
+          },
+          wake: async (id, text) => {
+            const meta = this.live(id);
+            if (!meta) throw new Error('alert triage thread is gone');
+            this.addChat({ threadId: id, role: 'inject', text, quiet: true });
+            await this.safe('alert post', () => this.chat.say(id, { text, silent: true }));
+            if (meta.paused || this.quotaHeld(meta)) {
+              (meta.held ??= []).push({ t: this.clock.now(), text });
+              this.store.save();
+              this.publish();
+            } else await this.toSession(meta, text, { raw: true, typing: true });
+          },
+        },
+      });
+  }
+
+  /** Alertmanager webhook body (HubApi); a no-op when alerts are not configured. */
+  alertsIngest(payload: Record<string, unknown>): void {
+    this.alerts?.ingest(payload);
   }
 
   setAuth(auth: AuthPort | null): void {
@@ -2632,7 +2673,7 @@ export class Hub implements HubApi {
     return NONE;
   }
 
-  private async newThread(arg: string, startText?: string, parseFolder = true): Promise<string> {
+  private async newThread(arg: string, startText?: string, parseFolder = true, parent?: string): Promise<string> {
     let title = arg;
     let cwd: string | undefined;
     let note = '';
@@ -2669,7 +2710,7 @@ export class Hub implements HubApi {
         .trim() || 'new session';
     let id: string;
     try {
-      id = await this.chat.createThread(title);
+      id = await this.chat.createThread(title, parent);
     } catch (e) {
       this.log.error('new thread', { detail: full(e) });
       return `!new failed: the thread could not be created (${short(e).slice(0, 100)}).`;
