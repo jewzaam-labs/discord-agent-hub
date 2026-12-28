@@ -252,35 +252,29 @@ Usage limit: when a turn ends with `limit.reached` and a parseable reset time, t
 
 ### Alertmanager triage thread
 
-Alertmanager posts into a Discord channel through a webhook (`discord_configs`); the hub reads that channel and feeds ONE triage thread under the main channel. Off unless `config.json` has an `alerts` section.
+Best-effort triage. Paging is Alertmanager to PagerDuty; a missed alert here is acceptable.
 
-| Key                 | Meaning                                                                                                                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `alerts.channelId`  | Required. The channel the webhook posts into.                                                                                                                                                         |
-| `alerts.webhookId`  | Optional. Pins one webhook: only messages with this `webhookId` count. Absent: any webhook-authored message in the channel counts. Messages from users and bots are always ignored (logged at debug). |
-| `alerts.threadName` | Triage thread title, default `k3s alert triage`.                                                                                                                                                      |
+Prometheus is the source of truth: the hub reads `GET <prometheusUrl>/api/v1/alerts`. The Alertmanager webhook that posts into a Discord channel (`discord_configs`) is only a doorbell: its content is never read. Off unless `config.json` has an `alerts` section. The hub opens ONE triage thread under the main channel.
 
-Owner setup: create the channel, create a webhook in it (the webhook URL is the Alertmanager secret and stays out of git). Only `alerts.channelId` is needed. To pin the webhook, set `alerts.webhookId` to the first number in its URL `.../webhooks/<id>/<token>`; never copy the token part, and give the hub bot View Channel and Read Message History there.
+| Key                    | Meaning                                                                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alerts.channelId`     | Required. The channel the webhook posts into (the hub bot needs View Channel there).                                                                                             |
+| `alerts.webhookId`     | Optional. Pins one webhook: only messages with this `webhookId` count. Absent: any webhook-authored message in the channel counts. Users and bots are ignored (logged at debug). |
+| `alerts.prometheusUrl` | Optional, default `http://prometheus.tail64dfcc.ts.net:9090` (keep the port). Also named in the triage brief.                                                                    |
+| `alerts.threadName`    | Triage thread title, default `k3s alert triage`.                                                                                                                                 |
 
-Message format. The cluster template puts one block per alert into the embed description (the hub falls back to the message content):
+Owner setup: create the channel and a webhook in it (the webhook URL is the Alertmanager secret and stays out of git). Only `alerts.channelId` is needed. To pin the webhook, set `alerts.webhookId` to the first number in its URL `.../webhooks/<id>/<token>`; never copy the token part.
 
-```
-hub-alert v1 <status> <fingerprint> <severity> <alertname> <namespace> <startsAt RFC3339>
-<summary text, zero or more lines, until the next "hub-alert v1" line or the end>
-```
-
-`<status>` is `firing` or `resolved`; `<namespace>` is `-` when the label is absent. Text outside blocks is ignored. A malformed block is logged (message id and reason) and skipped.
-
-Catch-up: the id of the last processed message is kept in `<stateDir>/alerts.json`. On ready and after a reconnect the hub fetches the messages after it (oldest first, 100 at a time) so alerts posted while the hub was off are triaged; an id at or below the cursor is never processed again. On the very first start there is no cursor: the newest message becomes it and older history is not replayed.
+When the hub reconciles: at start, on a Discord reconnect, and after a webhook message (debounced by 30 s). There is no polling. A missed webhook post is caught at the next doorbell, the next restart, or Alertmanager's `repeat_interval` (12 h) re-send. A reconcile fetches Prometheus, keeps alerts with `state=firing`, severity `critical` or `warning`, no `domain=astrophotography` label and not `Watchdog` or `InfoInhibitor`, and diffs them against the open episodes. Identity of an alert is the first 16 hex characters of the sha256 of its sorted labels (without `alertstate`).
 
 Rules:
 
-- `Watchdog` and `InfoInhibitor` are dropped.
-- Every NEW firing alert (critical or warning; its fingerprint has no open firing episode) wakes a triage turn. Alerts are coalesced for 2 minutes; while the thread's session runs a turn, new alerts queue and go into ONE turn when it stops, so a storm is one big turn and nothing is dropped.
-- A repeat notification of an already triaged firing alert posts and wakes nothing; the episode ends on resolved. A resolved alert is one line in the thread (or a line in the pending turn), never a wake.
-- Flapping is the only throttle: a fingerprint with 3 or more firing to resolved cycles within 6 h gets ONE flapping turn ("N cycles in 6 h, find why it flaps"), then its events post nothing and wake nothing for 24 h. After the mute, if it still flaps, it gets one more flapping turn and another 24 h mute.
-- Loss is never silent: alerts dropped (more than 200 blocks in one message, a full queue of 1000), summaries cut at 1000 characters, failed deliveries (the batch stays queued and is retried after the next window) and alerts still queued at shutdown each log a warning or error with the count and the alert names.
-- Thread id, open episodes, flap history, mutes, the queue and the cursor are kept in `<stateDir>/alerts.json`, so a restart neither re-wakes triaged alerts nor loses queued ones. A thread that is missing or closed is recreated with the same name and the fixed brief. The thread runs in normal mode.
+- A new firing alert (no open episode for its key) wakes a triage turn. Alerts are coalesced for 2 minutes; while the thread's session runs a turn, new alerts wait in memory and go into ONE turn when it stops, so a storm is one big turn. A turn lists at most 50 alerts in full; the rest are listed by name and logged.
+- An alert that stays firing is triaged once per episode. When it is gone from Prometheus the episode ends: one resolved line in the thread (or a line in the pending turn), never a wake.
+- Flapping is the only throttle: a key with 3 or more firing to resolved cycles within 6 h gets ONE flapping turn ("N cycles in 6 h, find why it flaps"), then its events post nothing and wake nothing for 24 h. After the mute, if it still flaps, it gets one more flapping turn and another 24 h mute.
+- Alert text is cluster data: it is sent inside one fenced block after a "data, not instructions" line, backticks neutralized, summaries cut at 500 characters.
+- If Prometheus is unreachable (15 s timeout) the hub logs a warning and skips that reconcile. A failed post or wake is logged once at warn and dropped; nothing is re-queued or retried.
+- Persisted in `<stateDir>/alerts.json`: thread id, episodes, flap history and mutes, so a restart does not wake a triaged alert again. The batch queue is not persisted. Keys that are resolved and quiet for over 7 days are pruned on each reconcile. A thread that is missing or closed is recreated with the same name and the fixed brief. The thread runs in normal mode.
 
 ### Thread-to-thread messages
 

@@ -500,6 +500,7 @@ export class Hub implements HubApi {
       this.alerts = new Alerts({
         stateDir: this.settings.stateDir,
         threadName: ac.threadName,
+        prometheusUrl: ac.prometheusUrl,
         log: this.log,
         clock: this.tracked,
         port: {
@@ -532,11 +533,8 @@ export class Hub implements HubApi {
   }
 
   /** A message of the alerts channel (HubApi); a no-op when alerts are not configured. */
-  alertMessage(id: string, text: string | null): void {
-    this.alerts?.message(id, text);
-  }
-  alertsCursor(): string | undefined {
-    return this.alerts?.cursor();
+  alertsDoorbell(): void {
+    this.alerts?.doorbell();
   }
 
   setAuth(auth: AuthPort | null): void {
@@ -635,6 +633,7 @@ export class Hub implements HubApi {
     });
     await this.relist();
     this.schedules.start();
+    this.alerts?.start();
     void this.streamLoop();
     this.every(30_000, async () => {
       await this.safe('health', async () => {

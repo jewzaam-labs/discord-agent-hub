@@ -258,6 +258,7 @@ test('loadSettings: alerts needs channelId; webhookId is optional but must be di
   assert.deepEqual(at({ channelId: '123456789012345678' }).alerts, {
     channelId: '123456789012345678',
     threadName: 'k3s alert triage',
+    prometheusUrl: 'http://prometheus.tail64dfcc.ts.net:9090',
   });
   assert.equal(
     at({ channelId: '123456789012345678', webhookId: '223456789012345678' }).alerts?.webhookId,
@@ -265,4 +266,10 @@ test('loadSettings: alerts needs channelId; webhookId is optional but must be di
   );
   assert.throws(() => at({}), /needs "channelId"/);
   assert.throws(() => at({ channelId: '123456789012345678', webhookId: 'abc' }), /alerts.webhookId/);
+});
+
+test('loadSettings: alerts.prometheusUrl must be an http(s) URL', () => {
+  const at = (alerts: unknown) => withDir({ ...ids, alerts }, (dir) => void loadSettings(dir, {}));
+  assert.doesNotThrow(() => at({ channelId: '123456789012345678', prometheusUrl: 'http://p.example:9090' }));
+  assert.throws(() => at({ channelId: '123456789012345678', prometheusUrl: 'ftp://p' }), /alerts.prometheusUrl/);
 });
