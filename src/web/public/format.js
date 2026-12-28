@@ -118,7 +118,12 @@ export const ofThread = (items, id) =>
 export function foldApproved(cards) {
   return cards.map((c) =>
     c.state === 'approved' && c.inFlight
-      ? { ...c, state: c.inFlight, tag: 'approved · ' + c.inFlight, tone: 'b' } // the review-state label decides the group, not the approval (owner 2026-12-27, setup-k3s#245)
+      ? {
+          ...c,
+          state: c.inFlight,
+          tag: 'approved · ' + c.inFlight + (c.tag === 'ready to merge' ? '' : ' · ' + c.tag),
+          tone: 'b',
+        } // the review-state label decides the group, not the approval (owner 2026-12-27, setup-k3s#245)
       : c.state === 'approved'
         ? { ...c, state: 'ready', tag: c.tag === 'ready to merge' ? 'approved' : 'approved · ' + c.tag, tone: 'pu' }
         : c,

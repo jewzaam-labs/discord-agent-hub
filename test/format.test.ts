@@ -124,6 +124,11 @@ test('foldApproved: approved with a review still pending / reviewing is grouped 
   );
 });
 
+test('foldApproved: an in-flight approved card keeps the merge-blocking reason', () => {
+  const [x] = foldApproved([{ key: 'a#1', state: 'approved', tag: 'merge conflict', tone: 'pu', inFlight: 'pending' }]);
+  assert.equal(x?.tag, 'approved · pending · merge conflict');
+});
+
 test('voice recording helpers', () => {
   assert.equal(recExt('audio/mp4;codecs=mp4a.40.2'), '.m4a');
   assert.equal(recExt('audio/ogg;codecs=opus'), '.ogg');
