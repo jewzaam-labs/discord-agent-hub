@@ -276,20 +276,31 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     }
     this.hub.alertMessage(m.id, m.embeds?.[0]?.description || m.content || '');
   }
-  /** Processes alerts-channel messages posted after the stored cursor (oldest first), e.g. while the hub was off. */
+  private catching = false;
+  private catchTries = 0;
+  private catchTimer: unknown = null;
+  /**
+   * Processes alerts-channel messages posted after the stored cursor (oldest first), e.g. while the hub was off.
+   * On a failure live messages stay buffered (the cursor must not pass unfetched ones) and the catch-up is retried
+   * after 30 s, 1 min, 2 min, then every 5 min.
+   */
   async catchUp(): Promise<void> {
     const a = this.cfg.alerts;
-    if (!a || !this.hub?.alertMessage || this.alertBuf) return;
-    this.alertBuf = [];
+    if (!a || !this.hub?.alertMessage || this.catching) return;
+    this.catching = true;
+    if (this.catchTimer) this.clock.clearTimeout(this.catchTimer);
+    this.catchTimer = null;
+    this.alertBuf ??= [];
     try {
       const ch = await this.channel(a.channelId);
       const fetch = ch.messages?.fetch?.bind(ch.messages);
       if (!fetch) throw new Error('alerts channel cannot list messages');
       let after = this.hub.alertsCursor?.();
       if (after === undefined) {
-        // first start: no history to replay; the newest message becomes the cursor
+        // first start: no history to replay; the newest message (or '0' for an empty channel) becomes the cursor
         const newest = [...(await fetch({ limit: 1 })).values()][0];
-        if (newest) this.hub.alertMessage(newest.id, null);
+        this.log.info('alerts channel: first start, cursor set', { id: newest?.id ?? '0' });
+        this.hub.alertMessage(newest?.id ?? '0', null);
       } else
         for (;;) {
           const page = [...(await fetch({ after, limit: 100 })).values()].sort((x, y) =>
@@ -300,12 +311,17 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
           after = page[page.length - 1]!.id;
         }
     } catch (e) {
-      this.log.warn('alerts catch-up failed', { detail: msgOf(e) });
-    } finally {
-      const buf = this.alertBuf;
-      this.alertBuf = null;
-      for (const m of buf ?? []) this.alertHandle(m);
+      const delay = [30_000, 60_000, 120_000, 300_000][Math.min(this.catchTries++, 3)]!;
+      this.log.warn('alerts catch-up failed, will retry', { detail: msgOf(e), retryInMs: delay });
+      this.catching = false;
+      this.catchTimer = this.clock.setTimeout(() => void this.catchUp(), delay);
+      return;
     }
+    this.catchTries = 0;
+    const buf = this.alertBuf;
+    this.alertBuf = null;
+    this.catching = false;
+    for (const m of buf ?? []) this.alertHandle(m);
   }
 
   /** Resolves when all queued work has finished (tests, shutdown). */
