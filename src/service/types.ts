@@ -381,7 +381,7 @@ export interface HubSettings {
   };
   runner: { url: string; tokenFile?: string };
   drop?: { url: string; secretFile: string; folderRoot?: string };
-  alerts?: { channelId: string; webhookId: string; threadName: string };
+  alerts?: { channelId: string; webhookId?: string; threadName: string };
   transcribeCommand: string[]; // argv with '{file}' placeholder
   quarantineRoot: string;
   sourceRoot: string;

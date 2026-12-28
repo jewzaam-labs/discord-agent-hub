@@ -254,13 +254,13 @@ Usage limit: when a turn ends with `limit.reached` and a parseable reset time, t
 
 Alertmanager posts into a Discord channel through a webhook (`discord_configs`); the hub reads that channel and feeds ONE triage thread under the main channel. Off unless `config.json` has an `alerts` section.
 
-| Key                 | Meaning                                                                                                         |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `alerts.channelId`  | Required. The channel the webhook posts into.                                                                   |
-| `alerts.webhookId`  | Required. Only messages with this `webhookId` count; anything else in the channel is ignored (logged at debug). |
-| `alerts.threadName` | Triage thread title, default `k3s alert triage`.                                                                |
+| Key                 | Meaning                                                                                                                                                                                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alerts.channelId`  | Required. The channel the webhook posts into.                                                                                                                                                         |
+| `alerts.webhookId`  | Optional. Pins one webhook: only messages with this `webhookId` count. Absent: any webhook-authored message in the channel counts. Messages from users and bots are always ignored (logged at debug). |
+| `alerts.threadName` | Triage thread title, default `k3s alert triage`.                                                                                                                                                      |
 
-Owner setup: create the channel, create a webhook in it (its id is `alerts.webhookId`; the webhook URL is the Alertmanager secret and stays out of git), and give the hub bot View Channel and Read Message History there.
+Owner setup: create the channel, create a webhook in it (the webhook URL is the Alertmanager secret and stays out of git). Only `alerts.channelId` is needed. To pin the webhook, set `alerts.webhookId` to the first number in its URL `.../webhooks/<id>/<token>`; never copy the token part, and give the hub bot View Channel and Read Message History there.
 
 Message format. The cluster template puts one block per alert into the embed description (the hub falls back to the message content):
 
