@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_PROMETHEUS_URL } from './service/alerts.ts';
 import { transcribeDefault } from './service/media.ts';
 import { DEFAULT_AUTO_REVIEW_OWNERS } from './service/prs.ts';
 import type { HubSettings } from './service/types.ts';
@@ -194,6 +195,7 @@ export function loadSettings(
       channelId,
       ...(webhookId ? { webhookId } : {}),
       threadName: optStr(alertsSec, 'threadName', 'alerts.threadName') ?? 'k3s alert triage',
+      prometheusUrl: optUrl(alertsSec, 'prometheusUrl', 'alerts.prometheusUrl') ?? DEFAULT_PROMETHEUS_URL,
     };
   }
 

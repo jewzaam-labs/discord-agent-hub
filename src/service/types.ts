@@ -271,10 +271,8 @@ export interface Incoming {
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */
 export interface HubApi {
-  /** A message of the alerts channel (text null = not an alert, only moves the cursor); absent when alerts are not configured. */
-  alertMessage?(id: string, text: string | null): void;
-  /** Id of the last alerts-channel message processed, for the catch-up after a reconnect. */
-  alertsCursor?(): string | undefined;
+  /** A webhook message in the alerts channel or a Discord reconnect: rings the doorbell; the alerts are read from Prometheus. Absent when alerts are not configured. */
+  alertsDoorbell?(): void;
   /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
   hostProcs(): Promise<HostProcs>;
   setDiscordUp(up: boolean): void;
@@ -381,7 +379,12 @@ export interface HubSettings {
   };
   runner: { url: string; tokenFile?: string };
   drop?: { url: string; secretFile: string; folderRoot?: string };
-  alerts?: { channelId: string; webhookId?: string; threadName: string };
+  alerts?: {
+    channelId: string;
+    webhookId?: string;
+    threadName: string;
+    prometheusUrl: string;
+  };
   transcribeCommand: string[]; // argv with '{file}' placeholder
   quarantineRoot: string;
   sourceRoot: string;
