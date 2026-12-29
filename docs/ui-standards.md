@@ -139,7 +139,7 @@ Any user, assistant or voice message can be pinned from its hover Pin button (a 
 
 ## Fired alarms
 
-An owner reminder (a schedule of kind `remind`: `!remind`, or a board-created reminder) still posts into the thread chat when it fires, and in addition becomes a fired alarm of that thread that stays until the owner clears it. Assumption: only `remind` schedules are alarms; session wake-ups (`!in`, `!at`, thread-scheduled and limit-continue items, kind `session`) are not.
+An owner reminder (a schedule of kind `remind`: `!remind`, or a board-created reminder) still posts into the thread chat when it fires, and in addition becomes a fired alarm of that thread that stays until the owner clears it. Schedules with an `origin` (`agent`, `limit`) are the sessions' own and never appear in any schedule chip, count or popup (owner 2026-12-29). Assumption: only `remind` schedules are alarms; session wake-ups (`!in`, `!at`, thread-scheduled and limit-continue items, kind `session`) are not.
 
 - **Storage.** `prefs.alarms` in `hub.json`: thread id (or `main`) to `[{id, t, text}]`, oldest first; `id` is the schedule id (a retried delivery adds no second alarm), `t` the fire time, text cut to 4000 chars, at most 50 per thread (the oldest drops). Optional, validated on load, survives restart, reaches every open board through the `prefs` event. Closing a thread without keeping its history drops its alarms.
 - **Clear.** `POST /api/alarm/clear` with `{threadId, id}` (400 invalid, 404 unknown thread or alarm) removes one alarm everywhere. Nothing else removes it.

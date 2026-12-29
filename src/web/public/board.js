@@ -421,7 +421,7 @@ function renderTop() {
   }
   top.append(prRefreshBtn(), h('div', 'sp'));
 
-  const openSch = state.schedules.filter((x) => x.status === 'open').length;
+  const openSch = ownerSchedules().filter((x) => x.status === 'open').length;
   const openTd = state.todos.filter((x) => !x.done).length;
   const sg = h('div', 'sg');
   const cs = h('div', 'chip' + (pop === 'sched' ? ' open' : ''));
@@ -710,8 +710,10 @@ function popBody(title, items, row, only, label) {
   });
   return p;
 }
+// Agent and limit schedules (origin set) are the sessions' own business: the owner never sees them.
+const ownerSchedules = () => state.schedules.filter((x) => !x.origin);
 function schedPop(only, label) {
-  const items = ofThread(state.schedules, only)
+  const items = ofThread(ownerSchedules(), only)
     .filter((x) => x.status === 'open' || x.status === 'failed' || hist)
     .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || a.due - b.due);
   return popBody(
@@ -881,7 +883,7 @@ function renderSide() {
   const byThread = prsByThread(prCards());
   $('unrb').classList.toggle('on', cfg.unreadOnly);
   if (showMain(unreadOf, sel, cfg.unreadOnly)) {
-    const mainSch = state.schedules.filter((x) => x.threadId === 'main' && x.status === 'open').length;
+    const mainSch = ownerSchedules().filter((x) => x.threadId === 'main' && x.status === 'open').length;
     const mainTd = state.todos.filter((x) => x.threadId === 'main' && !x.done).length;
     const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
     const mb = h('div', 'minw0 sp');
@@ -2922,7 +2924,7 @@ function profileMenu() {
     rf.title = prRefreshTitle();
     menu.append(
       rf,
-      entry('⏰ Schedules', state.schedules.filter((x) => x.status === 'open').length, 'sched'),
+      entry('⏰ Schedules', ownerSchedules().filter((x) => x.status === 'open').length, 'sched'),
       entry('☐ TODOs', state.todos.filter((x) => !x.done).length, 'todo'),
     );
   }

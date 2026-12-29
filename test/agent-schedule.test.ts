@@ -262,3 +262,32 @@ test('limit: a paused thread holds the continue', async (t) => {
   const peek = await h.hub.incoming({ threadId: a, text: '!peek', origin: 'discord' });
   assert.ok(peek.kind === 'text' && /\[automated, limit\] The usage limit stopped/.test(peek.text));
 });
+
+// ---- hidden from the owner ----
+test('agent and limit schedules are hidden from the owner but still fire, tagged, and the agent still lists them', async (t) => {
+  const { h, a, b, put, poll, to, file } = await setup(t);
+  const count = (id: string) => h.hub.snapshot().sessions.find((s) => s.id === id)!.scheduleCount;
+  put({ threadId: a, due: h.clock.now() + 3_600_000, text: 'agent item' });
+  await poll();
+  assert.equal(count(a), 0, 'agent item is not counted');
+  assert.equal(h.chat.statuses.filter((s) => s.threadId === a).at(-1)?.scheduled ?? false, false, 'no title marker');
+  assert.equal(file().length, 1, 'schedule.mjs list still shows the agent item');
+  assert.equal(h.hub.snapshot().schedules[0]!.origin, 'agent', 'served data stays tagged');
+  const none = await h.hub.incoming({ threadId: a, text: '!schedules', origin: 'web' });
+  assert.ok(none.kind === 'text' && /Nothing scheduled/.test(none.text), 'not listed');
+  // an owner item is counted, marked and listed next to it
+  await h.hub.incoming({ threadId: a, text: '!in 2h owner item', origin: 'web' });
+  await h.settle();
+  assert.equal(count(a), 1);
+  assert.equal(h.chat.statuses.filter((s) => s.threadId === a).at(-1)!.scheduled, true);
+  const list = await h.hub.incoming({ threadId: a, text: '!schedules', origin: 'web' });
+  assert.ok(list.kind === 'schedules' && list.items.length === 1 && list.items[0]!.text === 'owner item');
+  assert.equal(count(b), 0);
+  // the agent item still fires, tagged in the chat line
+  h.clock.advance(3_700_000);
+  await h.settle();
+  assert.match(to(a).at(-1)!, /^\[scheduled by this thread at .*\] agent item$/);
+  assert.ok(
+    h.hub.history(a).some((m) => m.role === 'inject' && /^\[agent schedule\] ⏰ #\d+ .*agent item$/.test(m.text)),
+  );
+});
