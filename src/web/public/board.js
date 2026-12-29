@@ -1119,7 +1119,7 @@ const PR_TAGS = [
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
 ];
-// Right-justified group of the second line: ringing alarm chip, pinned-count chip, then (rows) the unread bubble. Hidden when empty.
+// Right-justified group of the second line: (rows) the unread bubble first so the chips do not shift when it appears, then the ringing alarm chip, then the pinned-count chip. Hidden when empty.
 function alarmPinChips(id, ids, name) {
   const out = [];
   const al = alarmCount(prefs, ids);
@@ -1140,7 +1140,7 @@ function rightGroup(id) {
   const w = h('span', 'mr');
   const chips = alarmPinChips(id, id);
   const ub = unreadBadge(id);
-  w.append(...chips, ub);
+  w.append(ub, ...chips);
   w.classList.toggle('hidden', !chips.length && ub.classList.contains('hidden'));
   return w;
 }
@@ -1177,6 +1177,14 @@ function sessionRow(s, byThread) {
   const ml = paintModel(tag(modelLine(s.model, s.prepped ? null : s.contextPercent)), s.model);
   ml.title = s.prepped ? 'Compacted while idle, waiting for the next message' : 'Model and context use';
   m.append(ml);
+  if (s.background) {
+    const word = s.background + ' background task' + (s.background === 1 ? '' : 's');
+    const bg = tag('⚙ ' + s.background);
+    bg.classList.add('bgc');
+    bg.title = word;
+    bg.setAttribute('aria-label', word);
+    m.append(bg);
+  }
   if (s.paused || s.quotaHeld) m.append(tag('⏸ ' + (s.held || '')));
   m.append(...prTags(byThread, s.id), rightGroup(s.id));
   const n = h('div', 'n', threadName(s.id));
@@ -1195,15 +1203,8 @@ function sessionRow(s, byThread) {
     : shown !== s.state
       ? 'Green: a voice message is being recorded or transcribed'
       : DOT_HELP[s.state] || s.state;
-  const dw = h('div', 'dw'); // the dot, with the background-task count centred under it (no text, hidden at zero)
+  const dw = h('div', 'dw');
   dw.append(dot);
-  if (s.background) {
-    const bg = h('span', 'bgn', String(s.background));
-    const word = s.background + ' background task' + (s.background === 1 ? '' : 's');
-    bg.title = word;
-    bg.setAttribute('aria-label', word);
-    dw.append(bg);
-  }
   r.append(dw, body);
   on(r, 'mouseenter', () => showTip(r, s.lastUserText));
   on(r, 'mouseleave', hideTip);

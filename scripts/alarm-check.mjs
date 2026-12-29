@@ -1,5 +1,5 @@
 // Fired-alarm check: throwaway dev hub (port 18477, fake data, loopback only). Fires owner reminders (kind remind) and a session item, then asserts and
-// photographs: the ringing chip and pin-count chip on the second row (right-justified, before unread), the bg count under the dot, +N-only PR labels with
+// photographs: the ringing chip and pin-count chip on the second row (right-justified, after unread), the bg count as a green ⚙ chip after the model, +N-only PR labels with
 // full-word aria-labels, a collapsed group summing them, the pinned section with an alarm above a NEWER pin, and Clear. Desktop and 390px.
 // Needs playwright-core and Chrome (not in make check).
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/alarm-check.mjs [shotDir]
@@ -38,6 +38,7 @@ hub.addChat({ threadId: P, role: 'assistant', text: 'Run **make check** before s
 hub.addChat({ threadId: P, role: 'assistant', text: 'Staging DB is ops-stg on the Pi.' });
 for (const m of hub.history(P)) if (m.role === 'assistant') hub.setPin(P, m.id, true);
 hub.addChat({ threadId: S, role: 'assistant', text: 'unread reply' });
+hub.setPin(S, hub.history(S).find((m) => m.role === 'assistant').id, true); // S row shows unread + bell + pin
 // the timer may be mid-tick (tick() then returns at once): tick a few times
 const settle = async () => {
   for (let i = 0; i < 5; i++) {
@@ -130,14 +131,24 @@ for (const [label, vp, opts] of [
     label + ': ring before pin chip',
     order.findIndex((x) => x.startsWith('alarm:')) < order.findIndex((x) => x.includes('pnc')),
   );
+  const sorder = await row('schedule fixes')
+    .locator('.m .mr > *:not(.hidden)')
+    .evaluateAll((els) => els.map((e) => e.dataset.rp ?? e.className));
+  check(
+    label + ': unread bubble, then ring chip, then pin chip',
+    sorder.length === 3 && sorder[0].startsWith('ub') && sorder[1].startsWith('alarm:') && sorder[2].includes('pnc'),
+  );
   check(
     label + ': PR labels +N only with word aria',
     (await prow.locator('.m [data-rp^="ready:"]').innerText()) === '+2' &&
       /2 ready pull requests/.test(await prow.locator('.m [data-rp^="ready:"]').getAttribute('aria-label')),
   );
   check(
-    label + ': bg count under dot',
-    (await prow.locator('.dw .bgn').innerText()) === '2' && !(await prow.innerText()).includes('bg'),
+    label + ': bg count chip after model, none under dot',
+    (await prow.locator('.m .tag.bgc').innerText()) === '⚙ 2' &&
+      (await prow.locator('.m .tag.bgc').getAttribute('aria-label')) === '2 background tasks' &&
+      (await prow.locator('.dw > *').count()) === 1 &&
+      !(await prow.innerText()).includes('bg'),
   );
   check(
     label + ': no chip on rows without alarms',
@@ -156,7 +167,7 @@ for (const [label, vp, opts] of [
   check(label + ': group popup lists 2 alarms', (await page.locator('.rowpop .sch').count()) === 2);
   await shot('group-popup');
   await page.keyboard.press('Escape');
-  await prow.click();
+  await prow.locator('.n').click(); // the row centre can land on a chip
   await page.waitForSelector('#pins .pn');
   const items = await page.locator('#pins .pi').evaluateAll((els) => els.map((e) => e.classList.contains('al')));
   check(label + ': alarms first, then pins', items.join() === 'true,true,false,false');
