@@ -1,5 +1,5 @@
-// Question chip check: a row with one ready and one question PR shows a green "+1 ready" and a separate red "+1 question" right after it,
-// at the same height; the collapsed group header sums them the same way. Throwaway dev hub (PORT, default 18490). Not part of make check.
+// Question card check: in the Ready list an agent/question PR is a red card (red tag, border and tint), a normal one stays green, and the thread row
+// has no separate question chip (both count in +N ready). Throwaway dev hub (PORT, default 18490). Not part of make check.
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/pr-question-check.mjs [shotDir]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,12 +38,12 @@ const card = (n, tag, tone) => ({
   updatedAt: now,
   threadId: id,
 });
-const cards = [card(1, 'automated-review', 'g'), card(2, 'question', 'r')];
+const prs = [card(1, 'automated-review', 'g'), card(2, 'question', 'r')];
 const snap = hub.snapshot.bind(hub);
 hub.snapshot = () => {
   const s = snap();
   for (const x of s.sessions) if (x.id === id) Object.assign(x, { model: 'sonnet', contextPercent: 20 });
-  s.prs = cards.map((c) => ({ ...c, threadName: 'x' }));
+  s.prs = prs.map((c) => ({ ...c, threadName: 'x' }));
   return s;
 };
 hub.publish?.();
@@ -54,33 +54,47 @@ const page = await ctx.newPage();
 await page.goto(`http://127.0.0.1:${PORT}/`);
 const row = page.locator('.s', { hasText: 'Question row' });
 await row.locator('.m .tag.rpc').first().waitFor();
-const chips = await row.locator('.m .tag.rpc').evaluateAll((els) =>
-  els.map((e) => ({
-    t: e.textContent,
-    c: e.className,
-    h: e.getBoundingClientRect().height,
-    bg: getComputedStyle(e).backgroundColor,
-  })),
-);
-const ready = chips.findIndex((c) => c.t === '+1 ready');
-const q = chips.findIndex((c) => c.t === '+1 question');
+const chips = await row.locator('.m .tag.rpc').evaluateAll((els) => els.map((e) => e.textContent));
 let bad = 0;
 const check = (ok, msg) => {
   if (!ok) bad++;
   console.log((ok ? 'ok   ' : 'FAIL ') + msg);
 };
-check(ready >= 0 && q === ready + 1, `"+1 ready" then "+1 question" (${chips.map((c) => c.t).join(' | ')})`);
 check(
-  q >= 0 && chips[q].c.split(' ').includes('r') && !chips[ready].c.split(' ').includes('r'),
-  'question chip red, ready chip not',
+  chips.join('|') === '+2 ready',
+  'the row counts both in one "+2 ready", no question chip (' + chips.join(' | ') + ')',
 );
-check(q >= 0 && Math.abs(chips[q].h - chips[ready].h) < 1, 'same chip height');
-await row.locator('.m .tag.rpc', { hasText: '+1 question' }).click();
-check((await page.locator('.rowpop .pc.r').count()) === 1, 'question popup lists the red card');
+await page.locator('#top .chip.green').click();
+const cards = page.locator('#top .pop .pc');
+await cards.nth(1).waitFor();
+const look = await cards.evaluateAll((els) =>
+  els.map((e) => {
+    const cs = getComputedStyle(e);
+    const tag = getComputedStyle(e.querySelector('.tag'));
+    return {
+      t: e.querySelector('.tag').textContent,
+      bg: cs.backgroundColor,
+      bd: cs.borderLeftColor,
+      tg: tag.backgroundColor,
+    };
+  }),
+);
+const [rd, qn] = [look.find((x) => x.t === 'automated-review'), look.find((x) => x.t === 'question')];
+const chan = (c) =>
+  c
+    .match(/[0-9]+/g)
+    .slice(0, 3)
+    .map(Number);
+const red = (c) => chan(c)[0] > chan(c)[1] && chan(c)[0] > chan(c)[2];
+const green = (c) => chan(c)[1] > chan(c)[0] && chan(c)[1] > chan(c)[2];
+check(rd && green(rd.bd) && green(rd.tg), 'normal ready card is green (border and tag)');
+check(
+  qn && red(qn.bd) && red(qn.tg) && red(qn.bg) && !green(qn.bd),
+  'question card is red (border, tag, tint), not green',
+);
 if (shotDir) {
   fs.mkdirSync(shotDir, { recursive: true });
-  await row.locator('.m .tag.rpc', { hasText: '+1 question' }).click(); // close popup
-  await row.screenshot({ path: path.join(shotDir, 'row-ready-question.png') });
+  await page.locator('#top .pop').screenshot({ path: path.join(shotDir, 'list.png') });
 }
 await browser.close();
 await svc.stop?.();

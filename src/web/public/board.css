@@ -247,6 +247,11 @@ button:disabled {
 .pc.r {
   border-color: var(--bad);
 }
+.pc.q,
+.pc.q:hover {
+  background: #2a1518;
+  border-color: var(--bad);
+}
 .pc.pu {
   border-color: var(--pur);
 }
