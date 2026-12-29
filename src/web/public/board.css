@@ -629,6 +629,13 @@ button:disabled {
   grid-template-columns: minmax(0, 1fr); /* the implicit auto column grows to the widest message */
   min-height: 0;
 }
+/* explicit rows: a hidden #pins (display:none) is not a grid item, so auto-placement would shift #msgs into the auto row and #comp into the 1fr row */
+#msgs {
+  grid-row: 3;
+}
+#comp {
+  grid-row: 4;
+}
 #ch {
   height: 56px;
   padding: 0 22px;

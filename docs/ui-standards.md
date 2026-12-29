@@ -57,6 +57,10 @@ The page must never scroll sideways. A wide child (file chip, code, table, long 
 
 Check after any change to message, chip or composer CSS: `PW_DIR=<dir with node_modules/playwright-core> node scripts/mobile-width-check.mjs [shotDir] [tag]`. It starts a throwaway dev hub on port 18460 (`PORT` overrides), seeds a thread with a long URL, a long unbroken string, a code block, a table and long file chips, opens it in headless Chrome at 360x800, 412x915, two keyboard-height viewports and desktop, and exits 1 if `scrollWidth` exceeds the viewport or any element extends past it. It needs Chrome and playwright-core, so it is not part of `make check`.
 
+## Chat layout
+
+`#chat` is a four-row grid (header, pins, messages, composer) and `#msgs` and `#comp` have explicit `grid-row`s: a hidden `#pins` is not a grid item, and auto-placement would pull the composer up under the last message. The composer stays at the bottom of the pane for every thread. Check: `PW_DIR=<dir with node_modules/playwright-core> node scripts/composer-bottom-check.mjs [shotDir] [tag]` (port 18481, not part of `make check`).
+
 ## Chat scroll and images
 
 An image arriving after a thread is opened must not push the end of the chat out of view, and must never move a chat the owner has scrolled up.
