@@ -758,8 +758,8 @@ export function toRawPr(g: GqlPr): RawPr {
 //           request, at most MAX_DETAIL_REQUESTS per poll (the rest is picked up by the next poll, newest first, so a cold start with many PRs converges
 //           over a few polls);
 // Every request is retried on a transient failure; progress is kept in the cache, so a failed part leaves the rest of the poll intact.
-const PAGE = 50; // GitHub allows 100; 50 keeps a page light given LIST_FIELDS and the 502 history
-const MAX_PAGES = 20; // runaway bound: 1000 PRs per kind
+export const PAGE = 20; // GitHub allows 100; 20 keeps a page light: LIST_FIELDS at 50 got 502/504 intermittently (58 open PRs, polls of 19-74 s)
+export const MAX_PAGES = 50; // runaway bound: 1000 PRs per kind (PAGE x MAX_PAGES)
 const DETAIL_BATCH = 4;
 const MAX_DETAIL_REQUESTS = 6;
 const MERGE_BATCH = 20;
