@@ -7,11 +7,13 @@ import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
 import { chatFilesDir } from '../discord/files.ts';
-import type { ChatMessage, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
+import type { ChatMessage, Pin, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
 import { parseSettings } from '../web/public/settings.js';
 
 export const CHAT_RING = 200;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export const MAX_PINS = 50; // per thread
+export const MAX_PIN_TEXT = 20000; // chars kept of a pinned message
 export const STATE_VERSION = 1;
 
 export interface ThreadMeta {
@@ -219,6 +221,23 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
       for (const [k, v] of Object.entries(p['read']))
         if (SAFE_ID.test(k) && isObj(v) && typeof v['id'] === 'string' && v['id'].length <= 64 && num(v['t']))
           s.prefs.read[k] = { id: v['id'], t: v['t'] as number };
+    if (isObj(p['pins']))
+      for (const [k, v] of Object.entries(p['pins'])) {
+        if (!SAFE_ID.test(k) || !Array.isArray(v)) continue;
+        const list = v
+          .filter(
+            (x): x is Pin =>
+              isObj(x) &&
+              typeof x['id'] === 'string' &&
+              x['id'].length <= 64 &&
+              (x['role'] === 'user' || x['role'] === 'assistant' || x['role'] === 'voice') &&
+              num(x['t']) &&
+              typeof x['text'] === 'string',
+          )
+          .map((x) => ({ id: x.id, role: x.role, t: x.t, text: x.text.slice(0, MAX_PIN_TEXT) }))
+          .slice(0, MAX_PINS);
+        if (list.length) (s.prefs.pins ??= {})[k] = list;
+      }
   }
   return s;
 }

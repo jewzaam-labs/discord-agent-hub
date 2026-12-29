@@ -204,6 +204,15 @@ export interface ThreadGroup {
 export interface Prefs {
   settings: { width: string; colors: Record<string, string>; unreadOnly: boolean; imageScale: string } | null; // null = never saved (browsers keep their own)
   read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
+  pins?: Record<string, Pin[]>; // thread id or 'main' -> pinned messages, oldest pin first; absent = none
+}
+
+/** A pinned chat message: a snapshot, so the pin still shows after the message left the loaded history. */
+export interface Pin {
+  id: string;
+  role: 'user' | 'assistant' | 'voice';
+  t: number; // ms epoch of the message
+  text: string;
 }
 
 export interface ChatMessage {
@@ -296,6 +305,8 @@ export interface HubApi {
   rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }>;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
+  /** Pins (on) or unpins a chat message of the thread. False: unknown message, or a kind that cannot be pinned. Pinning twice keeps one pin. */
+  setPin(threadId: string, msgId: string, on: boolean): boolean;
   /** The board's "+" button: `!new <title>` without a message in Main. ok: the new thread's id; else text is the reason. */
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
   /** Reopens a thread closed with !close: unarchives it; its next message resumes the same Claude session. */

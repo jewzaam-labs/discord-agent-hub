@@ -33,6 +33,7 @@ import {
 } from './groups.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, anyUnread, unreadFrom } from './unread.js';
+import { pinOpen, pinsOf, preview } from './pins.js';
 import { deadline } from './qtimer.js';
 import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
@@ -130,6 +131,10 @@ function onPrefs(p) {
     applyCfg();
   } else if (!p.settings && localGet() !== null) post('/api/prefs', cfg); // first run with the hub: keep what this browser had
   if (state) renderSide();
+  if (ui) {
+    renderPins();
+    syncPinMarks();
+  }
 }
 function applyCfg() {
   document.documentElement.style.setProperty('--cw', WIDTHS[cfg.width] + '%');
@@ -1458,7 +1463,9 @@ function buildChat() {
     msgs.scrollTop = msgs.scrollHeight;
     updateJump();
   });
-  chat.append(ch, msgs, comp, jump);
+  const pins = h('div');
+  pins.id = 'pins';
+  chat.append(ch, pins, msgs, comp, jump);
   on(msgs, 'scroll', () => {
     stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < STICK;
     markAnchor();
@@ -1471,7 +1478,7 @@ function buildChat() {
   // the owner takes over the scroll: the "New" line is no longer re-aligned when something above it grows
   for (const ev of ['wheel', 'touchstart', 'pointerdown'])
     msgs.addEventListener(ev, () => (divPin = false), { passive: true });
-  ui = { jump, comp, title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
+  ui = { pins, jump, comp, title, model, typ, pause, compact, close, stop, msgs, act, recSlot, chips, ta, mic, send };
   renderChips();
 }
 function renderTitle() {
@@ -1586,6 +1593,7 @@ function renderMsgs() {
   else ui.msgs.scrollTop = ui.msgs.scrollHeight;
   updateJump();
   markRead();
+  renderPins();
 }
 function newLine() {
   const d = h('div', 'newline');
@@ -1771,13 +1779,123 @@ function when(m) {
 }
 function msgEl(m) {
   const el = bodyEl(m);
-  if (UNREAD_ROLES.includes(m.role) && !m.id.startsWith('local-')) {
+  const real = !m.id.startsWith('local-');
+  const pinnable = real && el.classList.contains('msg');
+  if ((UNREAD_ROLES.includes(m.role) && real) || pinnable) {
     el.classList.add('mm');
-    const b = on(h('button', 'mu', 'Mark unread'), 'click', () => markUnread(m));
-    b.title = 'Mark unread from here';
-    el.append(b);
+    const tools = h('div', 'mt');
+    if (pinnable) {
+      const pinned = pinsOf(prefs, sel).some((p) => p.id === m.id);
+      const b = on(h('button', 'mu', pinned ? 'Unpin' : 'Pin'), 'click', () => setPin(m.id, !pinned));
+      b.title = pinned ? 'Remove from the pinned messages' : 'Pin this message to the top of the chat';
+      tools.append(b);
+      if (pinned) {
+        el.classList.add('pinned');
+        const bd = h('span', 'pbadge');
+        bd.innerHTML = PIN_SVG(11);
+        bd.append(' pinned');
+        el.querySelector('.w').append(bd);
+      }
+    }
+    if (UNREAD_ROLES.includes(m.role) && real) {
+      const b = on(h('button', 'mu', 'Mark unread'), 'click', () => markUnread(m));
+      b.title = 'Mark unread from here';
+      tools.append(b);
+    }
+    el.append(tools);
   }
   return el;
+}
+// ---------- pinned messages (the hub keeps the pins in the owner's prefs; the fold state stays on this device) ----------
+const PIN_SVG = (n) =>
+  `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+const PIN_KEY = 'board.pins';
+let pinUi = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(PIN_KEY) || '{}');
+    return { col: v.col || {}, exp: v.exp || {} }; // col: thread -> section folded; exp: thread:msg -> pin open (explicit)
+  } catch {
+    return { col: {}, exp: {} };
+  }
+})();
+function savePinUi() {
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(pinUi));
+  } catch {
+    /* storage blocked: the fold state lasts until reload */
+  }
+}
+const setPin = (msgId, on_) => post('/api/pin', { threadId: sel, msgId, on: on_ });
+// a pin changed (here or on another device): messages shown get or lose their badge
+function syncPinMarks() {
+  const ids = new Set(pinsOf(prefs, sel).map((p) => p.id));
+  for (const [id, el] of msgEls) {
+    const m = (chats.get(sel) || []).find((x) => x.id === id);
+    if (m && el.classList.contains('msg') && el.classList.contains('pinned') !== ids.has(id)) paintMsg(m, true);
+  }
+}
+function jumpTo(id, btn) {
+  const el = msgEls.get(id);
+  if (!el) {
+    const old = btn.textContent;
+    btn.textContent = 'Not loaded';
+    setTimeout(() => (btn.textContent = old), 2000);
+    return;
+  }
+  el.scrollIntoView({ block: 'center' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1600);
+}
+function renderPins() {
+  const box = ui.pins;
+  const list = pinsOf(prefs, sel);
+  box.replaceChildren();
+  box.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  const folded = !!pinUi.col[sel];
+  const sec = h('div', 'pn' + (folded ? '' : ' fix'));
+  const hd = h('div', 'gh');
+  const l = h('div', 'gl');
+  const ic = h('span', 'pp');
+  ic.innerHTML = PIN_SVG(14);
+  const n = h('span', 'ub neutral', String(list.length));
+  l.append(h('span', 'gc', folded ? '▸' : '▾'), ic, h('span', 'gn', 'Pinned'), n);
+  hd.append(l);
+  on(hd, 'click', () => {
+    if (folded) delete pinUi.col[sel];
+    else pinUi.col[sel] = 1;
+    savePinUi();
+    renderPins();
+  });
+  sec.append(hd);
+  if (!folded)
+    list.forEach((p, i) => {
+      const key = sel + ':' + p.id;
+      const open = pinOpen(pinUi.exp, key, i === list.length - 1);
+      const it = h('div', 'pi pr');
+      const ph = h('div', 'ph');
+      const who = p.role === 'assistant' ? (state && state.botName) || 'claude' : 'you';
+      const time = new Date(p.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      ph.append(h('span', 'gc', open ? '▾' : '▸'), h('b', '', who), h('span', '', time));
+      if (!open) ph.append(h('span', 'pv', preview(p.text)));
+      else ph.append(h('span', 'sp'));
+      const jb = on(h('span', 'pa', '↗ Jump'), 'click', (e) => (e.stopPropagation(), jumpTo(p.id, jb)));
+      const ub = on(h('span', 'pa un', '✕ Unpin'), 'click', (e) => (e.stopPropagation(), setPin(p.id, false)));
+      ph.append(jb, ub);
+      it.append(ph);
+      if (open) {
+        const body = h('div', 'pb');
+        md(body.appendChild(h('div')), p.text);
+        it.append(body);
+      }
+      on(it, 'click', () => {
+        pinUi.exp[key] = open ? 0 : 1;
+        savePinUi();
+        renderPins();
+      });
+      sec.append(it);
+    });
+  box.append(sec);
 }
 function bodyEl(m) {
   if (m.role === 'inject') {
