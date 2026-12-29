@@ -305,7 +305,7 @@ export interface HubApi {
   rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }>;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
-  /** Pins (on) or unpins a chat message of the thread. 'unknown': unknown message or a kind that cannot be pinned; 'full': the thread already has MAX_PINS pins. Pinning twice keeps one pin. */
+  /** Pins (on) or unpins a chat message of the thread. 'unknown': unknown message, a kind that cannot be pinned, or a voice message still waiting for its transcript; 'full': the thread already has MAX_PINS pins. Pinning twice keeps one pin. */
   setPin(threadId: string, msgId: string, on: boolean): 'ok' | 'unknown' | 'full';
   /** The board's "+" button: `!new <title>` without a message in Main. ok: the new thread's id; else text is the reason. */
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
