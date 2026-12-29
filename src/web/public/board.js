@@ -1981,7 +1981,8 @@ function renderPins() {
         md(body.appendChild(h('div')), p.text);
         it.append(body);
       }
-      on(it, 'click', () => {
+      // only the header row toggles: a click in the body must not collapse it, so its text can be selected and copied
+      on(ph, 'click', () => {
         pinUi.exp[key] = open ? 0 : 1;
         savePinUi();
         renderPins();
