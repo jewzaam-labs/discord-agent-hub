@@ -191,6 +191,10 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 
 `node testkit/dev-main.ts [--config-dir <dir>] [--port N]` binds 127.0.0.1 over plain HTTP (default port 8443), uses the in-memory fake runner and no Discord. Without `--config-dir` it creates a fresh temp folder for config.json and the state folder, and prints its path. With `--config-dir` it reads that folder's config.json and writes the hub store, rules, chat and sign-in sessions under its `stateDir`: never point it at the live hub's config folder. This is the only plain-HTTP mode. Never expose it.
 
+## Board version
+
+The hub reads its git HEAD sha and subject once at start-up and sends them in the board state; a board page open across a restart on a new version shows a red "↻ Reload" chip (see ui-standards.md, Reload chip). Additive field, no config. `HUB_DEV_VERSION=<id>|<subject>` fakes it in the dev testkit only.
+
 ## Troubleshooting
 
 - 401 on the board: sign in again; sessions last 7 days from sign-in, with no idle sign-out.
@@ -298,7 +302,7 @@ Board answers: the answers object is keyed by the question text, so a question m
 
 ## Auto-deploy
 
-`scripts/auto-deploy.ps1` (task `HubAutoDeploy`, every 5 min, registered once with `scripts/install-auto-deploy.ps1`) deploys `origin/main` to the main checkout the hub runs from. It fetches; if `origin/main` is ahead and the checkout is clean, on `main` and fast-forwardable, it runs `make check` (10 min limit) on that commit in a temp worktree `.worktrees/auto-deploy`. On a pass it fast-forwards the checkout, kills the hub node process (`--log-file ... hub.log`), runs `scripts/start-all.ps1` and waits up to 2 min for a new pid. The result goes to the main thread as an inject notice with `unread: true` (`Hub deployed [<sha7> <subject>](<commit url>) (<n> commits)` or `Hub not deployed: <reason> on <sha7> <subject>; still running <old sha7>`). A dirty, off-main or diverged checkout skips the deploy and is reported once per sha. Log: `%LOCALAPPDATA%\discord-agent-hub\auto-deploy.log` (test output in `auto-deploy-<sha7>.test.log`). State: `%LOCALAPPDATA%\discord-agent-hub\auto-deploy.json` (`failed` and `reported` shas); a failed sha is skipped until its entry is deleted there (or a newer commit lands). Try it without effect: `powershell -File scripts/auto-deploy.ps1 -DryRun` (add `-ForceTest` to test even when up to date). Disable: `Disable-ScheduledTask HubAutoDeploy` (remove: `Unregister-ScheduledTask HubAutoDeploy -Confirm:$false`).
+`scripts/auto-deploy.ps1` (task `HubAutoDeploy`, every 5 min, registered once with `scripts/install-auto-deploy.ps1`) deploys `origin/main` to the main checkout the hub runs from. It fetches; if `origin/main` is ahead and the checkout is clean, on `main` and fast-forwardable, it runs `make check` (10 min limit) on that commit in a temp worktree `.worktrees/auto-deploy`. On a pass it fast-forwards the checkout, kills the hub node process (`--log-file ... hub.log`), runs `scripts/start-all.ps1` and waits up to 2 min for a new pid. A successful deploy posts nothing: open boards show the red Reload chip (see "Board version"). A failure goes to the main thread as an inject notice with `unread: true` (`Hub not deployed: <reason> on <sha7> <subject>; still running <old sha7>`). A dirty, off-main or diverged checkout skips the deploy and is reported once per sha. Log: `%LOCALAPPDATA%\discord-agent-hub\auto-deploy.log` (test output in `auto-deploy-<sha7>.test.log`). State: `%LOCALAPPDATA%\discord-agent-hub\auto-deploy.json` (`failed` and `reported` shas); a failed sha is skipped until its entry is deleted there (or a newer commit lands). Try it without effect: `powershell -File scripts/auto-deploy.ps1 -DryRun` (add `-ForceTest` to test even when up to date). Disable: `Disable-ScheduledTask HubAutoDeploy` (remove: `Unregister-ScheduledTask HubAutoDeploy -Confirm:$false`).
 
 ## Review state labels (k3s orchestrator)
 

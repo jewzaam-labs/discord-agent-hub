@@ -21,7 +21,13 @@ export async function startDev(argv: string[]): ReturnType<typeof start> {
     );
     console.warn(`DEV MODE: scratch config and state in ${args.configDir}`);
   }
-  const svc = await start({ ...args, devInsecureLoopback: true }, { runner, chat: new NullChat() });
+  // HUB_DEV_VERSION=<id>|<subject> fakes the version (reload-chip-check restarts the dev hub with another one)
+  const [vid, vsub = ''] = (process.env.HUB_DEV_VERSION ?? '').split('|');
+  const version = vid ? { id: vid, short: vid.slice(0, 7), subject: vsub } : undefined;
+  const svc = await start(
+    { ...args, devInsecureLoopback: true },
+    { runner, chat: new NullChat(), ...(version ? { version } : {}) },
+  );
   for (const t of ['!new demo session', '!new second demo session'])
     await svc.hub.incoming({ threadId: 'main', text: t, origin: 'web' });
   return svc;

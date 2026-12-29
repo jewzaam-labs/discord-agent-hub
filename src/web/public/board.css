@@ -1206,6 +1206,44 @@ button:disabled {
   display: flex;
   gap: 6px;
 }
+/* reload chip: the unread pill's red (var(--bad), white bold text) at the header icons' height; shown when the hub restarted on a new version */
+#reloadb {
+  margin: 0 6px 0 auto;
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#reloadb[hidden],
+#rsha[hidden] {
+  display: none;
+}
+/* phones: no hover, so the short version shows beside the label */
+#rsha {
+  display: none;
+  margin-left: 8px;
+  font:
+    10px ui-monospace,
+    monospace;
+  letter-spacing: normal;
+  text-transform: none;
+}
+@media (max-width: 760px) {
+  #rsha:not([hidden]) {
+    display: inline;
+  }
+}
 #unrb,
 #newg,
 #newb,
