@@ -205,6 +205,14 @@ export interface Prefs {
   settings: { width: string; colors: Record<string, string>; unreadOnly: boolean; imageScale: string } | null; // null = never saved (browsers keep their own)
   read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
   pins?: Record<string, Pin[]>; // thread id or 'main' -> pinned messages, oldest pin first; absent = none
+  alarms?: Record<string, Alarm[]>; // thread id or 'main' -> fired owner reminders not yet cleared, oldest first; absent = none
+}
+
+/** A fired owner reminder (schedule kind 'remind') that stays on the board until the owner clears it. */
+export interface Alarm {
+  id: number; // the schedule id it came from
+  t: number; // ms epoch it fired
+  text: string;
 }
 
 /** A pinned chat message: a snapshot, so the pin still shows after the message left the loaded history. */
@@ -307,6 +315,8 @@ export interface HubApi {
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
   /** Pins (on) or unpins a chat message of the thread. 'unknown': unknown message, a kind that cannot be pinned, or a voice message still waiting for its transcript; 'full': the thread already has MAX_PINS pins. Pinning twice keeps one pin. */
   setPin(threadId: string, msgId: string, on: boolean): 'ok' | 'unknown' | 'full';
+  /** Clears one fired alarm of the thread. false: no such alarm. */
+  clearAlarm(threadId: string, id: number): boolean;
   /** The board's "+" button: `!new <title>` without a message in Main. ok: the new thread's id; else text is the reason. */
   newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }>;
   /** Reopens a thread closed with !close: unarchives it; its next message resumes the same Claude session. */

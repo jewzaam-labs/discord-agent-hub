@@ -435,3 +435,7 @@ Not read by `classifyPr`: author, title, pushedAt for any rule except the check 
 | 22  | *         | *          | *     | *            | 1         | *       | *         | *         | *                                                | clean           | *        | *       | *           | *        | ready / automated-review       | labels ignored: the review decides                                                                                                                 |
 
 <!-- classify-table:end -->
+
+## Fired alarms
+
+A fired owner reminder (`!remind`, board reminders; not session wake-ups from `!in`/`!at`) is posted to the thread as before and kept as an alarm in `prefs.alarms` of `hub.json` until the owner clears it on the board (`POST /api/alarm/clear`). See docs/ui-standards.md, Fired alarms.

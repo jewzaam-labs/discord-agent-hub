@@ -124,7 +124,7 @@ for (const [w, h, name] of [
         nameBox: { l: n.left, r: n.right, mid: n.top + n.height / 2, cut: nel.scrollWidth > nel.clientWidth },
         title: [...r.querySelectorAll('.tr > :not(.n)')].filter(vis).map(box),
         titleRight: r.querySelector('.tr').getBoundingClientRect().right,
-        chips: [...r.querySelectorAll('.m > *')].filter(vis).map(box),
+        chips: [...r.querySelectorAll('.m > :not(.mr), .m > .mr > *')].filter(vis).map(box),
         pend: !!r.querySelector('.m [data-rp^="pending:"].y'),
         overflow: r.scrollWidth > r.clientWidth,
       };
@@ -148,7 +148,7 @@ for (const [w, h, name] of [
     need(!r.overflow, `${r.name}: row overflows`);
     if (r.name.startsWith('A very long')) {
       need(r.nameBox.cut, 'long name is not truncated');
-      need(r.chips.some((c) => /pending/.test(c.t)) && r.pend, 'long row has no yellow pending label');
+      need(r.pend, 'long row has no yellow pending label');
     }
     const [ref, ...rest] = r.chips;
     if (!ref) continue;

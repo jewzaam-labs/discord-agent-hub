@@ -33,7 +33,7 @@ import {
 } from './groups.js';
 import { parseBlocks } from './markdown.js';
 import { UNREAD_ROLES, anyUnread, unreadFrom } from './unread.js';
-import { pinOpen, pinsOf, preview } from './pins.js';
+import { alarmCount, alarmItems, alarmsOf, pinOpen, pinnedList, pinsOf, preview } from './pins.js';
 import { deadline } from './qtimer.js';
 import { setTabDot } from './tabdot.js';
 import { putPart, dropPart, putLiveChunk, dropLive, listRecordings, dropRecording } from './recstore.js';
@@ -746,6 +746,24 @@ function schedPop(only, label) {
     label,
   );
 }
+// Fired reminders the owner has not cleared: the same popup as the schedules, one row per alarm with its Clear action.
+function alarmPop(only, label) {
+  const items = alarmItems(prefs, only).sort((a, b) => a.t - b.t);
+  return popBody(
+    'Alarms',
+    items,
+    (it) => {
+      const row = h('div', 'sch wr sc');
+      const clr = on(h('span', 'rs', '✓ Clear'), 'click', () => clearAlarm(it.threadId, it.id));
+      const tx = h('span', 'tx', it.text);
+      tx.title = it.text;
+      row.append(clr, h('span', 'ag', hhmm(it.t)), tx);
+      return row;
+    },
+    only,
+    label,
+  );
+}
 function todoPop(only, label) {
   const items = ofThread(state.todos, only)
     .filter((x) => !x.done || hist)
@@ -775,6 +793,7 @@ const RP_LABEL = {
   pending: 'Pending',
   reviewing: 'Reviewing',
   ready: 'Ready',
+  alarm: 'Alarms',
   sched: 'Schedules',
   todo: 'TODOs',
 };
@@ -783,7 +802,7 @@ const groupInfo = new Map(); // group id -> { name, ids: Set, cards }
 const isGrp = (id) => id[0] === '~';
 const scopeName = (id) => (isGrp(id) ? groupInfo.get(id.slice(1)).name : threadName(id));
 function rowChip(text, tone, kind, id) {
-  const label = RP_LABEL[kind] + (kind === 'sched' || kind === 'todo' ? '' : ' pull requests');
+  const label = RP_LABEL[kind] + (kind === 'sched' || kind === 'todo' || kind === 'alarm' ? '' : ' pull requests');
   const el = h('button', 'tag rpc' + (tone ? ' ' + tone : ''), text);
   el.type = 'button';
   el.dataset.rp = kind + ':' + id;
@@ -809,6 +828,7 @@ function renderRowPop() {
   let p;
   if (!anchor)
     rowPop = null; // the chip is gone (all done, or the thread closed)
+  else if (kind === 'alarm') p = alarmPop(isGrp(id) ? groupInfo.get(id.slice(1)).ids : id, scopeName(id));
   else if (kind === 'sched') p = schedPop(isGrp(id) ? groupInfo.get(id.slice(1)).ids : id, scopeName(id));
   else if (kind === 'todo') p = todoPop(isGrp(id) ? groupInfo.get(id.slice(1)).ids : id, scopeName(id));
   else {
@@ -866,7 +886,7 @@ function renderSide() {
     const mr = h('div', 's' + (sel === 'main' ? ' sel' : ''));
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
-    mm.append(...prTags(byThread, 'main'), unreadBadge('main'));
+    mm.append(...prTags(byThread, 'main'), rightGroup('main'));
     const mt = h('div', 'tr');
     mt.append(
       h('div', 'n', 'Hub (main)'),
@@ -960,8 +980,13 @@ function aggChips(g, byThread) {
   if (sch) w.append(rowChip('⏰ ' + sch, '', 'sched', gid));
   if (td) w.append(rowChip('☑ ' + td, '', 'todo', gid));
   const pr = prTags({ [gid]: cards }, gid);
-  const w2 = pr.length ? h('div', 'gpr') : null;
-  if (w2) w2.append(...pr);
+  const mr = alarmPinChips(gid, g.ids, g.name);
+  const w2 = pr.length || mr.length ? h('div', 'gpr') : null;
+  if (w2) {
+    const box = h('span', 'mr');
+    box.append(...mr);
+    w2.append(...pr, ...(mr.length ? [box] : []));
+  }
   return [w, w2];
 }
 function groupBlock(g, row, byThread) {
@@ -1087,18 +1112,48 @@ function unreadBadge(id) {
   const n = unreadOf(id);
   return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
 }
-// Labels for a thread's PRs, written like the background-task label ("+2 bg") and coloured like the PR chips, in the top bar's order: +1 edit (purple), +1 pending (yellow), +1 review (blue), +1 ready (green).
+// Labels for a thread's PRs: "+N" coloured like the PR chips, in the top bar's order: edit (purple), pending (yellow), review (blue), ready (green).
 const PR_TAGS = [
   ['editing', 'edit', 'pu', 'Editing'],
   ['pending', 'pending', 'y', 'Pending'],
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
 ];
+// Right-justified group of the second line: ringing alarm chip, pinned-count chip, then (rows) the unread bubble. Hidden when empty.
+function alarmPinChips(id, ids, name) {
+  const out = [];
+  const al = alarmCount(prefs, ids);
+  if (al) out.push(rowChip('🔔 ' + al, 'ring', 'alarm', id));
+  const pn = [].concat(ids).reduce((n, x) => n + pinsOf(prefs, x).length, 0);
+  if (pn) {
+    const el = h('button', 'tag rpc pnc');
+    el.type = 'button';
+    el.innerHTML = PIN_SVG(10) + ' ' + pn;
+    const label = pn + ' pinned message' + (pn === 1 ? '' : 's');
+    el.title = label;
+    el.setAttribute('aria-label', label + ' in ' + (name ?? threadName(id))); // a click opens the thread (the row's own click), no popup
+    out.push(el);
+  }
+  return out;
+}
+function rightGroup(id) {
+  const w = h('span', 'mr');
+  const chips = alarmPinChips(id, id);
+  const ub = unreadBadge(id);
+  w.append(...chips, ub);
+  w.classList.toggle('hidden', !chips.length && ub.classList.contains('hidden'));
+  return w;
+}
+const PR_WORD = { editing: 'editing', pending: 'pending', reviewing: 'under review', ready: 'ready' };
 function prTags(byThread, id) {
   const t = byThread[id];
   if (!t) return [];
-  return PR_TAGS.filter(([k]) => t[k].length).map(([k, label, tone, help]) => {
-    const el = rowChip('+' + t[k].length + ' ' + label, tone, k, id);
+  return PR_TAGS.filter(([k]) => t[k].length).map(([k, , tone, help]) => {
+    const el = rowChip('+' + t[k].length, tone, k, id); // colour and count only; the word is in the aria-label
+    el.setAttribute(
+      'aria-label',
+      `${t[k].length} ${PR_WORD[k]} pull request${t[k].length === 1 ? '' : 's'} in ${scopeName(id)}`,
+    );
     el.title = help + ':\n' + t[k].map((c) => c.key + ' ' + c.title).join('\n') + '\n' + MIDDLE_HINT;
     middleOpen(el, t[k]);
     return el;
@@ -1123,9 +1178,7 @@ function sessionRow(s, byThread) {
   ml.title = s.prepped ? 'Compacted while idle, waiting for the next message' : 'Model and context use';
   m.append(ml);
   if (s.paused || s.quotaHeld) m.append(tag('⏸ ' + (s.held || '')));
-  if (s.background) m.append(tag('+' + s.background + ' bg', 'b'));
-  m.append(...prTags(byThread, s.id));
-  m.append(unreadBadge(s.id));
+  m.append(...prTags(byThread, s.id), rightGroup(s.id));
   const n = h('div', 'n', threadName(s.id));
   n.title = threadName(s.id);
   const tr = h('div', 'tr');
@@ -1142,7 +1195,16 @@ function sessionRow(s, byThread) {
     : shown !== s.state
       ? 'Green: a voice message is being recorded or transcribed'
       : DOT_HELP[s.state] || s.state;
-  r.append(dot, body);
+  const dw = h('div', 'dw'); // the dot, with the background-task count centred under it (no text, hidden at zero)
+  dw.append(dot);
+  if (s.background) {
+    const bg = h('span', 'bgn', String(s.background));
+    const word = s.background + ' background task' + (s.background === 1 ? '' : 's');
+    bg.title = word;
+    bg.setAttribute('aria-label', word);
+    dw.append(bg);
+  }
+  r.append(dw, body);
   on(r, 'mouseenter', () => showTip(r, s.lastUserText));
   on(r, 'mouseleave', hideTip);
   on(r, 'click', () => {
@@ -1831,6 +1893,10 @@ async function stopTurn(tid) {
   const r = await post('/api/stop', { threadId: tid });
   if (!r.ok) localMsg(tid, 'Stop failed: ' + errText(r));
 }
+async function clearAlarm(threadId, id) {
+  const r = await post('/api/alarm/clear', { threadId, id });
+  if (!r.ok && r.status !== 404) localMsg(sel, 'Clear failed: ' + errText(r)); // 404: already cleared elsewhere, the prefs event removes it
+}
 async function setPin(msgId, on_) {
   const tid = sel;
   const r = await post('/api/pin', { threadId: tid, msgId, on: on_ });
@@ -1856,9 +1922,24 @@ function jumpTo(id, btn) {
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1600);
 }
+// A fired reminder: always shown in full (not collapsible), Clear is its only action.
+function alarmCard(a) {
+  const it = h('div', 'pi al');
+  const ph = h('div', 'ph');
+  const clr = on(h('span', 'pa clr', '✓ Clear'), 'click', () => clearAlarm(sel, a.id));
+  clr.title = 'Clear';
+  ph.append(h('span', 'bell', '🔔'), h('b', '', 'Alarm'), h('span', '', 'fired ' + hhmm(a.t)), h('span', 'sp'), clr);
+  const body = h('div', 'pb');
+  md(body.appendChild(h('div')), a.text);
+  it.append(ph, body);
+  return it;
+}
+const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function renderPins() {
   const box = ui.pins;
-  const list = pinsOf(prefs, sel);
+  const list = pinnedList(prefs, sel);
+  const nAlarm = alarmsOf(prefs, sel).length;
+  const pinList = list.filter((x) => x.kind === 'pin');
   box.replaceChildren();
   box.classList.toggle('hidden', !list.length);
   if (!list.length) return;
@@ -1868,8 +1949,9 @@ function renderPins() {
   const l = h('div', 'gl');
   const ic = h('span', 'pp');
   ic.innerHTML = PIN_SVG(14);
-  const n = h('span', 'ub neutral', String(list.length));
+  const n = h('span', 'ub neutral', String(list.length)); // alarms and pins
   l.append(h('span', 'gc', folded ? '▸' : '▾'), ic, h('span', 'gn', 'Pinned'), n);
+  if (nAlarm) l.append(h('span', 'abub', nAlarm + (nAlarm === 1 ? ' alarm' : ' alarms')));
   hd.append(l);
   on(hd, 'click', () => {
     if (folded) delete pinUi.col[sel];
@@ -1879,13 +1961,14 @@ function renderPins() {
   });
   sec.append(hd);
   if (!folded)
-    list.forEach((p, i) => {
+    list.forEach((p) => {
+      if (p.kind === 'alarm') return sec.append(alarmCard(p));
       const key = sel + ':' + p.id;
-      const open = pinOpen(pinUi.exp, key, i === list.length - 1);
+      const open = pinOpen(pinUi.exp, key, p === pinList[pinList.length - 1]);
       const it = h('div', 'pi pr');
       const ph = h('div', 'ph');
       const who = p.role === 'assistant' ? (state && state.botName) || 'claude' : 'you';
-      const time = new Date(p.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const time = hhmm(p.t);
       ph.append(h('span', 'gc', open ? '▾' : '▸'), h('b', '', who), h('span', '', time));
       if (!open) ph.append(h('span', 'pv', preview(p.text)));
       else ph.append(h('span', 'sp'));

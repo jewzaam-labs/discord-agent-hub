@@ -599,6 +599,12 @@ data: ${JSON.stringify(e.prefs)}
       if (r === 'full') throw new HttpError(409, `too many pins (max ${MAX_PINS})`);
       return send(res, 200, { ok: true });
     }
+    if (p === '/api/alarm/clear') {
+      const threadId = await requireThread(b.threadId);
+      if (typeof b.id !== 'number' || !Number.isInteger(b.id)) throw new HttpError(400, 'invalid field');
+      if (!hub.clearAlarm(threadId, b.id)) throw new HttpError(404, 'unknown alarm');
+      return send(res, 200, { ok: true });
+    }
     if (p === '/api/stop') {
       await hub.stop(await requireThread(b.threadId));
       return send(res, 200, { ok: true });
