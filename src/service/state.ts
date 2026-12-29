@@ -7,13 +7,15 @@ import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
 import { chatFilesDir } from '../discord/files.ts';
-import type { ChatMessage, Pin, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
+import type { Alarm, ChatMessage, Pin, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
 import { parseSettings } from '../web/public/settings.js';
 
 export const CHAT_RING = 200;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_PINS = 50; // per thread
 export const MAX_PIN_TEXT = 20000; // chars kept of a pinned message
+export const MAX_ALARMS = 50; // fired alarms per thread; the oldest goes first
+export const MAX_ALARM_TEXT = 4000; // chars kept of a reminder text
 export const STATE_VERSION = 1;
 
 export interface ThreadMeta {
@@ -237,6 +239,17 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
           .map((x) => ({ id: x.id, role: x.role, t: x.t, text: x.text.slice(0, MAX_PIN_TEXT) }))
           .slice(0, MAX_PINS);
         if (list.length) (s.prefs.pins ??= {})[k] = list;
+      }
+    if (isObj(p['alarms']))
+      for (const [k, v] of Object.entries(p['alarms'])) {
+        if (!SAFE_ID.test(k) || !Array.isArray(v)) continue;
+        const list = v
+          .filter(
+            (x): x is Alarm => isObj(x) && Number.isInteger(x['id']) && num(x['t']) && typeof x['text'] === 'string',
+          )
+          .map((x) => ({ id: x.id, t: x.t, text: x.text.slice(0, MAX_ALARM_TEXT) }))
+          .slice(-MAX_ALARMS);
+        if (list.length) (s.prefs.alarms ??= {})[k] = list;
       }
   }
   return s;

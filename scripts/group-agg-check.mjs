@@ -72,7 +72,7 @@ for (const [label, vp] of [
   const chips = () => gh.locator('button.rpc').allInnerTexts();
   if ((await gh.locator('.gc').innerText()) === '▾') await gh.click(); // collapse
   check(label + ': name not cut', await gh.locator('.gn').evaluate((e) => e.scrollWidth <= e.clientWidth));
-  check(label + ': collapsed chips', (await chips()).join('|') === '⏰ 2|☑ 3|+1 pending|+3 ready');
+  check(label + ': collapsed chips', (await chips()).join('|') === '⏰ 2|☑ 3|+1|+3');
   await gh.locator('[data-rp^="ready:"]').click();
   const pop = page.locator('.rowpop');
   await pop.waitFor();

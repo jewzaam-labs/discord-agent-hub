@@ -6,7 +6,8 @@ import test from 'node:test';
 import { hubGzDir } from '../src/discord/files.ts';
 import { DISCORD_FILE_LIMIT, extractFiles } from '../src/service/hub.ts';
 import type { RawPr } from '../src/service/prs.ts';
-import type { Question } from '../src/service/types.ts';
+import { HubStore, MAX_ALARMS } from '../src/service/state.ts';
+import type { HubEvent, Question } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
@@ -880,4 +881,53 @@ test('a PR closed without merging is told to the authoring session once; no orig
   h.hub.onClosed({ repo: 'o/r', number: 99, url: 'https://github.com/o/r/pull/99' });
   await h.settle();
   assert.equal(h.runner.sent.length, sent);
+});
+
+test('alarms: a fired reminder (not a session item) becomes an alarm until cleared; persists; 404 for unknown', async (t) => {
+  const h = await started(t);
+  h.hub.setDiscordUp(true);
+  const id = await h.thread();
+  await say(h, id, '!in 1m check the build');
+  await say(h, id, '!remind 2m stand up');
+  await say(h, 'main', '!remind 3m main reminder');
+  const events: HubEvent[] = [];
+  h.hub.subscribe((e: HubEvent) => events.push(e));
+  h.clock.advance(61_000);
+  await h.settle();
+  assert.equal(h.hub.prefs().alarms, undefined, 'a session wake-up is not an alarm');
+  h.clock.advance(60_000);
+  await h.settle();
+  h.clock.advance(60_000);
+  await h.settle();
+  const a = h.hub.prefs().alarms!;
+  assert.deepEqual(Object.keys(a).sort(), [id, 'main'].sort());
+  assert.equal(a[id]![0]!.text, 'stand up');
+  assert.equal(a['main']![0]!.text, 'main reminder');
+  assert.ok(
+    events.some((e) => e.type === 'prefs' && e.prefs.alarms?.[id]?.length === 1),
+    'pushed to the boards',
+  );
+  const st = new HubStore({ dir: h.settings.stateDir });
+  await h.hub.stop();
+  st.load();
+  assert.deepEqual(st.state.prefs.alarms![id], a[id]);
+  assert.equal(h.hub.clearAlarm(id, 999), false, 'unknown id');
+  assert.equal(h.hub.clearAlarm('main', a[id]![0]!.id), false, 'other thread');
+  assert.equal(h.hub.clearAlarm(id, a[id]![0]!.id), true);
+  assert.equal(h.hub.prefs().alarms![id], undefined, 'empty key dropped');
+  assert.equal(h.hub.prefs().alarms!['main']!.length, 1);
+});
+
+test('alarms: capped per thread, the oldest goes first', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  const add = (h.hub as unknown as { addAlarm(t: string, it: { id: number; text: string }): void }).addAlarm.bind(
+    h.hub,
+  );
+  for (let i = 1; i <= MAX_ALARMS + 2; i++) add(id, { id: i, text: 'r' + i });
+  add(id, { id: MAX_ALARMS + 2, text: 'dup' });
+  const list = h.hub.prefs().alarms![id]!;
+  assert.equal(list.length, MAX_ALARMS);
+  assert.equal(list[0]!.id, 3);
+  assert.equal(list.at(-1)!.text, 'r' + (MAX_ALARMS + 2), 'a retried delivery adds no duplicate');
 });

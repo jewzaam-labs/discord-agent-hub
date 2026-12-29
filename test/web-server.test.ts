@@ -75,6 +75,7 @@ const hub: HubApi = {
     calls.push(`pin:${t}:${id}:${on}`),
     id === 'gone' ? 'unknown' : id === 'full' ? 'full' : 'ok'
   ),
+  clearAlarm: (t, id) => (calls.push(`alarm:${t}:${id}`), id !== 404),
   dropConfigured: () => dropOn,
   setInterThread: (on) => void calls.push('threadmsg:' + on),
   setIdlePrep: (on) => void calls.push('idleprep:' + on),
@@ -787,6 +788,16 @@ test('read: validates thread and message, force defaults to false', async () => 
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 'm1', on: 'yes' }, session)).status, 400);
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 'a'.repeat(65), on: true }, session)).status, 400);
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 5, on: true }, session)).status, 400);
+  // alarms: clear one
+  calls.length = 0;
+  assert.equal((await post('/api/alarm/clear', { threadId: 't1', id: 3 }, session)).status, 200);
+  assert.deepEqual(calls, ['alarm:t1:3']);
+  assert.equal((await post('/api/alarm/clear', { threadId: 't1', id: 404 }, session)).status, 404);
+  assert.equal((await post('/api/alarm/clear', { threadId: 'nope', id: 3 }, session)).status, 404);
+  assert.equal((await post('/api/alarm/clear', { threadId: '../x', id: 3 }, session)).status, 400);
+  assert.equal((await post('/api/alarm/clear', { threadId: 't1', id: '3' }, session)).status, 400);
+  assert.equal((await post('/api/alarm/clear', { threadId: 't1', id: 1.5 }, session)).status, 400);
+  assert.equal((await post('/api/alarm/clear', { threadId: 't1' }, session)).status, 400);
 });
 
 test('/api/new, /api/reopen and /api/review/cancel|start: pass validated input to the hub', async () => {

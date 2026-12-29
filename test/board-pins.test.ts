@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_PINS, MAX_PIN_TEXT, HubStore, normalizeState } from '../src/service/state.ts';
+import { MAX_ALARMS, MAX_ALARM_TEXT, MAX_PINS, MAX_PIN_TEXT, HubStore, normalizeState } from '../src/service/state.ts';
 import type { HubEvent } from '../src/service/types.ts';
-import { pinOpen, pinsOf, preview } from '../src/web/public/pins.js';
+import { alarmCount, alarmItems, alarmsOf, pinOpen, pinnedList, pinsOf, preview } from '../src/web/public/pins.js';
 import { makeHub } from '../testkit/fake-runner.ts';
 
 test('pins client logic: preview, default open state, lookup', () => {
@@ -103,4 +103,62 @@ test('hub: unpin removes, drops the empty key, tolerates unknown ids', async (t)
   assert.equal(h.hub.prefs().pins![id]!.length, 1);
   assert.equal(h.hub.setPin(id, user.id, false), 'ok');
   assert.equal(h.hub.prefs().pins![id], undefined);
+});
+
+test('alarms state: malformed entries dropped, text and count capped, empty list omitted', () => {
+  const many = Array.from({ length: MAX_ALARMS + 3 }, (_, i) => ({ id: i, t: i, text: 'y' }));
+  const s = normalizeState({
+    prefs: {
+      alarms: {
+        t1: [
+          { id: 1, t: 1, text: 'x'.repeat(MAX_ALARM_TEXT + 5) },
+          { id: 'a', t: 1, text: 'x' },
+          { id: 1.5, t: 1, text: 'x' },
+          null,
+        ],
+        'bad id': [{ id: 1, t: 1, text: 'x' }],
+        t2: [{ id: 1, t: 'x', text: 'x' }],
+        t3: many,
+        t4: 'nope',
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(s.prefs.alarms!), ['t1', 't3']);
+  assert.equal(s.prefs.alarms!['t1']!.length, 1);
+  assert.equal(s.prefs.alarms!['t1']![0]!.text.length, MAX_ALARM_TEXT);
+  assert.equal(s.prefs.alarms!['t3']!.length, MAX_ALARMS);
+  assert.equal(s.prefs.alarms!['t3']![0]!.id, 3, 'the newest are kept');
+  assert.equal(normalizeState({}).prefs.alarms, undefined);
+});
+
+test('alarms client logic: lookup, count, row chip sums', () => {
+  const prefs = {
+    alarms: {
+      a: [
+        { id: 1, t: 1, text: 'x' },
+        { id: 2, t: 2, text: 'y' },
+      ],
+      b: [{ id: 3, t: 3, text: 'z' }],
+    },
+  };
+  assert.deepEqual(alarmsOf(undefined, 'a'), []);
+  assert.equal(alarmsOf(prefs, 'a').length, 2);
+  assert.equal(alarmCount(prefs, 'a'), 2);
+  assert.equal(alarmCount(prefs, 'none'), 0);
+  assert.equal(alarmCount(prefs, ['a', 'b', 'none']), 3, 'collapsed group header sums its members');
+  assert.deepEqual(
+    alarmItems(prefs, new Set(['a', 'b'])).map((x) => x.threadId + x.id),
+    ['a1', 'a2', 'b3'],
+  );
+  const mixed = { ...prefs, pins: { a: [{ id: 'p', role: 'user', t: 99, text: 'newer pin' }] } };
+  assert.deepEqual(
+    pinnedList(mixed, 'a').map((x) => x.kind),
+    ['alarm', 'alarm', 'pin'],
+    'alarms first, above a newer pin',
+  );
+  assert.deepEqual(pinnedList({}, 'a'), []);
+  assert.deepEqual(
+    alarmItems(prefs, 'b').map((x) => x.id),
+    [3],
+  );
 });

@@ -41,7 +41,7 @@ import { Schedules } from './schedules.ts';
 import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
-import { HubStore, MAX_PINS, MAX_PIN_TEXT, realClock, stripIcons } from './state.ts';
+import { HubStore, MAX_ALARMS, MAX_ALARM_TEXT, MAX_PINS, MAX_PIN_TEXT, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { parseSettings } from '../web/public/settings.js';
@@ -2066,6 +2066,30 @@ export class Hub implements HubApi {
     return 'ok';
   }
 
+  // A fired reminder stays on the board until cleared. A retried delivery (fire threw after this) must not list it twice.
+  private addAlarm(threadId: string, it: ScheduleItem): void {
+    const alarms = (this.store.state.prefs.alarms ??= {});
+    const cur = alarms[threadId] ?? [];
+    if (cur.some((a) => a.id === it.id)) return;
+    alarms[threadId] = [...cur, { id: it.id, t: this.clock.now(), text: it.text.slice(0, MAX_ALARM_TEXT) }].slice(
+      -MAX_ALARMS,
+    );
+    this.store.save();
+    this.emit({ type: 'prefs', prefs: this.prefs() });
+  }
+
+  clearAlarm(threadId: string, id: number): boolean {
+    const alarms = this.store.state.prefs.alarms;
+    const cur = alarms?.[threadId];
+    if (!alarms || !cur?.some((a) => a.id === id)) return false;
+    const next = cur.filter((a) => a.id !== id);
+    if (next.length) alarms[threadId] = next;
+    else delete alarms[threadId];
+    this.store.save();
+    this.emit({ type: 'prefs', prefs: this.prefs() });
+    return true;
+  }
+
   async newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }> {
     const before = new Set(Object.keys(this.store.state.threads));
     const text = await this.newThread(title);
@@ -2895,6 +2919,7 @@ export class Hub implements HubApi {
     if (!keepHistory) {
       this.store.dropChat(meta.id);
       delete this.store.state.prefs.read[meta.id];
+      delete this.store.state.prefs.alarms?.[meta.id];
     }
     this.store.save();
     this.publish();
@@ -3225,6 +3250,7 @@ export class Hub implements HubApi {
       if (it.kind === 'remind') {
         await this.chat.say(tid, { text: `⏰${tag} ${it.text}`, mention: true });
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
+        this.addAlarm(tid, it);
         return;
       }
       if (it.origin === 'agent' || it.origin === 'limit') {
