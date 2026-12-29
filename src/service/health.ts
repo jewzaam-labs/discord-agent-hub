@@ -33,6 +33,9 @@ export const reviewLink = (u: string | undefined): string => (u && GH_URL.test(u
 export const prUrl = (p: { repo: string; number: number }): string =>
   REPO.test(p.repo) && Number.isInteger(p.number) ? `https://github.com/${p.repo}/pull/${p.number}` : '';
 
+/** The agent-state flow: the PR carries an `agent/*` label (working, question or done). A draft is normal there. */
+export const isAgentFlowPr = (p: { labels?: string[] }): boolean => !!p.labels?.some((l) => l.startsWith('agent/'));
+
 export function healthNotices(
   p: RawPr,
   now: number,
@@ -54,12 +57,7 @@ export function healthNotices(
 
   // 1-2: a draft nobody asked a reviewer for
   // An agent/* label means the agent-state flow: a draft is normal there (agent/working) and the review notices drive the next step.
-  if (
-    p.isDraft &&
-    p.reviewRequestedFrom.length === 0 &&
-    ms(p.updatedAt) > 0 &&
-    !p.labels?.some((l) => l.startsWith('agent/'))
-  ) {
+  if (p.isDraft && p.reviewRequestedFrom.length === 0 && ms(p.updatedAt) > 0 && !isAgentFlowPr(p)) {
     if (idle >= 15 && idle < 180)
       out.push({
         key: `draft:${pr}@${head}`,
