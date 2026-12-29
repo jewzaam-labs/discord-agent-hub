@@ -1,5 +1,5 @@
 // Fired-alarm check: throwaway dev hub (port 18477, fake data, loopback only). Fires owner reminders (kind remind) and a session item, then asserts and
-// photographs: the ringing chip and pin-count chip on the second row (right-justified, after unread), the bg count as a green ⚙ chip after the model, +N-only PR labels with
+// photographs: the ringing chip and pin-count chip on the second row (right-justified: bell then pin; the unread count is a small red pill right after the name on line 1), the bg count as a green ⚙ chip after the model, PR labels (+N, green "+N ready") with
 // full-word aria-labels, a collapsed group summing them, the pinned section with an alarm above a NEWER pin, and Clear. Desktop and 390px.
 // Needs playwright-core and Chrome (not in make check).
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/alarm-check.mjs [shotDir]
@@ -135,12 +135,35 @@ for (const [label, vp, opts] of [
     .locator('.m .mr > *:not(.hidden)')
     .evaluateAll((els) => els.map((e) => e.dataset.rp ?? e.className));
   check(
-    label + ': unread bubble, then ring chip, then pin chip',
-    sorder.length === 3 && sorder[0].startsWith('ub') && sorder[1].startsWith('alarm:') && sorder[2].includes('pnc'),
+    label + ': right group is ring chip then pin chip, no unread bubble in it',
+    sorder.length === 2 && sorder[0].startsWith('alarm:') && sorder[1].includes('pnc'),
+  );
+  const srow = row('schedule fixes');
+  const pill = srow.locator('.tr > .n + .upill');
+  check(
+    label + ': unread pill directly after the name on line 1, number only, labelled',
+    /^\d+$/.test(await pill.innerText()) &&
+      (await pill.getAttribute('aria-label')) === (await pill.innerText()) + ' unread messages' &&
+      (await pill.getAttribute('title')) === (await pill.innerText()) + ' unread messages' &&
+      (await srow.locator('.n.un').count()) === 1 &&
+      (await srow.locator('.m .upill, .m .ub').count()) === 0,
   );
   check(
-    label + ': PR labels +N only with word aria',
-    (await prow.locator('.m [data-rp^="ready:"]').innerText()) === '+2' &&
+    label + ': pill hidden exactly when the name is not bold (read)',
+    (await prow.locator('.upill.hidden').count()) === ((await prow.locator('.n.un').count()) ? 0 : 1),
+  );
+  const lastX = () => srow.locator('.m > .mr').evaluate((e) => e.getBoundingClientRect().right);
+  const chipX = () => srow.locator('.tr > .tag').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+  const [x1, c1] = [await lastX(), await chipX()];
+  await pill.evaluate((e) => (e.style.display = 'none'));
+  check(
+    label + ': chips do not move with or without the pill',
+    x1 === (await lastX()) && c1.join() === (await chipX()).join(),
+  );
+  await pill.evaluate((e) => (e.style.display = ''));
+  check(
+    label + ': PR labels: green says "+2 ready", others +N, word aria',
+    (await prow.locator('.m [data-rp^="ready:"]').innerText()) === '+2 ready' &&
       /2 ready pull requests/.test(await prow.locator('.m [data-rp^="ready:"]').getAttribute('aria-label')),
   );
   check(
@@ -157,6 +180,12 @@ for (const [label, vp, opts] of [
   check(label + ': no sideways scroll', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const gh = page.locator('.gh').first();
   if ((await gh.locator('.gc').innerText()) === '▾') await gh.click();
+  check(
+    label + ': collapsed group header: unread pill right after the name and count',
+    (await gh.locator('.gl > .gn + .ub.neutral + .upill').count()) === 1 &&
+      (await gh.locator('.upill').innerText()) === (await gh.locator('.upill').getAttribute('title')).split(' ')[0] &&
+      /threads? with unread messages$/.test(await gh.locator('.upill').getAttribute('title')),
+  );
   check(
     label + ': collapsed group sums alarms 2',
     (await gh.locator('[data-rp^="alarm:"]').innerText()).trim() === '🔔 2',
