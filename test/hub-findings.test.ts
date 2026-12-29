@@ -180,3 +180,15 @@ test('findings: a PR by another author gets the owner post but no session messag
   assert.equal(h.runner.sent.length, before, 'the session is not');
   assert.equal(id.length > 0, true);
 });
+
+test('PrFeed.readyDrafts: only a draft with label ready and a review at the head', async () => {
+  const prs = [
+    raw({ isDraft: true, reviewLabel: 'ready', agentReview: { sha: 'f'.repeat(40), findings: 0 } }),
+    raw({ number: 6, isDraft: false, reviewLabel: 'ready', agentReview: { sha: 'f'.repeat(40), findings: 0 } }),
+    raw({ number: 7, isDraft: true, reviewLabel: 'ready' }),
+    raw({ number: 8, isDraft: true, reviewLabel: 'findings', agentReview: rev }),
+  ];
+  const feed = new PrFeed({ githubUser: 'me', agentUser: 'bot', fetch: async () => prs });
+  await feed.poll();
+  assert.deepEqual(feed.readyDrafts(), [{ key: 'o/r#5', url: URL5, sha: 'f'.repeat(40), mine: true }]);
+});

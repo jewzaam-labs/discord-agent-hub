@@ -297,3 +297,8 @@ test('a manual-review PR (no automatic review, Manual bucket) still gets notices
   assert.deepEqual(keys(raw(bad)), ['conflict']);
   assert.deepEqual(keys(raw({ ...bad, labels: ['review-dismissed'] })), ['conflict']);
 });
+
+test('draft with an agent/* label is the normal agent flow: no draft nag', () => {
+  const d = { isDraft: true, reviewRequestedFrom: [], updatedAt: idle(200), labels: ['agent/working'] };
+  assert.deepEqual(keys(raw(d)), []);
+});
