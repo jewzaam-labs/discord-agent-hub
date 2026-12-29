@@ -2040,7 +2040,7 @@ export class Hub implements HubApi {
     return true;
   }
 
-  setPin(threadId: string, msgId: string, on: boolean): boolean {
+  setPin(threadId: string, msgId: string, on: boolean): 'ok' | 'unknown' | 'full' {
     const pins = (this.store.state.prefs.pins ??= {});
     const cur = pins[threadId] ?? [];
     if (!on) {
@@ -2051,18 +2051,18 @@ export class Hub implements HubApi {
         this.store.save();
         this.emit({ type: 'prefs', prefs: this.prefs() });
       }
-      return true;
+      return 'ok';
     }
     const m = this.store.chat(threadId).find((x) => x.id === msgId);
-    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'voice')) return false;
-    if (cur.some((p) => p.id === msgId)) return true;
-    if (cur.length >= MAX_PINS) return false;
+    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'voice')) return 'unknown';
+    if (cur.some((p) => p.id === msgId)) return 'ok';
+    if (cur.length >= MAX_PINS) return 'full';
     pins[threadId] = [...cur, { id: m.id, role: m.role, t: m.t, text: m.text.slice(0, MAX_PIN_TEXT) }].sort(
       (a, b) => a.t - b.t,
     );
     this.store.save();
     this.emit({ type: 'prefs', prefs: this.prefs() });
-    return true;
+    return 'ok';
   }
 
   async newThreadFromBoard(title: string): Promise<{ ok: boolean; text: string; threadId?: string }> {

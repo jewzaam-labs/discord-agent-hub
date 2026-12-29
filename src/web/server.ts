@@ -5,6 +5,7 @@ import path from 'node:path';
 import { validateSettings } from './public/settings.js';
 import { hostStats } from '../util/host-stats.ts';
 import { VoiceError } from '../service/types.ts';
+import { MAX_PINS } from '../service/state.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES, VOICE_RID } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
@@ -593,7 +594,9 @@ data: ${JSON.stringify(e.prefs)}
       const threadId = await requireThread(b.threadId);
       if (typeof b.on !== 'boolean') throw new HttpError(400, 'invalid field');
       // the hub snapshots the message itself: no text from the client is stored
-      if (!hub.setPin(threadId, str(b.msgId, 64), b.on)) throw new HttpError(404, 'unknown message');
+      const r = hub.setPin(threadId, str(b.msgId, 64), b.on);
+      if (r === 'unknown') throw new HttpError(404, 'unknown message');
+      if (r === 'full') throw new HttpError(409, `too many pins (max ${MAX_PINS})`);
       return send(res, 200, { ok: true });
     }
     if (p === '/api/stop') {

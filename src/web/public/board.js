@@ -1307,7 +1307,9 @@ function openMenu(id, x, y) {
   items.push(
     twoClick(h('button', 'btn dng', 'Close'), 'Click again to close', () => {
       closeMenu();
-      post('/api/send', { threadId: id, text: '!close' });
+      void post('/api/send', { threadId: id, text: '!close' }).then(
+        (r) => r.ok || localMsg(id, 'Close failed: ' + errText(r)),
+      );
     }),
   );
   menu.replaceChildren(...items);
@@ -1407,7 +1409,7 @@ function buildChat() {
   back.title = 'Back to threads';
   const title = h('h3');
   const typ = h('span', 'typ');
-  const stop = on(h('button', 'btn dng', 'Stop'), 'click', () => post('/api/stop', { threadId: sel }));
+  const stop = on(h('button', 'btn dng', 'Stop'), 'click', () => stopTurn(sel));
   const model = h('span', 'typ');
   const pause = on(h('button', 'ib'), 'click', () => {
     const s = session(sel);
@@ -1825,7 +1827,15 @@ function savePinUi() {
     /* storage blocked: the fold state lasts until reload */
   }
 }
-const setPin = (msgId, on_) => post('/api/pin', { threadId: sel, msgId, on: on_ });
+async function stopTurn(tid) {
+  const r = await post('/api/stop', { threadId: tid });
+  if (!r.ok) localMsg(tid, 'Stop failed: ' + errText(r));
+}
+async function setPin(msgId, on_) {
+  const tid = sel;
+  const r = await post('/api/pin', { threadId: tid, msgId, on: on_ });
+  if (!r.ok) localMsg(tid, (on_ ? 'Pin' : 'Unpin') + ' failed: ' + errText(r));
+}
 // a pin changed (here or on another device): messages shown get or lose their badge
 function syncPinMarks() {
   const ids = new Set(pinsOf(prefs, sel).map((p) => p.id));

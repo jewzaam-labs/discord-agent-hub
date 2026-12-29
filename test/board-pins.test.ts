@@ -49,10 +49,10 @@ test('hub: pin snapshots the stored message, is idempotent, unpins, persists, pu
   const sys = hist.find((m) => m.role !== 'user')!;
   const events: HubEvent[] = [];
   h.hub.subscribe((e: HubEvent) => events.push(e));
-  assert.equal(h.hub.setPin(id, 'nope', true), false, 'unknown message');
-  assert.equal(h.hub.setPin(id, sys.id, true), false, 'a kind that cannot be pinned');
-  assert.equal(h.hub.setPin(id, user.id, true), true);
-  assert.equal(h.hub.setPin(id, user.id, true), true);
+  assert.equal(h.hub.setPin(id, 'nope', true), 'unknown', 'unknown message');
+  assert.equal(h.hub.setPin(id, sys.id, true), 'unknown', 'a kind that cannot be pinned');
+  assert.equal(h.hub.setPin(id, user.id, true), 'ok');
+  assert.equal(h.hub.setPin(id, user.id, true), 'ok');
   const pins = h.hub.prefs().pins![id]!;
   assert.deepEqual(pins, [{ id: user.id, role: 'user', t: user.t, text: user.text }]);
   assert.equal(h.hub.prefs().pins![id] === h.hub.prefs().pins![id], false, 'a copy');
@@ -63,6 +63,22 @@ test('hub: pin snapshots the stored message, is idempotent, unpins, persists, pu
   assert.deepEqual(st.state.prefs.pins![id], pins);
 });
 
+test('hub: pinning past MAX_PINS is refused as full', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('work');
+  await h.hub.incoming({ threadId: id, text: 'one', origin: 'web' });
+  const user = h.hub.history(id).find((m) => m.role === 'user')!;
+  const store = (h.hub as unknown as { store: HubStore }).store;
+  store.state.prefs.pins = {
+    [id]: Array.from({ length: MAX_PINS }, (_, i) => ({ id: 'p' + i, role: 'user' as const, t: i, text: 'x' })),
+  };
+  assert.equal(h.hub.setPin(id, user.id, true), 'full');
+  assert.equal(h.hub.prefs().pins![id]!.length, MAX_PINS);
+  assert.equal(h.hub.setPin(id, 'p0', false), 'ok', 'unpin still works when full');
+  assert.equal(h.hub.setPin(id, user.id, true), 'ok');
+});
+
 test('hub: unpin removes, drops the empty key, tolerates unknown ids', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
@@ -70,8 +86,8 @@ test('hub: unpin removes, drops the empty key, tolerates unknown ids', async (t)
   await h.hub.incoming({ threadId: id, text: 'one', origin: 'web' });
   const user = h.hub.history(id).find((m) => m.role === 'user')!;
   h.hub.setPin(id, user.id, true);
-  assert.equal(h.hub.setPin(id, 'zzz', false), true);
+  assert.equal(h.hub.setPin(id, 'zzz', false), 'ok');
   assert.equal(h.hub.prefs().pins![id]!.length, 1);
-  assert.equal(h.hub.setPin(id, user.id, false), true);
+  assert.equal(h.hub.setPin(id, user.id, false), 'ok');
   assert.equal(h.hub.prefs().pins![id], undefined);
 });
