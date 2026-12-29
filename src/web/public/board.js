@@ -1143,6 +1143,14 @@ function alarmPinChips(id, ids, name) {
     const label = pn + ' pinned message' + (pn === 1 ? '' : 's');
     el.title = label;
     el.setAttribute('aria-label', label + ' in ' + (name ?? threadName(id))); // a click opens the thread (the row's own click), no popup
+    // the click bubbles to the row (opens the thread); it also unfolds that thread's Pinned section (per-pin choices stay)
+    if (!isGrp(id))
+      on(el, 'click', () => {
+        if (pinUi.col[id]) {
+          delete pinUi.col[id];
+          savePinUi();
+        }
+      });
     out.push(el);
   }
   return out;
