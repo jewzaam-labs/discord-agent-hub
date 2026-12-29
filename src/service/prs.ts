@@ -2,7 +2,7 @@
 import type { PrCard, PrState } from './types.ts';
 import type { Logger } from '../util/logger.ts';
 import { run as realRun } from './review.ts';
-import { healthNotices, prUrl, reviewLink } from './health.ts';
+import { healthNotices, isAgentFlowPr, prUrl, reviewLink } from './health.ts';
 import type { HealthNotice } from './health.ts';
 import type { Run } from './review.ts';
 import { readJson, writeJsonAtomic } from '../util/store.ts';
@@ -376,6 +376,7 @@ export class PrFeed {
         // agent flow: a clean review of a DRAFT's head (label ready + review at the head) wakes the author to mark it ready
         if (
           p.isDraft &&
+          isAgentFlowPr(p) &&
           p.reviewLabel === 'ready' &&
           !p.labels?.includes(DISMISS_LABEL) &&
           p.headSha &&
