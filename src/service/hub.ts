@@ -41,7 +41,7 @@ import { Schedules } from './schedules.ts';
 import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
 import type { HostProcs, Owners } from '../util/proc-stats.ts';
-import { HubStore, realClock, stripIcons } from './state.ts';
+import { HubStore, MAX_PINS, MAX_PIN_TEXT, realClock, stripIcons } from './state.ts';
 import type { Clock, ThreadMeta } from './state.ts';
 import { defaultReviewScriptsDir } from '../config.ts';
 import { parseSettings } from '../web/public/settings.js';
@@ -2037,6 +2037,31 @@ export class Hub implements HubApi {
     this.store.save();
     this.emit({ type: 'prefs', prefs: this.prefs() });
     this.publish(); // the unread counts changed
+    return true;
+  }
+
+  setPin(threadId: string, msgId: string, on: boolean): boolean {
+    const pins = (this.store.state.prefs.pins ??= {});
+    const cur = pins[threadId] ?? [];
+    if (!on) {
+      if (cur.some((p) => p.id === msgId)) {
+        const next = cur.filter((p) => p.id !== msgId);
+        if (next.length) pins[threadId] = next;
+        else delete pins[threadId];
+        this.store.save();
+        this.emit({ type: 'prefs', prefs: this.prefs() });
+      }
+      return true;
+    }
+    const m = this.store.chat(threadId).find((x) => x.id === msgId);
+    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'voice')) return false;
+    if (cur.some((p) => p.id === msgId)) return true;
+    if (cur.length >= MAX_PINS) return false;
+    pins[threadId] = [...cur, { id: m.id, role: m.role, t: m.t, text: m.text.slice(0, MAX_PIN_TEXT) }].sort(
+      (a, b) => a.t - b.t,
+    );
+    this.store.save();
+    this.emit({ type: 'prefs', prefs: this.prefs() });
     return true;
   }
 

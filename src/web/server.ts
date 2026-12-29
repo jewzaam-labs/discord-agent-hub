@@ -57,6 +57,7 @@ const STATIC: Record<string, [string, string]> = {
   '/groups.js': ['groups.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/unread.js': ['unread.js', 'text/javascript; charset=utf-8'],
+  '/pins.js': ['pins.js', 'text/javascript; charset=utf-8'],
   '/qtimer.js': ['qtimer.js', 'text/javascript; charset=utf-8'],
   '/tabdot.js': ['tabdot.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
@@ -586,6 +587,13 @@ data: ${JSON.stringify(e.prefs)}
       const upTo = b.upTo === null ? null : str(b.upTo, 64);
       if (b.force !== undefined && typeof b.force !== 'boolean') throw new HttpError(400, 'invalid field');
       if (!hub.markRead(threadId, upTo, b.force === true)) throw new HttpError(404, 'unknown message');
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/pin') {
+      const threadId = await requireThread(b.threadId);
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'invalid field');
+      // the hub snapshots the message itself: no text from the client is stored
+      if (!hub.setPin(threadId, str(b.msgId, 64), b.on)) throw new HttpError(404, 'unknown message');
       return send(res, 200, { ok: true });
     }
     if (p === '/api/stop') {

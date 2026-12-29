@@ -605,7 +605,7 @@ button:disabled {
 #chat {
   position: relative;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr auto;
   grid-template-columns: minmax(0, 1fr); /* the implicit auto column grows to the widest message */
   min-height: 0;
 }
@@ -2003,4 +2003,131 @@ button:disabled {
 }
 .thumb {
   cursor: zoom-in;
+}
+
+/* pinned messages */
+#pins {
+  padding: 0 max(22px, calc((100% - var(--cw, 60%)) / 2)) 8px;
+}
+#pins.hidden {
+  display: none;
+}
+.pn {
+  margin-top: 10px;
+  border: 1px solid #2f384a;
+  border-radius: 11px;
+  padding: 1px;
+  background: var(--side);
+}
+.pn.fix {
+  padding-top: 0;
+  max-height: 300px;
+  overflow-y: auto;
+  scrollbar-width: auto;
+  scrollbar-color: #4a5468 transparent;
+}
+.pn.fix > .gh {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--side);
+}
+.pn .gh {
+  padding: 2px 9px 2px 3px;
+}
+.pn .gh .gl {
+  flex-direction: row;
+}
+.pp {
+  color: var(--acc);
+  display: inline-flex;
+}
+.pi {
+  margin: 4px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  cursor: pointer;
+}
+.pi .ph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--mut);
+}
+.pi .ph b {
+  color: var(--tx);
+  font-weight: 600;
+  font-size: 12px;
+}
+.pi .ph .sp {
+  flex: 1;
+}
+.pi .ph .gc {
+  width: 20px;
+  font-size: 14px;
+  color: var(--mut);
+  text-align: center;
+  flex: none;
+}
+.pi .pv {
+  color: #b4bac6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+  font-size: 12.5px;
+}
+.pi .pb {
+  padding: 2px 14px 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pa {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--mut);
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.pa:hover {
+  background: #232a38;
+  color: var(--tx);
+}
+.pa.un:hover {
+  color: var(--bad);
+}
+.pbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--acc);
+  font-size: 11px;
+  margin-left: 6px;
+}
+.msg.pinned {
+  border-left: 3px solid var(--acc);
+}
+.msg.flash {
+  outline: 1px solid #35507d;
+  background: #1f2a3d;
+}
+.mt {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+}
+.mt .mu {
+  position: static;
 }
