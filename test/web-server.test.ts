@@ -71,7 +71,10 @@ const hub: HubApi = {
   rename: async (t, n) => (calls.push(`rename:${t}:${n}`), { ok: n.trim() !== '', text: 'renamed' }),
   setSettings: (s) => void calls.push('settings:' + JSON.stringify(s)),
   markRead: (t, up, force) => (calls.push(`read:${t}:${up}:${force}`), up !== 'gone'),
-  setPin: (t, id, on) => (calls.push(`pin:${t}:${id}:${on}`), id !== 'gone'),
+  setPin: (t, id, on) => (
+    calls.push(`pin:${t}:${id}:${on}`),
+    id === 'gone' ? 'unknown' : id === 'full' ? 'full' : 'ok'
+  ),
   dropConfigured: () => dropOn,
   setInterThread: (on) => void calls.push('threadmsg:' + on),
   setIdlePrep: (on) => void calls.push('idleprep:' + on),
@@ -775,6 +778,9 @@ test('read: validates thread and message, force defaults to false', async () => 
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 'm1', on: false }, session)).status, 200);
   assert.deepEqual(calls, ['pin:t1:m1:true', 'pin:t1:m1:false']);
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 'gone', on: true }, session)).status, 404);
+  const full = await post('/api/pin', { threadId: 't1', msgId: 'full', on: true }, session);
+  assert.equal(full.status, 409);
+  assert.deepEqual(full.json, { error: 'too many pins (max 50)' });
   assert.equal((await post('/api/pin', { threadId: 'nope', msgId: 'm1', on: true }, session)).status, 404);
   assert.equal((await post('/api/pin', { threadId: '../x', msgId: 'm1', on: true }, session)).status, 400);
   assert.equal((await post('/api/pin', { threadId: 't1', msgId: 'm1' }, session)).status, 400);
