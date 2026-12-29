@@ -1,5 +1,7 @@
 // Use instead of `gh pr create`: creates the PR, then tells the running hub which thread owns it and whether that thread
-// wants merge/close notices.
+// wants merge/close notices. The PR is opened as a DRAFT (--draft added unless already given) and labelled
+// `agent/working` (agent-state labels agent/working|question|done are created in the repo when missing); a failed
+// label step only warns.
 //   node scripts/pr-create.mjs --end notify|silent [--thread <id>] -- <all gh pr create args>
 // Thread = --thread, else $HUB_THREAD_ID (the runner sets it for every session). The hub takes the registration from its
 // owner-only inject folder (<stateDir>/inject, state dir = $HUB_STATE_DIR or the hub default), the same local path the PR
@@ -25,6 +27,7 @@ export function parseArgs(argv, env = process.env) {
   if (end !== 'notify' && end !== 'silent') return { error: '--end notify|silent is required' };
   if (i < 0) return { error: 'put the gh pr create arguments after --' };
   thread ||= env.HUB_THREAD_ID || undefined;
+  if (!ghArgs.includes('--draft') && !ghArgs.includes('-d')) ghArgs.push('--draft');
   return { end, thread, ghArgs };
 }
 
@@ -53,6 +56,26 @@ export function afterGh({ status, stdout }) {
   const url = (String(stdout ?? '').match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [])[0];
   const exit = status === 0 ? 0 : (status ?? 1);
   return { url, exit, registerOwner: status === 0 || !!url, createdDespiteError: exit !== 0 && !!url };
+}
+
+export const AGENT_LABELS = [
+  ['agent/working', '006B75', 'Agent is working on this PR'],
+  ['agent/question', 'D93F0B', 'Agent has a question for the owner'],
+  ['agent/done', '0E8A16', 'Agent finished; ready for review'],
+];
+
+/** Creates the agent labels (already-exists is fine) and puts agent/working on the PR. Never throws; returns warnings. */
+export function labelPr(url, repo, run) {
+  const warns = [];
+  const add = () => run(['pr', 'edit', url, '--add-label', 'agent/working']);
+  for (const [n, c, d] of AGENT_LABELS) {
+    const r = run(['label', 'create', n, '--repo', repo, '--color', c, '--description', d]);
+    if (r.status !== 0 && !/already exists/i.test(String(r.stderr ?? ''))) warns.push(`could not create label ${n}`);
+  }
+  let r = add();
+  if (r.status !== 0) r = add();
+  if (r.status !== 0) warns.push(`could not add label agent/working to ${url}`);
+  return warns;
 }
 
 function main() {
@@ -88,6 +111,10 @@ function main() {
     } catch (e) {
       console.error(`pr-create: registration failed: ${e.message}. Fallback: !pr-owner ${url} ${a.thread} ${a.end}`);
     }
+  if (url && key) {
+    const run = (args) => spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000 });
+    for (const w of labelPr(url, key.split('#')[0], run)) console.error(`pr-create: warning: ${w}`);
+  }
   return plan.exit;
 }
 

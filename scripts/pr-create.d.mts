@@ -11,3 +11,8 @@ export function afterGh(r: { status: number | null; stdout?: string | null }): {
   registerOwner: boolean;
   createdDespiteError: boolean;
 };
+export function labelPr(
+  url: string,
+  repo: string,
+  run: (args: string[]) => { status: number | null; stderr?: string | null },
+): string[];

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { afterGh, parseArgs, prKey, register } from '../scripts/pr-create.mjs';
+import { afterGh, labelPr, parseArgs, prKey, register } from '../scripts/pr-create.mjs';
 import { parse } from '../src/service/commands.ts';
 import { normalizeState } from '../src/service/state.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
@@ -27,7 +27,7 @@ test('pr-create args: --end required, thread from flag or HUB_THREAD_ID, gh args
   assert.deepEqual(parseArgs(['--end', 'silent', '--', '--title', 'a b'], { HUB_THREAD_ID: '7' }), {
     end: 'silent',
     thread: '7',
-    ghArgs: ['--title', 'a b'],
+    ghArgs: ['--title', 'a b', '--draft'],
   });
   assert.equal(parseArgs(['--end', 'notify', '--thread', '9', '--'], { HUB_THREAD_ID: '7' }).thread, '9');
   assert.equal(parseArgs(['--end', 'notify', '--'], {}).thread, undefined);
@@ -120,4 +120,22 @@ test('!pr-owner parses the silent|notify flag; the old forms still parse', () =>
     end: 'notify',
   });
   assert.equal(parse('!pr-owner a b c')?.name, 'error');
+});
+
+test('pr-create: --draft added once; label step creates labels, retries, and only warns on failure', () => {
+  assert.deepEqual(parseArgs(['--end', 'silent', '--', '--draft', '-t', 'x'], {}).ghArgs, ['--draft', '-t', 'x']);
+  const calls: string[][] = [];
+  const ok = labelPr(URL5, 'o/r', (a) => (calls.push(a), { status: 0 }));
+  assert.deepEqual(ok, []);
+  assert.deepEqual(calls.at(-1), ['pr', 'edit', URL5, '--add-label', 'agent/working']);
+  assert.equal(calls.filter((a) => a[0] === 'label').length, 3);
+  const exists = labelPr(URL5, 'o/r', (a) =>
+    a[0] === 'label' ? { status: 1, stderr: 'already exists' } : { status: 0 },
+  );
+  assert.deepEqual(exists, []);
+  let edits = 0;
+  const flaky = labelPr(URL5, 'o/r', (a) => (a[0] === 'pr' && ++edits === 1 ? { status: 1 } : { status: 0 }));
+  assert.deepEqual([flaky, edits], [[], 2]);
+  const bad = labelPr(URL5, 'o/r', () => ({ status: 1, stderr: 'boom' }));
+  assert.equal(bad.length, 4);
 });
