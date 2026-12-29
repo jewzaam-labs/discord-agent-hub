@@ -8,6 +8,7 @@ import {
   foldApproved,
   canDismiss,
   hideQueuedReady,
+  questionFirst,
   chipUrls,
   quotaBar,
   shortLabel,
@@ -180,5 +181,19 @@ test('chipUrls keeps only https GitHub PR urls', () => {
       {},
     ]),
     [ok],
+  );
+});
+
+test('questionFirst: Ready question PRs move to the top, everything else keeps its order', () => {
+  const out = questionFirst([
+    { n: 1, state: 'ready', tag: 'review' },
+    { n: 2, state: 'editing', tag: 'question' },
+    { n: 3, state: 'ready', tag: 'question' },
+    { n: 4, state: 'ready' },
+    { n: 5, state: 'ready', tag: 'question' },
+  ]);
+  assert.deepEqual(
+    out.map((c) => c.n),
+    [3, 5, 1, 2, 4],
   );
 });

@@ -5,6 +5,7 @@ import {
   foldApproved,
   canDismiss,
   hideQueuedReady,
+  questionFirst,
   chipUrls,
   modelLine,
   prsByThread,
@@ -297,7 +298,7 @@ setInterval(() => {
 
 // Approved is not a group of its own: an approved PR stays in Ready with an "approved" label (see foldApproved).
 function prCards() {
-  return hideQueuedReady(foldApproved(state.prs));
+  return questionFirst(hideQueuedReady(foldApproved(state.prs)));
 }
 // Refresh pull requests: re-polls the hub's PR feed now. The state lives here, not on the button, because every state push rebuilds the top bar.
 let prRefreshing = false;
