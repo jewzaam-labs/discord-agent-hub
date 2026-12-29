@@ -594,7 +594,7 @@ function prPop(cards, title) {
   }
   if (!cards.length) p.append(h('div', 'empty', 'Nothing here'));
   for (const c of cards) {
-    const a = h('a', 'pc ' + (c.tone || ''));
+    const a = h('a', 'pc ' + (c.tone || '') + (c.state === 'ready' && c.tag === 'question' ? ' q' : '')); // q: the agent asks, red card (not the green Ready look)
     a.href = safeUrl(c.url);
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
@@ -795,7 +795,6 @@ const RP_LABEL = {
   pending: 'Pending',
   reviewing: 'Reviewing',
   ready: 'Ready',
-  question: 'Questions',
   alarm: 'Alarms',
   sched: 'Schedules',
   todo: 'TODOs',
@@ -964,7 +963,7 @@ function aggChips(g, byThread) {
   const gid = '~' + g.id;
   const sess = state.sessions.filter((s) => g.ids.includes(s.id));
   const sum = (f) => sess.reduce((n, s) => n + (f(s) || 0), 0);
-  const cards = { editing: [], pending: [], reviewing: [], ready: [], question: [] };
+  const cards = { editing: [], pending: [], reviewing: [], ready: [] };
   for (const id of g.ids) for (const k in cards) cards[k].push(...((byThread[id] || {})[k] || []));
   groupInfo.set(g.id, { name: g.name, ids: new Set(g.ids), cards });
   const w = h('span', 'gagg');
@@ -1124,13 +1123,12 @@ function titleRow(id, name, chips) {
   tr.append(el, unreadPill(n, n + ' unread messages'), h('span', 'tsp'), ...chips);
   return tr;
 }
-// Labels for a thread's PRs: "+N" coloured like the PR chips, in the top bar's order: edit (purple), pending (yellow), review (blue), ready (green), question (red).
+// Labels for a thread's PRs: "+N" coloured like the PR chips, in the top bar's order: edit (purple), pending (yellow), review (blue), ready (green).
 const PR_TAGS = [
   ['editing', 'edit', 'pu', 'Editing'],
   ['pending', 'pending', 'y', 'Pending'],
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
-  ['question', 'question', 'r', 'The agent asks: see the PR comments'],
 ];
 // Right-justified group of the second line: (rows) the ringing alarm chip, then the pinned-count chip. Hidden when empty.
 function alarmPinChips(id, ids, name) {
@@ -1164,18 +1162,12 @@ function rightGroup(id) {
   w.classList.toggle('hidden', !chips.length);
   return w;
 }
-const PR_WORD = {
-  editing: 'editing',
-  pending: 'pending',
-  reviewing: 'under review',
-  ready: 'ready',
-  question: 'question',
-};
+const PR_WORD = { editing: 'editing', pending: 'pending', reviewing: 'under review', ready: 'ready' };
 function prTags(byThread, id) {
   const t = byThread[id];
   if (!t) return [];
   return PR_TAGS.filter(([k]) => t[k].length).map(([k, , tone, help]) => {
-    const el = rowChip('+' + t[k].length + (k === 'ready' || k === 'question' ? ' ' + k : ''), tone, k, id); // green says "ready"; the others are colour and count only
+    const el = rowChip('+' + t[k].length + (k === 'ready' ? ' ready' : ''), tone, k, id); // green says "ready"; the others are colour and count only
     el.setAttribute(
       'aria-label',
       `${t[k].length} ${PR_WORD[k]} pull request${t[k].length === 1 ? '' : 's'} in ${scopeName(id)}`,

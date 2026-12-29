@@ -182,9 +182,3 @@ test('chipUrls keeps only https GitHub PR urls', () => {
     [ok],
   );
 });
-
-test('prsByThread: a question PR (ready, tag question) counts apart from ready', () => {
-  const c = (key: string, tag: string) => ({ key, state: 'ready', tag, threadId: 't1' });
-  const r = prsByThread([c('a#1', 'automated-review'), c('a#2', 'question'), c('a#3', 'approved')]);
-  assert.deepEqual([r.t1!.ready.map((x) => x.key), r.t1!.question.map((x) => x.key)], [['a#1', 'a#3'], ['a#2']]);
-});
