@@ -1,5 +1,5 @@
 // Question card check: in the Ready list an agent/question PR is a red card (red tag, border and tint), a normal one stays green, and the thread row
-// has no separate question chip (both count in +N ready). Throwaway dev hub (PORT, default 18490). Not part of make check.
+// has no separate question chip (both count in +N ready). The question card lists first. Throwaway dev hub (PORT, default 18490). Not part of make check.
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/pr-question-check.mjs [shotDir]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,6 +78,10 @@ const look = await cards.evaluateAll((els) =>
       tg: tag.backgroundColor,
     };
   }),
+);
+check(
+  look[0] && look[0].t === 'question',
+  'question card lists first (order: ' + look.map((x) => x.t).join(', ') + ')',
 );
 const [rd, qn] = [look.find((x) => x.t === 'automated-review'), look.find((x) => x.t === 'question')];
 const chan = (c) =>
