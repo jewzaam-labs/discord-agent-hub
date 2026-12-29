@@ -8,10 +8,11 @@ $ErrorActionPreference = 'Stop'
 $tmp = Join-Path $env:TEMP ('hub-transcribe-' + [guid]::NewGuid().ToString('N'))
 
 # Runs an exe with a time limit; returns exit code, stdout and stderr (the process tree is killed on timeout).
-function Invoke-Bounded([string]$Exe, [string[]]$Arguments, [int]$Seconds, [string]$Tag) {
+function Invoke-Bounded([string]$Exe, [string[]]$Arguments, [int]$Seconds, [string]$Tag, [string]$Priority = 'Normal') {
   $o = Join-Path $tmp "$Tag.out"; $e = Join-Path $tmp "$Tag.err"
   $p = Start-Process $Exe -ArgumentList $Arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $o -RedirectStandardError $e
   $null = $p.Handle
+  if ($Priority -ne 'Normal') { try { $p.PriorityClass = $Priority } catch { } } # best effort: the process may already be gone
   if (-not $p.WaitForExit($Seconds * 1000)) { & taskkill.exe /PID $p.Id /T /F | Out-Null; throw "$Tag timed out after $Seconds s" }
   $p.WaitForExit()
   [pscustomobject]@{ Code = $p.ExitCode; Out = (Get-Content $o -Raw -Encoding UTF8); Err = (Get-Content $e -Raw -Encoding UTF8) }
@@ -28,6 +29,9 @@ try {
   $lt = (Get-Command local-transcribe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
   if (-not $lt) { $lt = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python314\Scripts\local-transcribe.exe' }
   if (-not (Test-Path -LiteralPath $lt)) { throw 'local-transcribe not found' }
+  # Run the package with its own python, not the pip launcher: the launcher's python child would not inherit the raised priority.
+  $py = Join-Path (Split-Path (Split-Path $lt)) 'python.exe'
+  $pre = if (Test-Path -LiteralPath $py) { @('-m', 'local_transcribe_ui') } else { $py = $lt; @() }
 
   $wav = Join-Path $tmp 'a.wav'
   $conv = @('-y', '-loglevel', 'error')
@@ -46,11 +50,12 @@ try {
   if ($r.Code -ne 0) { throw "ffmpeg failed (exit $($r.Code)): $(Get-LastLine $r.Err)" }
   if (-not (Test-Path -LiteralPath $wav)) { throw 'ffmpeg produced no audio (unsupported or empty input)' }
 
-  $a = @('transcribe', (Quote $wav), '--quiet')
+  $a = $pre + @('transcribe', (Quote $wav), '--quiet')
   foreach ($c in @((Join-Path $env:USERPROFILE '.config\local-transcribe-config.json'), (Join-Path $env:APPDATA 'local-transcribe\config.json'))) {
     if (Test-Path -LiteralPath $c) { $a += @('--config', (Quote $c)); break }
   }
-  $r = Invoke-Bounded $lt $a $TimeoutSec 'transcribe'
+  # AboveNormal: the owner waits on the transcript while agent work competes for the CPU
+  $r = Invoke-Bounded $py $a $TimeoutSec 'transcribe' 'AboveNormal'
   if ($r.Code -ne 0) { throw "local-transcribe failed (exit $($r.Code)): $(Get-LastLine $r.Err)" }
   $m = [regex]::Match([string]$r.Out, '(?s)\[BEGIN[^\]]*\](.*?)\[END\]')
   if (-not $m.Success) { throw 'local-transcribe printed no [BEGIN]..[END] transcript' }
