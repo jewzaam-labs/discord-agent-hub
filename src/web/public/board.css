@@ -598,8 +598,16 @@ button:disabled {
   min-width: 0;
 }
 .s .tr .n {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+}
+.s .tr .tsp {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.s .n.un {
+  color: #fff;
+  font-weight: 700;
 }
 .s .tr .tag {
   flex: none;
@@ -1333,9 +1341,27 @@ button:disabled {
   margin-top: 8px;
   justify-content: center;
 }
-/* unread: the last label of the row's label line, right-aligned, same red as the New line */
+/* unread: small red pill, number only, right after the name on line 1; never shrinks, so only the name is cut */
+.upill {
+  flex: none;
+  line-height: 1;
+  background: var(--bad);
+  color: #fff;
+  border-radius: 7px;
+  height: 14px;
+  min-width: 14px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.upill.hidden {
+  display: none;
+}
 .ub {
-  margin-left: auto;
   flex: none;
   background: var(--bad);
   color: #fff;
@@ -1720,13 +1746,9 @@ button:disabled {
     font-size: 15px;
   }
   /* unread threads stand out */
-  .s:has(.ub:not(.hidden)) {
+  .s:has(.upill:not(.hidden)) {
     background: #1a2230;
     box-shadow: inset 3px 0 0 var(--bad);
-  }
-  .s:has(.ub:not(.hidden)) .n {
-    color: var(--tx);
-    font-weight: 700;
   }
   #ch {
     padding: 0 8px;
@@ -1809,13 +1831,7 @@ button:disabled {
   background: #2a3242;
   color: var(--tx);
 }
-/* total sits stuck to the name; the unread bubble (auto margin) is pushed to the right edge */
-.gh .ub {
-  margin-left: 0;
-}
-.gh .ub.neutral + .ub {
-  margin-left: auto;
-}
+/* total sits stuck to the name, the unread pill right after it */
 .gh .gn + .ub {
   margin-left: -2px;
 }
@@ -1834,7 +1850,7 @@ button:disabled {
   text-transform: none;
   letter-spacing: normal;
 }
-/* collapsed group: the members' row chips added up, right-justified before the unread bubble */
+/* collapsed group: the members' row chips added up, right-justified */
 .gh .gagg {
   margin-left: auto;
   display: flex;
@@ -1842,9 +1858,6 @@ button:disabled {
   flex: none;
   text-transform: none;
   letter-spacing: normal;
-}
-.gh .gagg + .ub {
-  margin-left: 0;
 }
 .gh .gagg .tag {
   flex: none;
@@ -2188,7 +2201,7 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* second line, right-justified group: ringing alarm chip, pinned-count chip, unread bubble last */
+/* second line, right-justified group: ringing alarm chip, then pinned-count chip */
 .s .m .mr,
 .gh .gpr .mr {
   margin-left: auto;
@@ -2199,9 +2212,6 @@ button:disabled {
 }
 .s .m .mr.hidden {
   display: none;
-}
-.s .m .mr .ub {
-  margin-left: 0;
 }
 .tag.pnc {
   display: inline-flex;

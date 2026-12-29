@@ -887,13 +887,11 @@ function renderSide() {
     const mb = h('div', 'minw0 sp');
     const mm = h('div', 'm');
     mm.append(...prTags(byThread, 'main'), rightGroup('main'));
-    const mt = h('div', 'tr');
-    mt.append(
-      h('div', 'n', 'Hub (main)'),
+    const mt = titleRow('main', 'Hub (main)', [
       ...voiceChip('main', (state.main && state.main.voice) || 0, (state.main && state.main.voiceRecording) || 0),
       rowChip('⏰ ' + mainSch, '', 'sched', 'main'),
       rowChip('☑ ' + mainTd, '', 'todo', 'main'),
-    );
+    ]);
     mb.append(mt, mm);
     mr.append(h('span', 'hd', '#'), mb);
     if (expandedIds(groups(), collapsed).length) mr.append(collapseAllButton());
@@ -994,7 +992,7 @@ function groupBlock(g, row, byThread) {
   const box = h('div', 'grp');
   const hd = h('div', 'gh');
   hd.draggable = true;
-  // the total sits right of the name and stays when expanded; unread is right-justified and only while folded
+  // the total sits right of the name and stays when expanded; the red unread pill follows it, only while folded
   const c = counts(g.ids, unreadOf);
   const total = h('span', 'ub neutral', String(c.total));
   total.title = c.total + ' thread' + (c.total === 1 ? '' : 's');
@@ -1002,10 +1000,9 @@ function groupBlock(g, row, byThread) {
   l1.append(h('span', 'gc', isCollapsed ? '▸' : '▾'), h('span', 'gn', g.name), total);
   hd.append(l1);
   if (isCollapsed) {
-    const un = h('span', 'ub' + (c.unread ? '' : ' hidden'), String(c.unread));
-    un.title = c.unread + ' thread' + (c.unread === 1 ? '' : 's') + ' with unread messages';
+    const word = c.unread + ' thread' + (c.unread === 1 ? '' : 's') + ' with unread messages';
     const [chips, prs] = aggChips(g, byThread);
-    l1.append(chips, un);
+    l1.append(unreadPill(c.unread, word), chips);
     if (prs) hd.append(prs);
   }
   on(hd, 'click', () => {
@@ -1108,9 +1105,21 @@ if (host) host.addEventListener('message', (e) => openFromHost(e.data));
 window.addEventListener('message', (e) => {
   if (e.origin === location.origin && e.source === window) openFromHost(e.data);
 });
-function unreadBadge(id) {
+// Small red pill with the number only, right after the name on line 1; hidden at 0.
+function unreadPill(n, label) {
+  const el = h('span', 'upill' + (n ? '' : ' hidden'), String(n));
+  el.title = label;
+  el.setAttribute('aria-label', label);
+  return el;
+}
+// Line 1 of a row: name (bold when unread), pill, spacer, then the right-justified chips, which never move.
+function titleRow(id, name, chips) {
   const n = unreadOf(id);
-  return h('span', 'ub' + (n ? '' : ' hidden'), n + ' unread');
+  const el = h('div', 'n' + (n ? ' un' : ''), name);
+  el.title = name;
+  const tr = h('div', 'tr');
+  tr.append(el, unreadPill(n, n + ' unread messages'), h('span', 'tsp'), ...chips);
+  return tr;
 }
 // Labels for a thread's PRs: "+N" coloured like the PR chips, in the top bar's order: edit (purple), pending (yellow), review (blue), ready (green).
 const PR_TAGS = [
@@ -1119,7 +1128,7 @@ const PR_TAGS = [
   ['reviewing', 'review', 'b', 'Being reviewed'],
   ['ready', 'ready', 'g', 'Ready for your review'],
 ];
-// Right-justified group of the second line: (rows) the unread bubble first so the chips do not shift when it appears, then the ringing alarm chip, then the pinned-count chip. Hidden when empty.
+// Right-justified group of the second line: (rows) the ringing alarm chip, then the pinned-count chip. Hidden when empty.
 function alarmPinChips(id, ids, name) {
   const out = [];
   const al = alarmCount(prefs, ids);
@@ -1139,9 +1148,8 @@ function alarmPinChips(id, ids, name) {
 function rightGroup(id) {
   const w = h('span', 'mr');
   const chips = alarmPinChips(id, id);
-  const ub = unreadBadge(id);
-  w.append(ub, ...chips);
-  w.classList.toggle('hidden', !chips.length && ub.classList.contains('hidden'));
+  w.append(...chips);
+  w.classList.toggle('hidden', !chips.length);
   return w;
 }
 const PR_WORD = { editing: 'editing', pending: 'pending', reviewing: 'under review', ready: 'ready' };
@@ -1149,7 +1157,7 @@ function prTags(byThread, id) {
   const t = byThread[id];
   if (!t) return [];
   return PR_TAGS.filter(([k]) => t[k].length).map(([k, , tone, help]) => {
-    const el = rowChip('+' + t[k].length, tone, k, id); // colour and count only; the word is in the aria-label
+    const el = rowChip('+' + t[k].length + (k === 'ready' ? ' ready' : ''), tone, k, id); // green says "ready"; the others are colour and count only
     el.setAttribute(
       'aria-label',
       `${t[k].length} ${PR_WORD[k]} pull request${t[k].length === 1 ? '' : 's'} in ${scopeName(id)}`,
@@ -1187,13 +1195,11 @@ function sessionRow(s, byThread) {
   }
   if (s.paused || s.quotaHeld) m.append(tag('⏸ ' + (s.held || '')));
   m.append(...prTags(byThread, s.id), rightGroup(s.id));
-  const n = h('div', 'n', threadName(s.id));
-  n.title = threadName(s.id);
-  const tr = h('div', 'tr');
-  tr.append(n);
-  tr.append(...voiceChip(s.id, s.voice || 0, s.voiceRecording || 0));
-  if (s.scheduleCount) tr.append(rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id));
-  if (s.todoCount) tr.append(rowChip('☑ ' + s.todoCount, '', 'todo', s.id));
+  const tr = titleRow(s.id, threadName(s.id), [
+    ...voiceChip(s.id, s.voice || 0, s.voiceRecording || 0),
+    ...(s.scheduleCount ? [rowChip('⏰ ' + s.scheduleCount, '', 'sched', s.id)] : []),
+    ...(s.todoCount ? [rowChip('☑ ' + s.todoCount, '', 'todo', s.id)] : []),
+  ]);
   body.append(tr, m);
   const dot = h('span', 'dot ' + shown + (s.quotaHeld ? ' qh' : ''));
   dot.title = s.quotaHeld

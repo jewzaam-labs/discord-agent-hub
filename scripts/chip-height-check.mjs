@@ -45,6 +45,7 @@ hub.setGroups([
   { id: 'g1', name: 'discord-agent-hub', members: [ids['Grouped plain'], ids['Grouped ready'], ids[LONG]] },
 ]);
 hub.addChat({ threadId: ids['Code reviews'], role: 'assistant', text: 'unread reply' });
+hub.addChat({ threadId: ids[LONG], role: 'assistant', text: 'unread long' }); // long name + unread: the name is cut before the pill
 hub.todos.add('main', 'Back up the capture drive');
 hub.schedules.add({ kind: 'remind', threadId: 'main', due: now + 3_600_000, text: 'Check the dome' });
 const card = (state, n, threadId) => ({
@@ -101,6 +102,7 @@ let bad = 0;
 for (const [w, h, name] of [
   [1280, 900, 'desktop'],
   [390, 844, '390'],
+  [360, 844, '360'],
 ]) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 3 });
   await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
@@ -122,7 +124,24 @@ for (const [w, h, name] of [
       return {
         name: nel.textContent,
         nameBox: { l: n.left, r: n.right, mid: n.top + n.height / 2, cut: nel.scrollWidth > nel.clientWidth },
-        title: [...r.querySelectorAll('.tr > :not(.n)')].filter(vis).map(box),
+        pill: (() => {
+          const u = r.querySelector('.tr > .n + .upill:not(.hidden)');
+          if (!u) return null;
+          const b = u.getBoundingClientRect();
+          const rl = [...r.querySelectorAll('.tr > .tag')].map((c) => c.getBoundingClientRect().left);
+          u.style.display = 'none'; // layout without the pill: right chips must not move
+          const rl2 = [...r.querySelectorAll('.tr > .tag')].map((c) => c.getBoundingClientRect().left);
+          u.style.display = '';
+          return {
+            l: b.left,
+            r: b.right,
+            mid: b.top + b.height / 2,
+            h: b.height,
+            moved: rl.join() !== rl2.join(),
+            t: u.textContent,
+          };
+        })(),
+        title: [...r.querySelectorAll('.tr > .tag')].filter(vis).map(box),
         titleRight: r.querySelector('.tr').getBoundingClientRect().right,
         chips: [...r.querySelectorAll('.m > :not(.mr), .m > .mr > *')].filter(vis).map(box),
         pend: !!r.querySelector('.m [data-rp^="pending:"].y'),
@@ -130,6 +149,9 @@ for (const [w, h, name] of [
       };
     });
   });
+  const readyTxt = await page.locator('#side [data-rp^="ready:"]').allInnerTexts();
+  if (!readyTxt.length || !readyTxt.every((t) => /^\+\d+ ready$/.test(t.trim())))
+    (bad++, console.log(`FAIL ${name}: green labels are not "+N ready": ${readyTxt}`));
   const docW = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   if (docW[0] > docW[1]) (bad++, console.log(`FAIL ${name}: page scrolls sideways ${docW}`));
   const need = (ok, msg) => ok || (bad++, console.log(`FAIL ${name} ${msg}`));
@@ -146,8 +168,23 @@ for (const [w, h, name] of [
       console.log(name, r.name.slice(0, 16).padEnd(16), 'title row:', r.title.map((c) => c.t.trim()).join(' | '));
     }
     need(!r.overflow, `${r.name}: row overflows`);
+    if (r.pill) {
+      // red pill directly after the name on line 1: never cut, never over a chip, right chips do not move
+      need(
+        Math.abs(r.pill.l - r.nameBox.r) <= 8 && r.pill.l >= r.nameBox.r - 0.5,
+        `${r.name}: pill is not right after the name`,
+      );
+      need(Math.abs(r.pill.mid - r.nameBox.mid) <= 2, `${r.name}: pill is not on the title row`);
+      need(!r.pill.moved, `${r.name}: right chips move when the pill is shown`);
+      need(!r.title.length || r.pill.r <= r.title[0].l + 0.5, `${r.name}: pill overlaps the chips`);
+      need(/^\d+$/.test(r.pill.t), `${r.name}: pill text "${r.pill.t}" is not a bare number`);
+    }
     if (r.name.startsWith('A very long')) {
       need(r.nameBox.cut, 'long name is not truncated');
+      need(
+        r.pill && r.pill.r <= r.titleRight + 0.5 && r.pill.r <= (r.title[0]?.l ?? Infinity) + 0.5,
+        'long row: pill cut off or over the chips',
+      );
       need(r.pend, 'long row has no yellow pending label');
     }
     const [ref, ...rest] = r.chips;
