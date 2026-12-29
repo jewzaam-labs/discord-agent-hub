@@ -23,7 +23,7 @@ export function quotaGateHeld(
 export function shortLabel(label: string): string;
 export function prsByThread<T extends { state: string; threadId?: string }>(
   cards: T[],
-): Record<string, { editing: T[]; pending: T[]; reviewing: T[]; ready: T[] }>;
+): Record<string, { editing: T[]; pending: T[]; reviewing: T[]; ready: T[]; question: T[] }>;
 export function ofThread<T extends { threadId?: string }>(items: T[], id?: string | Set<string>): T[];
 export function hideQueuedReady<T extends { state: string; queued?: boolean }>(cards: T[]): T[];
 export function foldApproved<T extends { state: string; tag: string; tone: string; inFlight?: string }>(

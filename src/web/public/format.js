@@ -92,14 +92,17 @@ export function quotaGateHeld(gate, quota, now, wasHeld = false) {
 export const shortLabel = (label) => String(label).replace(/^(\d+)-([a-z])[a-z]*$/i, '$1$2');
 
 // PRs per thread for the thread list: only the states that say something about the thread (editing = work to do, pending = queued, reviewing = being
-// worked on, ready = waiting for the owner). Dismissed and no-auto-review (the Manual bucket) are left out. A PR whose opening thread is not known belongs to Main.
+// worked on, ready = waiting for the owner, question = the agent asks). Dismissed and no-auto-review (the Manual bucket) are left out. A PR whose opening thread is not known belongs to Main.
+// A Ready card the agent asked a question on (tag from the hub, agent/question label): the owner must act beyond a review.
+export const isQuestion = (c) => c.state === 'ready' && c.tag === 'question';
 export function prsByThread(cards) {
   const out = {};
   for (const c of cards) {
     if (c.state !== 'editing' && c.state !== 'pending' && c.state !== 'reviewing' && c.state !== 'ready') continue;
     const t =
-      out[c.threadId || 'main'] || (out[c.threadId || 'main'] = { editing: [], pending: [], reviewing: [], ready: [] });
-    t[c.state].push(c);
+      out[c.threadId || 'main'] ||
+      (out[c.threadId || 'main'] = { editing: [], pending: [], reviewing: [], ready: [], question: [] });
+    t[isQuestion(c) ? 'question' : c.state].push(c); // a question PR (agent asks) is the red +N question label, not the green +N ready
   }
   return out;
 }

@@ -352,6 +352,18 @@ Rules:
 - The orchestrator does not retry an `error` head until a person removes the `automated-review/error` label (on GitHub; the hub no longer does it).
 - Not read: the `reviewing` lease time (a label event, not in the feed), so the tag has no minutes.
 
+## Agent state labels
+
+Every agent PR carries one `agent/*` label (owner rule 2026-12-29); they replace "draft means editing". The check is after dismissed and the owner's changes-requested, before the draft rule.
+
+| Label                             | Chip          | Tag               | Note                                                                                                                         |
+| --------------------------------- | ------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `agent/question`                  | Ready         | `question`        | draft or not; detail "agent asks, see PR comments"                                                                           |
+| `agent/working`                   | Editing       | `agent working`   | draft or not                                                                                                                 |
+| `agent/done`                      | review labels | as a non-draft PR | the draft rule does not apply; a draft with a clean review at the head is Pending / `marking ready` (the bot marks it ready) |
+| none                              | -             | -                 | unchanged: a draft is Editing / `draft`                                                                                      |
+| several, or one unknown `agent/*` | Editing       | `agent working`   | logged once per PR                                                                                                           |
+
 ## PR classification truth table
 
 <!-- classify-table:start -->
@@ -363,7 +375,7 @@ First match wins. `classifyPr` returns one of the six chips, or nothing (**NONE*
 1. Not requested of the owner (now or ever), no changes-requested by him, no approval of his, not skipped: **NONE** (not his PR).
 2. `review-dismissed` label: dismissed.
 3. Owner requested changes and was not re-requested: editing / changes requested.
-4. Draft: editing / draft.
+4. `agent/question`: ready / question. `agent/working` (or several or unknown `agent/*`): editing / agent working. Draft without `agent/done`: editing / draft. (See Agent state labels.)
 5. Owner approved (GitHub says APPROVED, his approval not dismissed; any commit): approved.
 6. `automated-review/skipped` label (alone or with `ready`; with any other state label it is the several-labels case, ignored): merge conflict: editing / conflict; ready / automated-review whether or not the owner is requested. No review is looked at.
 7. Not covered by the automatic review (owner not in `autoReviewOwners`, no `automated-review` label, no state label): manual (no auto review) if requested, else **NONE**.

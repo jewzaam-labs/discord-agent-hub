@@ -1204,6 +1204,80 @@ test('a state label opts a PR in to the review lists like the automated-review l
   assert.equal(lab('reviewing', plain)?.state, 'reviewing');
 });
 
+// ---------- agent state labels (agent/working, agent/done, agent/question) ----------
+const ag = (labels: string[], over: Partial<RawPr> = {}) => classifyPr(pr({ labels, ...over }), NOW, O);
+const st = (c: ReturnType<typeof classifyPr>) => [c?.state, c?.tag, c?.tone];
+
+test('agent/question: ready with tag question, draft or not; dismissed and owner changes still win', () => {
+  for (const isDraft of [true, false])
+    assert.deepEqual(st(ag(['agent/question'], { isDraft, ...noRev })), ['ready', 'question', 'r']);
+  assert.equal(ag(['agent/question'], noRev)?.detail, 'agent asks, see PR comments');
+  assert.equal(ag(['agent/question', 'review-dismissed'], noRev)?.state, 'dismissed');
+  const cr = { reviewRequestedFrom: [], changesRequestedBy: ['jewzaam'] };
+  assert.equal(ag(['agent/question'], { ...noRev, ...cr })?.tag, 'changes requested');
+});
+
+test('agent/working: editing, draft or not, whatever the review says', () => {
+  for (const isDraft of [true, false])
+    for (const r of [noRev, atHead, atHead2])
+      assert.deepEqual(st(ag(['agent/working', 'automated-review/ready'], { isDraft, ...r })), [
+        'editing',
+        'agent working',
+        'y',
+      ]);
+});
+
+test('agent/done: a draft follows the review labels like a non-draft PR', () => {
+  const d = (review: string, over: Partial<RawPr> = {}) =>
+    ag(['agent/done', `automated-review/${review}`], {
+      isDraft: true,
+      reviewLabel: review as RawPr['reviewLabel'],
+      ...over,
+    });
+  // owner example: jewzaam-labs/discord-agent-hub#158
+  assert.deepEqual(st(d('reviewing', noRev)), ['reviewing', 'reviewing', 'b']);
+  assert.deepEqual(st(d('pending', noRev)), ['pending', 'queued', 'b']);
+  assert.equal(d('findings', atHead2)?.tag, '2 important/critical');
+  assert.deepEqual(st(d('error', noRev)), ['editing', 'review error', 'r']);
+  assert.equal(ag(['agent/done'], { isDraft: false, ...atHead })?.state, 'ready');
+});
+
+test('agent/done: a draft with a clean review waits for the bot to mark it ready (pending, marking ready)', () => {
+  assert.deepEqual(st(ag(['agent/done', 'automated-review/ready'], { isDraft: true, ...atHead })), [
+    'pending',
+    'marking ready',
+    'b',
+  ]);
+  // clean review at an older head: stale, not marking ready
+  assert.deepEqual(st(ag(['agent/done', 'automated-review/ready'], { isDraft: true, ...newHead })), [
+    'pending',
+    'queued',
+    'b',
+  ]);
+  // just labelled, no automated-review label yet
+  assert.deepEqual(st(ag(['agent/done'], { isDraft: true, ...noRev })), ['pending', 'queued', 'b']);
+  // converting to draft dropped the owner's review request
+  const dropped = { isDraft: true, reviewRequestedFrom: [], everRequestedFrom: ['jewzaam'], ...atHead };
+  assert.equal(ag(['agent/done'], dropped)?.tag, 'marking ready');
+});
+
+test('no agent label: a draft stays editing / draft; several agent labels count as working and log once', async () => {
+  assert.deepEqual(st(ag(['automated-review/reviewing'], { isDraft: true, ...noRev })), ['editing', 'draft', 'y']);
+  assert.deepEqual(st(ag(['agent/done', 'agent/question'], { ...noRev })), ['editing', 'agent working', 'y']);
+  assert.deepEqual(st(ag(['agent/foo'], { ...noRev })), ['editing', 'agent working', 'y']);
+  const entries: unknown[][] = [];
+  const f = new PrFeed({
+    ...O,
+    now: () => NOW,
+    log: recordingLogger(entries),
+    fetch: async () => [pr({ ...noRev, labels: ['agent/done', 'agent/foo'] })],
+  });
+  await f.poll();
+  await f.poll();
+  assert.equal(f.cards()[0]?.tag, 'agent working');
+  assert.equal(JSON.stringify(entries).split('several agent/').length - 1, 1);
+});
+
 test('toRawPr: parses one state label; several conflict and are ignored once-logged in the feed', async () => {
   const g = (names: string[]) => ({
     number: 1,
