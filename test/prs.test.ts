@@ -13,6 +13,8 @@ import {
   ghGraphql,
   GhError,
   ghIsMerged,
+  PAGE,
+  MAX_PAGES,
 } from '../src/service/prs.ts';
 import { trustedSources } from '../src/service/prs.ts';
 import type { RawPr, PrOptions } from '../src/service/prs.ts';
@@ -551,7 +553,7 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   for (const q of gh.calls.filter((c) => c.includes('search(')))
     for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable'])
       assert.ok(!q.includes(heavy), heavy);
-  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('first: 50')));
+  assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes(`first: ${PAGE}`)));
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('sort:updated-desc')));
   assert.ok(gh.calls.filter((c) => c.includes('search(')).every((c) => c.includes('archived:false')));
   // second poll, nothing moved: only the two searches
@@ -1259,7 +1261,7 @@ test('PrFeed.findings: the findings label counts only with a review at the curre
 });
 
 // ---------- paging: no cap on the open PRs ----------
-/** fakeGh with real search paging: 50 a page (the feed's PAGE), cursor `c<offset>`; `fail` can break a request. */
+/** fakeGh with real search paging: PAGE a page, cursor `c<offset>`; `fail` can break a request. */
 function pagedGh(n: number, fail?: (q: string, offset: number) => boolean) {
   const prs = Array.from({ length: n }, (_, i) => gql({ number: 1000 + 2 * i })); // even: review-requested stub skips none of them in 'authored'
   const base = fakeGh(() => prs);
@@ -1268,8 +1270,8 @@ function pagedGh(n: number, fail?: (q: string, offset: number) => boolean) {
     if (!q.includes('search(') || q.includes('review-requested:')) return base.run(c, args);
     const off = Number(/after: "c(\d+)"/.exec(q)?.[1] ?? 0);
     if (fail?.(q, off)) return { code: 1, stdout: '', stderr: 'gh: HTTP 502', timedOut: false };
-    const nodes = prs.slice(off, off + 50).map((p) => ({ id: `ID${p.number}`, ...p }));
-    const next = off + 50;
+    const nodes = prs.slice(off, off + PAGE).map((p) => ({ id: `ID${p.number}`, ...p }));
+    const next = off + PAGE;
     const data = { s: { pageInfo: { hasNextPage: next < n, endCursor: `c${next}` }, nodes } };
     return { code: 0, stdout: JSON.stringify({ data }), stderr: '', timedOut: false };
   };
@@ -1294,7 +1296,7 @@ test('ghFetch: 3 pages of open PRs are all listed (no cap); the cold start conve
 
 test('ghFetch: a failure on page 2 keeps the previous full list, reports an error, and detectMerged does not fire', async () => {
   let down = false;
-  const gh = pagedGh(120, (_q, off) => down && off === 50);
+  const gh = pagedGh(120, (_q, off) => down && off === PAGE);
   const cache = newPrCache();
   const merged: number[] = [];
   const feed = new PrFeed({
@@ -1316,7 +1318,7 @@ test('ghFetch: a failure on page 2 keeps the previous full list, reports an erro
 });
 
 test('ghFetch: the page bound sets `truncated` (not an error) and the feed flags the list incomplete', async () => {
-  const gh = pagedGh(50 * 21 + 1);
+  const gh = pagedGh(PAGE * (MAX_PAGES + 1) + 1);
   const cache = newPrCache();
   const warns: string[] = [];
   const feed = new PrFeed({
@@ -1327,7 +1329,7 @@ test('ghFetch: the page bound sets `truncated` (not an error) and the feed flags
     log: { info: () => {}, warn: (_m: string, f?: { detail?: string }) => void warns.push(String(f?.detail)) },
   });
   await feed.poll(true);
-  assert.equal(cache.searches.get('authored')?.length, 50 * 20);
+  assert.equal(cache.searches.get('authored')?.length, PAGE * MAX_PAGES);
   assert.equal(feed.incomplete, true);
   assert.equal(feed.lastError, null);
   assert.equal(feed.failures, 0);
@@ -1335,14 +1337,14 @@ test('ghFetch: the page bound sets `truncated` (not an error) and the feed flags
 });
 
 test('ghFetch: `truncated` stays with the cached list when that search fails, and clears when it completes under the bound', async () => {
-  const big = pagedGh(50 * 21 + 1);
+  const big = pagedGh(PAGE * (MAX_PAGES + 1) + 1);
   const small = pagedGh(10);
   const down = pagedGh(10, () => true);
   const cache = newPrCache();
   const poll = (gh: { run: Run }) => ghFetch({ ...U, cache, run: gh.run, ...fast, now: () => NOW });
   assert.equal((await poll(big)).truncated, true);
   const out2 = await poll(down);
-  assert.equal(cache.searches.get('authored')?.length, 50 * 20, 'the capped list is reused');
+  assert.equal(cache.searches.get('authored')?.length, PAGE * MAX_PAGES, 'the capped list is reused');
   assert.equal(out2.truncated, true, 'still flagged');
   assert.match(out2.errors?.join(';') ?? '', /authored search/);
   assert.equal((await poll(small)).truncated, undefined);
