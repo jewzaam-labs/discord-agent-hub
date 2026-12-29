@@ -79,6 +79,19 @@ test('hub: pinning past MAX_PINS is refused as full', async (t) => {
   assert.equal(h.hub.setPin(id, user.id, true), 'ok');
 });
 
+test('hub: a voice message still waiting for its transcript cannot be pinned', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread('work');
+  const store = (h.hub as unknown as { store: HubStore }).store;
+  store.addChat({ id: 'v1', threadId: id, role: 'voice', text: '', t: 1, pending: true });
+  assert.equal(h.hub.setPin(id, 'v1', true), 'unknown');
+  assert.equal(h.hub.prefs().pins?.[id], undefined);
+  store.chat(id).find((m) => m.id === 'v1')!.pending = false;
+  store.chat(id).find((m) => m.id === 'v1')!.text = '🎙 heard it';
+  assert.equal(h.hub.setPin(id, 'v1', true), 'ok', 'pinnable once transcribed');
+});
+
 test('hub: unpin removes, drops the empty key, tolerates unknown ids', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);

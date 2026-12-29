@@ -1782,7 +1782,7 @@ function when(m) {
 function msgEl(m) {
   const el = bodyEl(m);
   const real = !m.id.startsWith('local-');
-  const pinnable = real && el.classList.contains('msg');
+  const pinnable = real && !m.pending && el.classList.contains('msg');
   if ((UNREAD_ROLES.includes(m.role) && real) || pinnable) {
     el.classList.add('mm');
     const tools = h('div', 'mt');

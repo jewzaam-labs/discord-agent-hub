@@ -2054,7 +2054,8 @@ export class Hub implements HubApi {
       return 'ok';
     }
     const m = this.store.chat(threadId).find((x) => x.id === msgId);
-    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'voice')) return 'unknown';
+    // a voice bubble still waiting for its transcript has no text to snapshot yet
+    if (!m || m.pending || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'voice')) return 'unknown';
     if (cur.some((p) => p.id === msgId)) return 'ok';
     if (cur.length >= MAX_PINS) return 'full';
     pins[threadId] = [...cur, { id: m.id, role: m.role, t: m.t, text: m.text.slice(0, MAX_PIN_TEXT) }].sort(
