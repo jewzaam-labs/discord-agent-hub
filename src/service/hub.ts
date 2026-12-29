@@ -52,6 +52,7 @@ import { readCount, unreadFrom } from '../web/public/unread.js';
 import { QUESTION_MAX_MS, RunnerError, VoiceError } from './types.ts';
 import type { ThreadGroup } from './types.ts';
 import { full } from '../util/errors.ts';
+import type { HubVersion } from '../util/version.ts';
 import type {
   AuthPort,
   BoardSession,
@@ -270,6 +271,7 @@ export interface HubOptions {
   dropSecret?: Buffer;
   configDir?: string; // the resolved config dir (its secrets.env is never attached)
   botName?: string; // Discord's display name of the bot account (default 'claude')
+  version?: HubVersion; // what this process runs; the board shows a reload chip when it changes under an open page
   guildId?: string; // the Discord server: the board links threads with it
   deps?: {
     transcribe?: (file: string) => Promise<string>;
@@ -354,6 +356,7 @@ export class Hub implements HubApi {
   private configDir: string | undefined;
   private botName: string;
   private guildId: string | null;
+  private version: HubVersion | undefined;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
   private auth: AuthPort | null;
@@ -437,6 +440,7 @@ export class Hub implements HubApi {
     this.configDir = o.configDir;
     this.botName = o.botName || 'claude';
     this.guildId = o.guildId ?? null;
+    this.version = o.version;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
     this.authCheck = o.authCheck ?? null;
@@ -1907,6 +1911,7 @@ export class Hub implements HubApi {
       discordGuildId: this.guildId,
       interThread: this.interThreadOn(),
       idlePrep: this.store.state.idlePrep !== false,
+      ...(this.version ? { version: this.version } : {}),
     };
   }
 

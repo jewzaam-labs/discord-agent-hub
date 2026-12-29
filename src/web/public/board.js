@@ -43,6 +43,7 @@ import { hostRows, hostUpdate, openTarget } from './host.js';
 import { DEFAULT_COLORS, IMAGE_SCALES, MODELS, WIDTHS, modelColor, parseSettings } from './settings.js';
 import { parseLast } from './imageview.js';
 import { openViewer } from './viewer.js';
+import { outdated, reloadTitle } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -182,8 +183,16 @@ async function loadState() {
   const r = await api('/api/state');
   if (r.ok && r.data) setState(r.data);
 }
+let loadedVersion = null; // the hub version this page first saw; a later different one means a newer UI is waiting
 function setState(s) {
   state = s;
+  if (s.version) loadedVersion ??= s.version;
+  const old = outdated(loadedVersion, s.version);
+  $('reloadb').hidden = $('rsha').hidden = !old;
+  if (old) {
+    $('reloadb').title = reloadTitle(s.version);
+    $('rsha').textContent = s.version.short;
+  }
   skew = s.now - Date.now();
   if (openNew && s.sessions.some((x) => x.id === openNew)) openNewThread();
   if (sel !== 'main' && !s.sessions.some((x) => x.id === sel)) select('main', true);
@@ -3017,6 +3026,7 @@ const closeNewt = () => {
 };
 on(document, 'pointerdown', (e) => e.target.closest('#newt, #findb, #newb') || closeNewt());
 on(document, 'keydown', (e) => e.key === 'Escape' && closeNewt());
+on($('reloadb'), 'click', () => location.reload());
 on($('unrb'), 'click', () => {
   cfg.unreadOnly = !cfg.unreadOnly;
   saveCfg();

@@ -155,9 +155,8 @@ try {
     if (-not $newPid) { Start-Sleep -Seconds 3 }
   }
   if (-not $newPid) { Write-Log "no new hub pid (start-all exit $sa)"; Fail-Notice $st $new 'hub did not restart' $old $true; exit 0 }
-  Write-Log "deployed $($new.Substring(0,7)), hub pid $newPid"
-  $subj = Get-Subject $new
-  Send-Notice ('Hub deployed [{0} {1}](<https://github.com/jewzaam-labs/discord-agent-hub/commit/{2}>) ({3} commits)' -f $new.Substring(0, 7), $subj, $new, $n)
+  # success posts nothing: the board's red Reload chip tells the owner a new version is live; only failures notify
+  Write-Log "deployed $($new.Substring(0,7)) ($n commits), hub pid $newPid"
 }
 finally {
   if ($wt -and (Test-Path $wt)) {

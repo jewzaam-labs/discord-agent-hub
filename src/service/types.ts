@@ -1,5 +1,6 @@
 import type { HostProcs } from '../util/proc-stats.ts';
 import type { VoiceJoin } from './media.ts';
+import type { HubVersion } from '../util/version.ts';
 // Shared contracts between the hub's parts. The service owns state; the Discord adapter, the web server and the runner client
 // are plug-ins around it. Every plug-in is replaceable by a fake in tests (see testkit/).
 
@@ -191,6 +192,7 @@ export interface BoardState {
   discordGuildId: string | null; // for 'Open in Discord' links; null in dev mode
   idlePrep: boolean; // global switch: idle prep may start (Owner menu, !idleprep)
   interThread: boolean; // global switch: threads may message each other (Owner menu, !threadmsg)
+  version?: HubVersion; // the code this hub runs; a change after a restart makes the board offer a reload
 }
 
 /** A named, collapsible set of threads in the board's list (flat: no nesting). Members keep the order shown inside the group. */

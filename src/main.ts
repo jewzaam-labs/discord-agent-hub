@@ -14,6 +14,8 @@ import { PrFeed, ghFetch, ghIsMerged, newPrCache } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
 import { readQuota } from './service/quota.ts';
 import { full } from './util/errors.ts';
+import { readVersion } from './util/version.ts';
+import type { HubVersion } from './util/version.ts';
 import { makeLogGate } from './util/log-dedupe.ts';
 import { createLogger, installCrashHandlers, nullLogger, takeLogFlag } from './util/logger.ts';
 import type { Logger } from './util/logger.ts';
@@ -107,6 +109,7 @@ export interface Ports {
   log?: Logger;
   runner?: RunnerPort;
   chat?: ChatPort & AuthNotifier;
+  version?: HubVersion; // tests and the dev testkit; default: read from this checkout's git
 }
 
 export async function start(
@@ -206,6 +209,7 @@ export async function start(
       log: log.child('hub.service'),
       dropSecret,
       configDir: dir,
+      version: ports.version ?? readVersion(path.resolve(import.meta.dirname, '..')),
       botName,
       guildId,
     });

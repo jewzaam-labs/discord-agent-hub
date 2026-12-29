@@ -61,6 +61,7 @@ const STATIC: Record<string, [string, string]> = {
   '/pins.js': ['pins.js', 'text/javascript; charset=utf-8'],
   '/qtimer.js': ['qtimer.js', 'text/javascript; charset=utf-8'],
   '/tabdot.js': ['tabdot.js', 'text/javascript; charset=utf-8'],
+  '/version.js': ['version.js', 'text/javascript; charset=utf-8'],
   '/host.js': ['host.js', 'text/javascript; charset=utf-8'],
   '/recstore.js': ['recstore.js', 'text/javascript; charset=utf-8'],
   '/voice.js': ['voice.js', 'text/javascript; charset=utf-8'],
