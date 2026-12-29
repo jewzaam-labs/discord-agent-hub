@@ -3314,16 +3314,8 @@ export class Hub implements HubApi {
       (f) => `automated review found issues at ${f.sha.slice(0, 7)}.`,
       (f) =>
         `Review of ${f.url} at ${f.sha.slice(0, 7)} found issues:${f.review ? ` ${f.review}` : ''}
-fix critical and important findings. If the PR is not a draft: gh pr ready --undo it and label it agent/working (replacing agent/done) BEFORE pushing; after the fix and push label it agent/done.`,
+fix critical and important findings. If the PR is not a draft: gh pr ready --undo it and label it agent/working (replacing agent/done) BEFORE pushing; after the fix and push label it agent/done; the review bot marks it ready again when its review is clean.`,
     );
-    if (feed.readyDrafts)
-      await this.reviewNotices(
-        'readyNotified',
-        feed.readyDrafts(),
-        (f) => `automated review is clean at ${f.sha.slice(0, 7)}.`,
-        (f) =>
-          `Review of ${f.url} at ${f.sha.slice(0, 7)} is clean. Mark it ready now (gh pr ready ${f.url}) so CI runs once.`,
-      );
     if (feed.errors)
       await this.reviewNotices(
         'errorNotified',
@@ -3334,7 +3326,7 @@ fix critical and important findings. If the PR is not a draft: gh pr ready --und
 
   /** The reason (external status text) goes to the owner's Discord post only, sanitised and quoted; the session gets hub text alone. */
   private async reviewNotices(
-    field: 'findingsNotified' | 'errorNotified' | 'readyNotified',
+    field: 'findingsNotified' | 'errorNotified',
     list: { key: string; url: string; sha: string; mine: boolean; why?: string; review?: string }[],
     what: (f: { sha: string }) => string,
     session?: (f: { url: string; sha: string; review?: string }) => string,

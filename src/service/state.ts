@@ -61,7 +61,6 @@ export interface PersistedState {
   errorNotified?: string[]; // same for automated-review/error notices
   healthNotified?: string[]; // kind-prefixed keys of the PR health notices already sent (src/service/health.ts); absent = first poll only records
   findingsNotified?: string[]; // 'owner/repo#n@sha' whose automated-review findings were announced; absent = never polled (the first poll only records)
-  readyNotified?: string[]; // same for clean reviews of draft PRs (agent flow)
   threadPairs?: Record<string, number>; // 'idA>idB' (sorted) -> thread messages delivered since the owner last wrote in either thread
   idlePrep?: boolean; // global switch for idle prep; absent = on
   interThread?: boolean; // global switch for thread-to-thread messages; absent = on
@@ -160,7 +159,6 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
   if (Array.isArray(raw['errorNotified'])) s.errorNotified = raw['errorNotified'].filter((x) => typeof x === 'string');
   if (Array.isArray(raw['findingsNotified']))
     s.findingsNotified = raw['findingsNotified'].filter((x) => typeof x === 'string');
-  if (Array.isArray(raw['readyNotified'])) s.readyNotified = raw['readyNotified'].filter((x) => typeof x === 'string');
   if (isObj(raw['prOrigin']))
     for (const [k, v] of Object.entries(raw['prOrigin'])) if (typeof v === 'string') s.prOrigin[k] = v;
   if (isObj(raw['prEnd'])) {
