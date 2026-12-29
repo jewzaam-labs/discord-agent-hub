@@ -690,7 +690,7 @@ export class Hub implements HubApi {
     }
   }
 
-  // <stateDir>/inject/<id>.json {threadId, text, from, forUser?}: notices from local automation. A file is removed once it is
+  // <stateDir>/inject/<id>.json {threadId, text, from, forUser?, unread?}: notices from local automation. A file is removed once it is
   // delivered or can never be (invalid, unknown or closed thread); a failed delivery stays for the next poll, up to INJECT_TRIES.
   private async pollInject(): Promise<void> {
     const dir = this.injectDir();
@@ -771,7 +771,7 @@ export class Hub implements HubApi {
         drop();
         continue;
       }
-      const { threadId, text, from, forUser } = j ?? {};
+      const { threadId, text, from, forUser, unread } = j ?? {};
       if (
         typeof threadId !== 'string' ||
         !/^[A-Za-z0-9_-]{1,64}$/.test(threadId) ||
@@ -779,23 +779,26 @@ export class Hub implements HubApi {
         !text.trim() ||
         typeof from !== 'string' ||
         !from.trim() ||
-        (forUser !== undefined && typeof forUser !== 'boolean')
+        (forUser !== undefined && typeof forUser !== 'boolean') ||
+        (unread !== undefined && typeof unread !== 'boolean')
       ) {
         this.log.warn('inject file invalid, dropped', { file: n });
         drop();
         continue;
       }
-      const meta = this.live(threadId);
-      if (!meta) {
+      const toMain = threadId === 'main' && (forUser === true || unread === true); // Main has no session: only posted notices
+      const meta = toMain ? null : this.live(threadId);
+      if (!toMain && !meta) {
         this.log.warn('inject for unknown or closed thread, dropped', { file: n });
         drop();
         continue;
       }
       const body = text.slice(0, 8000);
       try {
-        if (forUser === true) await this.chat.say(threadId, { text: body, mention: true, silent: true });
+        if (forUser === true || unread === true)
+          await this.chat.say(threadId, { text: body, mention: forUser === true, silent: true });
         else
-          await this.toSession(meta, `[automated, ${from.trim().slice(0, 60)}] ${body}`, {
+          await this.toSession(meta!, `[automated, ${from.trim().slice(0, 60)}] ${body}`, {
             raw: true,
             typing: true,
             auto: true,
@@ -805,7 +808,12 @@ export class Hub implements HubApi {
         continue;
       }
       drop();
-      this.addChat({ threadId, role: forUser === true ? 'system' : 'inject', text: body, quiet: true }); // after delivery: a retry adds no duplicate
+      this.addChat({
+        threadId,
+        role: forUser === true || unread === true ? 'system' : 'inject',
+        text: body,
+        quiet: unread !== true,
+      }); // after delivery: a retry adds no duplicate
     }
   }
 

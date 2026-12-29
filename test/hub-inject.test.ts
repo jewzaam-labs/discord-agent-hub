@@ -99,3 +99,29 @@ test('a forUser notice Discord refuses is retried, not lost', async (t) => {
   assert.ok(h.chat.said.some((m) => m.target === id && m.text === 'needs you'));
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+
+test('unread notice is posted silently without a mention and counts as unread', async (t) => {
+  const { h, put, poll } = await setup(t);
+  const id = await h.thread();
+  put('a.json', { threadId: id, text: 'Hub deployed', from: 'auto-deploy', unread: true });
+  put('b.json', { threadId: id, text: 'bad', from: 'auto-deploy', unread: 'yes' });
+  await poll();
+  assert.equal(h.runner.sent.length, 0);
+  assert.ok(h.chat.said.some((m) => m.target === id && m.text === 'Hub deployed' && !m.mention));
+  assert.ok(!h.chat.said.some((m) => m.text === 'bad'));
+  const e = h.hub.history(id).find((m) => m.text === 'Hub deployed');
+  assert.equal(e?.role, 'system');
+  assert.ok(!e?.quiet);
+});
+
+test('main accepts forUser and unread notices only; unread counts on the Main row', async (t) => {
+  const { h, dir, put, poll } = await setup(t);
+  put('a.json', { threadId: 'main', text: 'Hub deployed', from: 'auto-deploy', unread: true });
+  put('b.json', { threadId: 'main', text: 'plain', from: 'x' });
+  await poll();
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.ok(h.chat.said.some((m) => m.target === 'main' && m.text === 'Hub deployed' && !m.mention));
+  assert.ok(!h.chat.said.some((m) => m.text === 'plain'));
+  assert.equal(h.runner.sent.length, 0);
+  assert.equal(h.hub.snapshot().unread['main'], 1);
+});
