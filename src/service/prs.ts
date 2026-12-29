@@ -132,6 +132,20 @@ function blockingReason(p: RawPr, o: PrOptions): string | undefined {
   return undefined;
 }
 
+export const AGENT_LABEL_PREFIX = 'agent/';
+const AGENT_STATES = ['working', 'done', 'question'] as const;
+const agentLabels = (p: Pick<RawPr, 'labels'>) => (p.labels ?? []).filter((l) => l.startsWith(AGENT_LABEL_PREFIX));
+// Several agent labels, or one unknown (`agent/foo`), are a conflict: they count as `working`.
+const agentConflict = (p: Pick<RawPr, 'labels'>) => {
+  const s = agentLabels(p);
+  return s.length > 1 || (s.length === 1 && !AGENT_STATES.some((a) => AGENT_LABEL_PREFIX + a === s[0]));
+};
+/** The agent-state label of a PR; a conflict counts as `working`; undefined = none. */
+export function agentState(p: Pick<RawPr, 'labels'>): (typeof AGENT_STATES)[number] | undefined {
+  if (agentConflict(p)) return 'working';
+  return AGENT_STATES.find((a) => agentLabels(p)[0] === AGENT_LABEL_PREFIX + a);
+}
+
 export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | null {
   const updated = ms(p.updatedAt);
   // The owner only follows PRs that ask for his review (owner rule 2026-12-17: agents always request it). A draft has dropped the
@@ -149,8 +163,16 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // The owner asked for changes: the authoring agent has work to do, whatever the PR's other state is.
   if (changesByOwner)
     return { state: 'editing', tag: 'changes requested', tone: 'y', detail: `updated ${ago(now - updated)}` };
+  // Agent state labels (owner rule 2026-12-29): question = the owner must step in; working = the agent is changing it; done = finished,
+  // the review bot reviews it even as a draft (falls through). Several agent labels count as working.
+  const agent = agentState(p);
+  if (agent === 'question')
+    return { state: 'ready', tag: 'question', tone: 'r', detail: 'agent asks, see PR comments' };
+  if (agent === 'working')
+    return { state: 'editing', tag: 'agent working', tone: 'y', detail: `updated ${ago(now - updated)}` };
   // A draft is work in progress (owner rule 2026-12-10: draft = "I am working on it, changes are coming"): Editing until it is ready.
-  if (p.isDraft) return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
+  if (p.isDraft && agent !== 'done')
+    return { state: 'editing', tag: 'draft', tone: 'y', detail: `updated ${ago(now - updated)}` };
 
   // Only the owner's approval counts (another user's must not trigger a merge). Not tied to the head: the ruleset dismisses an approval on a
   // push that changes the diff and keeps it on a rebase, so GitHub's reviewDecision plus his non-dismissed approval is trusted
@@ -240,6 +262,8 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
       detail: sent ? `sent back ${ago(now - sent)} ago` : `updated ${ago(now - updated)}`,
     };
   }
+  // Clean review of a draft: the review bot marks it ready next, so it is not the owner's yet (a draft has dropped his request).
+  if (p.isDraft) return { state: 'pending', tag: 'marking ready', tone: 'b', detail: `updated ${ago(now - updated)}` };
   // Clean review of the current head, and the owner's review is requested: it needs the user.
   if (!requested) return null;
   return { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` };
@@ -308,6 +332,7 @@ export class PrFeed {
   private errorsList: { key: string; url: string; sha: string; mine: boolean; why?: string }[] = [];
   private seen: Set<string>;
   private conflictLogged = new Set<string>();
+  private agentConflictLogged = new Set<string>();
   private open = new Map<string, { repo: string; number: number; url: string; title: string }>();
 
   constructor(o: PrFeed['o']) {
@@ -367,6 +392,7 @@ export class PrFeed {
       const now = (this.o.now ?? Date.now)();
       const cards: PrCard[] = [];
       const conflicting = new Set<string>();
+      const agentConflicting = new Set<string>();
       const findings: PrFeed['findingsList'] = [];
       const errors: PrFeed['errorsList'] = [];
       const health: HealthNotice[] = [];
@@ -413,6 +439,12 @@ export class PrFeed {
               detail: `${k} has several automated-review/ state labels: ignored, legacy signals used`,
             });
         }
+        if (agentConflict(p)) {
+          const k = `${p.repo}#${p.number}`;
+          agentConflicting.add(k);
+          if (!this.agentConflictLogged.has(k))
+            this.o.log?.warn('pr feed', { detail: `${k} has several agent/ state labels: treated as agent/working` });
+        }
         const c = classifyPr(p, now, this.o);
         health.push(...healthNotices(p, now, this.o, !!c));
         if (!c) continue;
@@ -431,6 +463,7 @@ export class PrFeed {
           updatedAt: ms(p.updatedAt),
         });
       }
+      this.agentConflictLogged = agentConflicting;
       this.conflictLogged = conflicting; // logged once per PR while it stays conflicting
       await this.detectMerged(prs);
       // A partial poll never shrinks the list: a part that failed keeps its previous cards (marked stale), and so does a PR whose detail is not read yet.
