@@ -1374,7 +1374,7 @@ export class Hub implements HubApi {
     if (!m) return;
     const s = this.mirror.get(id);
     const asking = s?.question != null;
-    const scheduled = this.schedules.open(id).length > 0;
+    const scheduled = this.schedules.open(id).some((i) => !i.origin); // agent and limit items are hidden from the owner
     const name = (m.paused ? '⏸ ' : '') + m.name;
     const k = `${asking}|${scheduled}|${name}`;
     if (this.shown.get(id) === k) return;
@@ -1858,7 +1858,7 @@ export class Hub implements HubApi {
         model: m.model,
         lastUserMessageAt: m.lastUserMessageAt,
         ...(m.lastUserText ? { lastUserText: m.lastUserText } : {}),
-        scheduleCount: this.schedules.open(m.id).length,
+        scheduleCount: this.schedules.open(m.id).filter((i) => !i.origin).length,
         todoCount: this.todos.list(m.id).length,
         ...voiceOf(m.id),
         background: s?.background ?? 0,
@@ -3104,7 +3104,10 @@ export class Hub implements HubApi {
   private scheduleCmd(tid: string, name: 'in' | 'at' | 'remind' | 'schedules' | 'cancel', arg: string): CommandResult {
     const main = tid === 'main';
     if (name === 'schedules') {
-      const items = [...this.schedules.open(main ? undefined : tid), ...this.schedules.failed(main ? undefined : tid)];
+      const items = [
+        ...this.schedules.open(main ? undefined : tid),
+        ...this.schedules.failed(main ? undefined : tid),
+      ].filter((i) => !i.origin); // agent and limit items are hidden from the owner
       if (!items.length) return text(main ? 'Nothing scheduled.' : 'Nothing scheduled here.');
       return { kind: 'schedules', scope: tid, items, byThread: main };
     }
@@ -3264,7 +3267,7 @@ export class Hub implements HubApi {
           this.store.save();
           this.publish();
         } else await this.toSession(meta!, msg, { raw: true, typing: true, auto: true });
-        const n = `⏰ #${it.id}${tag} (${it.origin === 'limit' ? 'limit continue' : 'thread-scheduled'}${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
+        const n = `[agent schedule] ⏰ #${it.id}${tag} (${it.origin === 'limit' ? 'limit continue' : 'thread-scheduled'}${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
         this.addChat({ threadId: tid, role: 'inject', text: n, quiet: true });
         await this.safe('schedule note', () => this.chat.say(tid, { text: n, silent: true }));
         return;
