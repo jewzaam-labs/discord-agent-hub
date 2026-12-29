@@ -53,7 +53,13 @@ export function healthNotices(
   const idle = (now - ms(p.updatedAt)) / MIN;
 
   // 1-2: a draft nobody asked a reviewer for
-  if (p.isDraft && p.reviewRequestedFrom.length === 0 && ms(p.updatedAt) > 0) {
+  // An agent/* label means the agent-state flow: a draft is normal there (agent/working) and the review notices drive the next step.
+  if (
+    p.isDraft &&
+    p.reviewRequestedFrom.length === 0 &&
+    ms(p.updatedAt) > 0 &&
+    !p.labels?.some((l) => l.startsWith('agent/'))
+  ) {
     if (idle >= 15 && idle < 180)
       out.push({
         key: `draft:${pr}@${head}`,

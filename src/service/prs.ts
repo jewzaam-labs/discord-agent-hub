@@ -303,6 +303,7 @@ export class PrFeed {
   private lastCounts = '';
   private lastStats: PrFetchResult['stats'];
   private list: PrCard[] = [];
+  private readyList: PrFeed['findingsList'] = [];
   private findingsList: { key: string; url: string; sha: string; mine: boolean; review?: string }[] = [];
   private healthList: HealthNotice[] = [];
   private errorsList: { key: string; url: string; sha: string; mine: boolean; why?: string }[] = [];
@@ -368,9 +369,25 @@ export class PrFeed {
       const cards: PrCard[] = [];
       const conflicting = new Set<string>();
       const findings: PrFeed['findingsList'] = [];
+      const readyDrafts: PrFeed['findingsList'] = [];
       const errors: PrFeed['errorsList'] = [];
       const health: HealthNotice[] = [];
       for (const p of prs) {
+        // agent flow: a clean review of a DRAFT's head (label ready + review at the head) wakes the author to mark it ready
+        if (
+          p.isDraft &&
+          p.reviewLabel === 'ready' &&
+          !p.labels?.includes(DISMISS_LABEL) &&
+          p.headSha &&
+          prUrl(p) &&
+          p.agentReview?.sha === p.headSha
+        )
+          readyDrafts.push({
+            key: `${p.repo}#${p.number}`,
+            url: prUrl(p),
+            sha: p.headSha,
+            mine: same(p.author, this.o.agentUser),
+          });
         // the label is per PR, not per head: after a push it is stale until a review of the new head exists (same signal as classifyPr's hasReview)
         if (
           p.reviewLabel === 'findings' &&
@@ -446,6 +463,7 @@ export class PrFeed {
       cards.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.updatedAt - a.updatedAt);
       this.list = cards;
       this.findingsList = findings;
+      this.readyList = readyDrafts;
       this.errorsList = errors;
       this.healthList = health;
       const truncated = !!(prs as PrFetchResult).truncated;
@@ -542,6 +560,11 @@ export class PrFeed {
 
   cards(): PrCard[] {
     return this.list;
+  }
+
+  /** Draft PRs whose automated review at the current head is clean (`automated-review/ready`), as of the last poll. */
+  readyDrafts(): PrFeed['findingsList'] {
+    return this.readyList;
   }
 
   /** PRs carrying `automated-review/findings` at their current head (not dismissed), as of the last poll. */
