@@ -760,10 +760,17 @@ test('events: prefs are sent on connect and pushed when they change', async () =
 test('/api/alert: Alertmanager webhook rings the doorbell without an Origin; the body is never used', async () => {
   const rings: number[] = [];
   const posted: string[] = [];
-  const saved = { in: hub.incoming, db: hub.alertsDoorbell };
+  const saved = { in: hub.incoming, db: hub.alertsDoorbell, cf: hub.alertsConfigured };
   hub.incoming = async (i) => (posted.push(i.text), { kind: 'none' });
   try {
-    // not configured: the hub has no doorbell
+    // not configured: 404 first, before the content type, body and rate limit are looked at
+    hub.alertsConfigured = () => false;
+    const bad = await call('POST', '/api/alert', {
+      origin: null,
+      body: '{nope',
+      headers: { 'content-type': 'text/plain' },
+    });
+    assert.equal(bad.status, 404);
     delete hub.alertsDoorbell;
     const off = await call('POST', '/api/alert', {
       origin: null,
@@ -772,7 +779,8 @@ test('/api/alert: Alertmanager webhook rings the doorbell without an Origin; the
     });
     assert.equal(off.status, 404);
     assert.ok(off.json.error);
-    // configured on the HubApi but the hub reports not configured
+    // the hub's doorbell itself reports not configured
+    hub.alertsConfigured = () => true;
     hub.alertsDoorbell = () => false;
     assert.equal((await call('POST', '/api/alert', { origin: null, body: '{}' })).status, 404);
 
@@ -790,7 +798,12 @@ test('/api/alert: Alertmanager webhook rings the doorbell without an Origin; the
     assert.equal(ok.status, 200);
     assert.deepEqual(ok.json, { ok: true });
     assert.equal((await call('POST', '/api/alert', { origin: null })).status, 200, 'empty body');
-    assert.equal(rings.length, 2);
+    assert.equal(
+      (await call('POST', '/api/alert', { origin: null, body: ' \n\t ' })).status,
+      200,
+      'whitespace-only body',
+    );
+    assert.equal(rings.length, 3);
     assert.deepEqual(posted, [], 'nothing from the body reaches the hub');
     assert.ok(!calls.some((c) => c.includes('INJECT-ME')));
 
@@ -801,18 +814,21 @@ test('/api/alert: Alertmanager webhook rings the doorbell without an Origin; the
     assert.equal((await call('POST', '/api/alert', { origin: null, body: '{nope' })).status, 400);
     const big = await call('POST', '/api/alert', { origin: null, body: Buffer.alloc(1024 * 1024 + 1, 0x20) });
     assert.equal(big.status, 413);
-    assert.equal(rings.length, 2, 'refused requests ring nothing');
+    assert.equal(rings.length, 3, 'refused requests ring nothing');
     // the Origin exemption is this route only
     assert.equal((await post('/api/stop', { threadId: 't1' }, null)).status, 403);
   } finally {
     hub.incoming = saved.in;
     if (saved.db) hub.alertsDoorbell = saved.db;
     else delete hub.alertsDoorbell;
+    if (saved.cf) hub.alertsConfigured = saved.cf;
+    else delete hub.alertsConfigured;
   }
 });
 
 test('/api/alert is rate limited per source', async () => {
   let n = 0;
+  hub.alertsConfigured = () => true;
   hub.alertsDoorbell = () => (n++, true);
   try {
     const codes: number[] = [];
@@ -822,5 +838,6 @@ test('/api/alert is rate limited per source', async () => {
     assert.ok(n < 40);
   } finally {
     delete hub.alertsDoorbell;
+    delete hub.alertsConfigured;
   }
 });
