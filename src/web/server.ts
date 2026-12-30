@@ -362,19 +362,20 @@ data: ${JSON.stringify(e.prefs)}
     if (method !== 'POST') throw new HttpError(404, 'not found');
 
     if (p === '/api/alert') {
-      if (!hub.alertsDoorbell) throw new HttpError(404, 'alerts are not configured');
+      if (!hub.alertsConfigured?.()) throw new HttpError(404, 'alerts are not configured'); // first: an unconfigured hub answers 404 whatever the request looks like
       if (!alertLimit.take(source)) throw new HttpError(429, 'rate limit');
       const ct = req.headers['content-type'];
       if (ct && !/json/i.test(ct)) throw new HttpError(415, 'json expected');
       const body = await readBody(req, 1024 * 1024);
-      if (body.length) {
+      const text = body.toString('utf8');
+      if (text.trim()) {
         try {
-          JSON.parse(body.toString('utf8'));
+          JSON.parse(text);
         } catch {
           throw new HttpError(400, 'invalid json');
         }
       }
-      if (!hub.alertsDoorbell()) throw new HttpError(404, 'alerts are not configured');
+      if (!hub.alertsDoorbell?.()) throw new HttpError(404, 'alerts are not configured');
       return send(res, 200, { ok: true });
     }
 
