@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadSettings, parseConfig } from '../src/config.ts';
+import { loadSettings } from '../src/config.ts';
 import { loadConfig as loadDropConfig } from '../src/drop/config.ts';
 import { PrFeed } from '../src/service/prs.ts';
 import type { RawPr } from '../src/service/prs.ts';
@@ -44,10 +44,6 @@ test('config: a JSON syntax error never quotes the file content', () => {
   assert.throws(
     () => parseJsonFile(`{"a": ${secret}}`, 'config.json'),
     (e: Error) => e.message === 'config.json is not valid JSON',
-  );
-  assert.throws(
-    () => parseConfig(`{"applicationId": ${secret}`),
-    (e: Error) => !e.message.includes(secret),
   );
   const d = tmp();
   fs.writeFileSync(path.join(d, 'config.json'), `{"x": ${secret}`);

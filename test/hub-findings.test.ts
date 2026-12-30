@@ -55,7 +55,7 @@ test('findings: fires once per (PR, head); a new head fires again; first poll se
   const n = notices(h);
   assert.equal(n.length, 1);
   assert.equal(n[0]!.target, id);
-  assert.equal(n[0]!.mention, true);
+  assert.equal(n[0]!.silent, true, 'a thread line is quiet; Main is unread');
   assert.equal(n[0]!.text, `[o/r#5](${URL5}): automated review found issues at bbbbbbb.`);
   assert.match(h.runner.sent.at(-1)!.text, /^\[automated, review\] .*bbbbbbb/);
   await poll([f('b'.repeat(40))]);
@@ -155,16 +155,13 @@ test('findings: a stale label (no review at the new head) is not announced or re
   assert.equal(notices(h).length, 1, 'same head: not again');
 });
 
-test('findings: a failed send is not recorded; the next poll retries and records once', async (t) => {
+test('findings: the notice is recorded once', async (t) => {
   const { h, poll } = await setup(t, []);
-  h.chat.failSay = new Error('discord down');
-  await poll([f('9'.repeat(40))]);
-  assert.equal(notices(h).length, 0);
   const rec = () =>
     (JSON.parse(fs.readFileSync(`${h.settings.stateDir}/hub.json`, 'utf8')) as { findingsNotified: string[] })
       .findingsNotified;
   await poll([f('9'.repeat(40))]);
-  assert.equal(notices(h).length, 1, 'retried');
+  assert.equal(notices(h).length, 1);
   await poll([f('9'.repeat(40))]);
   assert.equal(notices(h).length, 1, 'then once');
   await h.hub.stop();

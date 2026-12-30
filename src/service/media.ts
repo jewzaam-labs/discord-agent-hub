@@ -1,4 +1,4 @@
-// Voice and attachments, shared by the Discord adapter and the service. Everything downloaded or uploaded is untrusted data.
+// Voice and attachments, shared by the web server and the service. Everything downloaded or uploaded is untrusted data.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

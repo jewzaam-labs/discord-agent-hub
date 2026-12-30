@@ -270,16 +270,14 @@ test('agent and limit schedules are hidden from the owner but still fire, tagged
   put({ threadId: a, due: h.clock.now() + 3_600_000, text: 'agent item' });
   await poll();
   assert.equal(count(a), 0, 'agent item is not counted');
-  assert.equal(h.chat.statuses.filter((s) => s.threadId === a).at(-1)?.scheduled ?? false, false, 'no title marker');
   assert.equal(file().length, 1, 'schedule.mjs list still shows the agent item');
   assert.equal(h.hub.snapshot().schedules[0]!.origin, 'agent', 'served data stays tagged');
   const none = await h.hub.incoming({ threadId: a, text: '!schedules', origin: 'web' });
   assert.ok(none.kind === 'text' && /Nothing scheduled/.test(none.text), 'not listed');
-  // an owner item is counted, marked and listed next to it
+  // an owner item is counted and listed next to it
   await h.hub.incoming({ threadId: a, text: '!in 2h owner item', origin: 'web' });
   await h.settle();
   assert.equal(count(a), 1);
-  assert.equal(h.chat.statuses.filter((s) => s.threadId === a).at(-1)!.scheduled, true);
   const list = await h.hub.incoming({ threadId: a, text: '!schedules', origin: 'web' });
   assert.ok(list.kind === 'schedules' && list.items.length === 1 && list.items[0]!.text === 'owner item');
   assert.equal(count(b), 0);

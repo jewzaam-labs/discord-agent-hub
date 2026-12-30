@@ -41,7 +41,6 @@ test('the question gets a 30 minute deadline; at the deadline the card expires a
   const c = card(h, id);
   assert.deepEqual([c.closed, c.expired], [true, true]);
   assert.equal(h.hub.snapshot().sessions[0]!.asking, false, 'the thread is no longer waiting for the owner');
-  assert.equal(h.chat.cancelled.length >= 1, true, 'the Discord poll is closed');
   assert.ok(h.chat.texts(id).some((x) => /question expired: no answer in 30 min/.test(x)));
   assert.equal(h.runner.expired.length, 1);
   const e = h.runner.expired[0]!;

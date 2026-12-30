@@ -6,7 +6,7 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir, readJson, writeJsonAtomic } from '../util/store.ts';
-import { chatFilesDir } from '../discord/files.ts';
+import { chatFilesDir } from '../util/files.ts';
 import type { Alarm, ChatMessage, Pin, Prefs, ScheduleItem, ThreadGroup, TodoItem } from './types.ts';
 import { parseSettings } from '../web/public/settings.js';
 
