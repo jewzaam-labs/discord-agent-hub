@@ -191,6 +191,24 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 
 `node testkit/dev-main.ts [--config-dir <dir>] [--port N]` binds 127.0.0.1 over plain HTTP (default port 8443), uses the in-memory fake runner and no Discord. Without `--config-dir` it creates a fresh temp folder for config.json and the state folder, and prints its path. With `--config-dir` it reads that folder's config.json and writes the hub store, rules, chat and sign-in sessions under its `stateDir`: never point it at the live hub's config folder. This is the only plain-HTTP mode. Never expose it.
 
+## Container image
+
+`Containerfile` builds a Linux image that runs `node src/main.ts` as the non-root `node` user (uid 1000) on `node:26-bookworm-slim` (pinned by digest, matches `.nvmrc`), with production dependencies only (`npm ci --omit=dev --ignore-scripts`) and `git`. It adds nothing the laptop hub loads. `make image` builds it (`CONTAINER_TOOL=podman` by default, `docker` works).
+
+CI (`.github/workflows/image.yml`): a pull request only builds (skipped while the PR is a draft); a push to `main` that changes an image input also pushes `ghcr.io/jewzaam-labs/discord-agent-hub:<sha>` and prints `Deploy ghcr.io/...@sha256:...` in the job summary. Deploy by that digest. The first publish is private: the owner makes the package public (or grants the repo write access under the package's Actions access) in the GitHub package settings.
+
+What the container needs today (Discord is not removed yet):
+
+| What                            | How                                                                                                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.json` and `secrets.env` | mount at `/config/discord-agent-hub/` (`XDG_CONFIG_HOME=/config`): the four Discord ids and `DISCORD_BOT_TOKEN`                                                                                                     |
+| State                           | volume at `/state` (`XDG_STATE_HOME=/state`, so `stateDir` is `/state/discord-agent-hub`); keep it on a persistent volume                                                                                           |
+| TLS                             | `board.tlsCert`, `board.tlsKey` and `board.origin` in `config.json`, pointing at mounted files; the hub refuses to start without them                                                                               |
+| Bind address                    | `board.host` must be `0.0.0.0` in `config.json` (default `127.0.0.1` is unreachable from outside the container); the port is 8443 (`EXPOSE 8443`, `HEALTHCHECK` on `/healthz`; change both if `board.port` differs) |
+| Runner                          | `runner.url` and `runner.tokenFile` (default `http://127.0.0.1:8420` is the laptop runner and does not exist in the container)                                                                                      |
+
+Not in the image yet: `gh` (the PR feed stays off), `claude`, ffmpeg and whisper (voice transcripts), PowerShell (`transcribeCommand`, `pack-findings.ps1`, memory and registry scripts). Not verified: that the hub starts in the container; the PR's image build proves only that the image builds.
+
 ## Board version
 
 The hub reads its git HEAD sha and subject once at start-up and sends them in the board state; a board page open across a restart on a new version shows a red "↻ Reload" chip (see ui-standards.md, Reload chip). Additive field, no config. `HUB_DEV_VERSION=<id>|<subject>` fakes it in the dev testkit only.
