@@ -100,7 +100,7 @@ Decisions from the user's review (2026-12-11):
 
 **Server transcription.** The router host keeps the CPU `base.en` setup (section 4). Output is consistent for every client because one engine does all of it. If a stronger machine becomes available (the user's GPU desktop), the same engine can run there and the router can send audio to it; a calibration step can pick the model (section 9).
 
-**Mirror to Discord.** The gateway posts the transcript of the user's voice message to the thread, so Discord remains a complete record and phones still get notifications. Attaching the audio itself (as an ordinary `.ogg` attachment, not the voice-flagged type) is an opt-in setting, off by default, because Discord then stores the recording indefinitely. Voice files are small (about 4 KB per second), far below Discord's 25 MiB request cap.
+**Mirror to Discord (removed).** The transcript of the user's voice message is recorded on the board only; it is no longer posted to the Discord thread (the board is the record, owner decision 2026-12-29). The text below describes the earlier design. Attaching the audio itself (as an ordinary `.ogg` attachment, not the voice-flagged type) is an opt-in setting, off by default, because Discord then stores the recording indefinitely. Voice files are small (about 4 KB per second), far below Discord's 25 MiB request cap.
 
 Things this design does not depend on: live streaming into Discord (not supported), the voice-message flag, pausing a thread, stored audio, or a fast server.
 

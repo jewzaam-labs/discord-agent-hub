@@ -34,7 +34,7 @@ async function idle(o: Parameters<typeof makeHub>[0] = {}, idleMin = 51) {
   const h = makeHub(o);
   await h.hub.start();
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'hi', origin: 'web' });
   setSession(h, id, { contextPercent: 40, state: 'stopped' });
   await finish(h, id, 'hello');
   h.clock.advance(idleMin * MIN);
@@ -222,7 +222,7 @@ test('lastDumpAt: set by !dump, !compact and the prep; the prep triage names it'
   t.after(h.cleanup);
   await h.hub.start();
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'hi', origin: 'web' });
   await finish(h, id, 'hello');
   await h.hub.incoming({ threadId: id, text: '!dump', origin: 'web' });
   assert.match(h.runner.sent.at(-1)!.text, new RegExp(`--thread ${id} --`));
@@ -296,7 +296,7 @@ test('global switch: !idleprep on|off, persisted, off means no trigger (a runnin
   const { h, id } = await idle({}, 0);
   t.after(h.cleanup);
   const say = async (x: string) => {
-    const r = await h.hub.incoming({ threadId: 'main', text: x, origin: 'discord' });
+    const r = await h.hub.incoming({ threadId: 'main', text: x, origin: 'web' });
     return r.kind === 'text' ? r.text : '';
   };
   assert.equal(h.hub.snapshot().idlePrep, true);
@@ -337,7 +337,7 @@ test('idle prep: a stopped (not live) thread in its window is resumed and preppe
   await h.hub.start();
   const ids = [await h.thread(), await h.thread()];
   for (const id of ids) {
-    await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' });
+    await h.hub.incoming({ threadId: id, text: 'hi', origin: 'web' });
     setSession(h, id, { contextPercent: 40, state: 'stopped' });
     await finish(h, id, 'hello');
     setSession(h, id, { live: false, state: 'stopped' }); // evicted
@@ -363,7 +363,7 @@ test('idle prep: a stopped thread without a session id, or with every slot runni
   setSession(b.h, b.id, { live: false, state: 'stopped' });
   for (let i = 0; i < 3; i++) {
     const k = await b.h.thread();
-    await b.h.hub.incoming({ threadId: k, text: 'work', origin: 'discord' }); // live and running
+    await b.h.hub.incoming({ threadId: k, text: 'work', origin: 'web' }); // live and running
   }
   const m = sent(b.h);
   await prep(b.h);

@@ -116,35 +116,6 @@ const MAIN_COMMANDS = new Set([
   'schedules',
   'cancel',
 ]);
-// What the board may issue.
-const WEB_COMMANDS = new Set([
-  'pr-owner',
-  'threadmsg',
-  'idleprep',
-  'error',
-  'help',
-  'new',
-  'rule',
-  'review',
-  'sessions',
-  'prs',
-  'todo',
-  'in',
-  'at',
-  'remind',
-  'schedules',
-  'cancel',
-  'stop',
-  'model',
-  'quota',
-  'close',
-  'dump',
-  'compact',
-  'pause',
-  'resume',
-  'peek',
-  'discard',
-]);
 const MAX_UPLOAD_HANDLES = 2000;
 const UPLOAD_MAX_AGE_MS = 30 * 24 * 3600_000;
 const AUTO_COMPACT_COOLDOWN_MS = 30 * 60_000; // a session that stays big after compaction must not loop
@@ -278,7 +249,6 @@ export interface HubOptions {
     putToDrop?: typeof putToDrop;
     rulesFiles?: rules.RulesConfig;
     homeDir?: string;
-    sayRetryMs?: number; // base backoff between tries of a failed final post (default 1000)
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
@@ -380,7 +350,6 @@ export class Hub implements HubApi {
   private threadsFile = ''; // last content written to <stateDir>/threads.json
   private injectFails = new Map<string, number>(); // inject file name -> failed deliveries so far (kept for a retry)
   private timers = new Set<ReturnType<typeof setTimeout>>();
-  private pendingFinals = new Map<string, { text: string; mention: boolean; skip?: number }[]>(); // final replies Discord refused (persisted in hub.json)
   private inflight = new Set<number>(); // event seqs whose handler has not finished
   private maxSeq = -1;
   private turnFiles = new Map<string, string[]>();
@@ -411,8 +380,6 @@ export class Hub implements HubApi {
   private tracked: Clock;
   private publishQueued = false;
   private msgN = 0;
-  private discordUp = false;
-  private reposting = false;
   private runnerUp = false;
   private loginState: AuthState = newAuthState();
   private authCheck: (() => Promise<LoginStatus>) | null;
@@ -466,14 +433,13 @@ export class Hub implements HubApi {
     this.voiceLimit = new media.RateLimit(6, 10 * 60_000, () => this.clock.now());
     this.store = new HubStore({ dir: this.settings.stateDir, clock: this.tracked, log: this.log });
     this.store.load();
-    for (const [id, q] of Object.entries(this.store.state.pendingFinals)) this.pendingFinals.set(id, q);
     const st = this.store.state;
     this.folders = new FolderMap(st.folders);
     this.schedules = new Schedules({
       items: st.schedules.items,
       nextId: st.schedules.nextId,
       fire: (it, late) => this.fireScheduled(it, late),
-      ready: (it) => (it.kind === 'remind' ? this.discordUp : this.runnerUp),
+      ready: () => this.runnerUp,
       onGiveUp: (it) => this.scheduleFailed(it),
       log: this.log,
       onChange: (tid) => {
@@ -541,15 +507,6 @@ export class Hub implements HubApi {
   alertsDoorbell(): boolean {
     this.alerts?.doorbell();
     return !!this.alerts;
-  }
-
-  setDiscordUp(up: boolean): void {
-    if (this.discordUp === up) return;
-    this.healthEdge('discord', up);
-    this.discordUp = up;
-    if (up) this.track(this.repostFinals());
-    if (up) this.track(this.schedules.tick()); // items that waited for Discord
-    this.publish();
   }
 
   // ---------- lifecycle ----------
@@ -653,7 +610,6 @@ export class Hub implements HubApi {
     this.every(60_000, async () => {
       await this.pollPrs(true);
       await this.checkDrop();
-      if (this.discordUp) await this.repostFinals(); // finals refused earlier, retried while Discord stays up
       this.checkFiveHour();
       await this.releaseQuotaHolds();
       await this.safe('idle prep', () => this.idlePrep());
@@ -1066,8 +1022,8 @@ export class Hub implements HubApi {
     });
   }
 
-  /** One timestamped line per runner/drop/discord up/down transition (the reason for a failure is logged where it happens). */
-  private healthEdge(what: 'runner' | 'drop' | 'discord', up: boolean): void {
+  /** One timestamped line per runner/drop up/down transition (the reason for a failure is logged where it happens). */
+  private healthEdge(what: 'runner' | 'drop', up: boolean): void {
     if (up) this.log.info(`${what} up`);
     else this.log.warn(`${what} down`);
   }
@@ -1167,11 +1123,6 @@ export class Hub implements HubApi {
       st.lastSeq = upTo;
       this.store.save();
     }
-  }
-
-  private persistFinals(): void {
-    this.store.state.pendingFinals = Object.fromEntries(this.pendingFinals);
-    this.store.save();
   }
 
   private onEvent(e: RunnerEvent): void {
@@ -1467,102 +1418,23 @@ export class Hub implements HubApi {
       ...(chatFiles.length ? { files: chatFiles } : {}),
       ...(silent ? { quiet: true } : {}),
     });
-    let sent = 0; // chunks already delivered: a retry resumes after them instead of repeating them
-    let behind = false;
+    const say = (m: { text: string; files?: string[] }): Promise<void> =>
+      this.chat.say(id, { ...m, mention: !quiet, ...(silent ? { silent } : {}) });
     try {
-      // earlier finals of this thread are still queued: this one goes behind them, never ahead
-      if (this.pendingFinals.get(id)?.length) {
-        behind = true;
-        throw new Error('earlier final replies are still queued');
-      }
-      const say = async (m: { text: string; files?: string[]; mention: boolean }): Promise<void> => {
-        try {
-          await this.chat.say(id, { ...m, ...(silent ? { silent } : {}), ...(sent ? { skip: sent } : {}) });
-        } catch (e) {
-          sent = Math.max(sent, (e as { sent?: number }).sent ?? 0);
-          throw e;
-        }
-      };
-      const post = async (): Promise<void> => {
-        try {
-          await say({ text: out, files: attach.map((f) => f.path), mention: !quiet });
-        } catch (e) {
-          if (!attach.length) throw e;
-          this.log.warn('attach failed', { detail: full(e) }); // Discord refused the upload: still deliver the text
-          await say({
-            text: `${out}
+      try {
+        await say({ text: out, files: attach.map((f) => f.path) });
+      } catch (e) {
+        if (!attach.length) throw e;
+        this.log.warn('attach failed', { detail: full(e) }); // the upload was refused: still deliver the text
+        await say({
+          text: `${out}
 (files could not be uploaded)`,
-            mention: !quiet,
-          });
-        }
-      };
-      for (let n = 1; ; n++) {
-        try {
-          await post();
-          break;
-        } catch (e) {
-          if (n >= 3) throw e;
-          this.log.error('say final retry', { id, detail: full(e) });
-          await this.sleep((this.deps.sayRetryMs ?? 1000) * n);
-          if (this.stopped) throw e;
-        }
+        });
       }
     } catch (e) {
-      if (!behind) this.log.error('say final', { id, detail: full(e) });
-      // keep it for when Discord is back (setDiscordUp(true)); the files are not re-sent
-      const q = this.pendingFinals.get(id) ?? [];
-      q.push({
-        text: attach.length
-          ? `${out}
-(files could not be uploaded)`
-          : out,
-        mention: !quiet,
-        ...(silent ? { silent } : {}),
-        ...(sent ? { skip: sent } : {}),
-      });
-      this.pendingFinals.set(id, q);
-      this.persistFinals();
+      this.log.error('say final', { id, detail: full(e) }); // the board has the reply: no retry
     } finally {
       for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
-    }
-  }
-
-  private async repostFinals(): Promise<void> {
-    if (this.reposting || !this.pendingFinals.size) return; // drains never overlap
-    this.reposting = true;
-    try {
-      await this.drainFinals();
-    } finally {
-      this.reposting = false;
-    }
-  }
-
-  private async drainFinals(): Promise<void> {
-    for (const [id, q] of [...this.pendingFinals]) {
-      if (id !== 'main' && !this.live(id)) {
-        this.pendingFinals.delete(id);
-        this.persistFinals();
-        continue;
-      }
-      try {
-        while (q.length) {
-          await this.chat.say(id, q[0]!);
-          q.shift();
-          this.persistFinals();
-        }
-        this.pendingFinals.delete(id);
-        this.persistFinals();
-      } catch (e) {
-        const n = (e as { sent?: number }).sent;
-        if (n && q[0]) q[0].skip = Math.max(q[0].skip ?? 0, n);
-        if (goneError(e) || (e as { status?: unknown } | null)?.status === 410) {
-          this.pendingFinals.delete(id); // the thread is gone: nothing to deliver to
-          this.persistFinals();
-          continue;
-        }
-        this.persistFinals();
-        this.logOnce('say final', full(e), id); // still down: stays pending for the next setDiscordUp(true)
-      }
     }
   }
 
@@ -1900,7 +1772,7 @@ export class Hub implements HubApi {
       closed: Object.values(this.store.state.threads)
         .filter((m) => m.closed && m.sessionId)
         .map((m) => ({ id: m.id, name: m.name, closedAt: m.closedAt ?? 0 })),
-      health: { runner: this.runnerUp, discord: this.discordUp, drop: this.settings.drop ? !!this.dropUp : null },
+      health: { runner: this.runnerUp, drop: this.settings.drop ? !!this.dropUp : null },
       botName: this.botName,
       order: this.order(),
       groups: this.groups(),
@@ -2308,9 +2180,9 @@ export class Hub implements HubApi {
   }
 
   private async handleInner(i: Incoming, record: boolean): Promise<CommandResult> {
-    const handles = i.origin === 'web' ? (i.attachments ?? []) : [];
+    const handles = i.attachments ?? [];
     try {
-      if (i.origin === 'web' && i.attachments?.length) {
+      if (i.attachments?.length) {
         // the board sends upload handles, never paths
         const paths = i.attachments.map((h) => this.uploads.get(h));
         if (!paths.every((p): p is string => p !== undefined))
@@ -2327,12 +2199,11 @@ export class Hub implements HubApi {
           const r = await this.reopen(tid);
           if (!r.ok) return failed(r.text);
         }
-        meta = known ?? (i.threadName ? this.register(tid, i.threadName) : null); // never a placeholder name: it would be pushed to Discord
+        meta = known ?? null;
         if (!meta) return failed('Unknown thread.');
       }
       const parsed = t.trimStart().startsWith('!') ? parse(t) : null;
-      const sentFiles =
-        i.origin === 'web' ? (i.attachments ?? []).map((p) => ({ name: path.basename(p), path: p })) : [];
+      const sentFiles = (i.attachments ?? []).map((p) => ({ name: path.basename(p), path: p }));
       if (record)
         this.addChat({
           threadId: tid,
@@ -2344,11 +2215,9 @@ export class Hub implements HubApi {
       let r: CommandResult;
       if (parsed) {
         r =
-          i.origin === 'web' && !WEB_COMMANDS.has(parsed.name)
-            ? text(`!${parsed.name} cannot be sent from the board: send it from Discord.`)
-            : tid === 'main' && parsed.name !== 'error' && !MAIN_COMMANDS.has(parsed.name)
-              ? text(`!${parsed.name} works in a thread. ${MAIN_HINT}`)
-              : await this.command(tid, meta, parsed);
+          tid === 'main' && parsed.name !== 'error' && !MAIN_COMMANDS.has(parsed.name)
+            ? text(`!${parsed.name} works in a thread. ${MAIN_HINT}`)
+            : await this.command(tid, meta, parsed);
       } else if (meta) r = await this.userText(meta, i);
       else r = text(MAIN_HINT);
       // single-use, consumed only once the send went through (a failed send leaves the handle usable); the file stays
@@ -2362,7 +2231,6 @@ export class Hub implements HubApi {
     }
   }
 
-  // A thread the hub did not create (made by hand in Discord): the first message registers it.
   private register(id: string, name: string, o: { cwd?: string; review?: string } = {}): ThreadMeta | null {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
     const now = this.clock.now();
@@ -2398,7 +2266,6 @@ export class Hub implements HubApi {
     for (const l of this.schedules.open(meta.id).filter((x) => x.origin === 'limit')) this.schedules.cancel(l.id); // the owner restarted the work
     this.peerTurn.delete(meta.id); // the owner is talking: this turn's reply is theirs
     this.resetPairs(meta.id);
-    if (i.origin === 'web') await this.safe('mirror', () => this.chat.say(meta.id, { text: `🌐 ${i.text}` })); // Discord stays a complete record
     if (meta.paused || this.quotaHeld(meta)) {
       const extra = (i.attachments ?? []).map((p) => `\n[attachment: ${p}]`).join('');
       (meta.held ??= []).push({ t: this.clock.now(), text: i.text + extra });
@@ -2438,7 +2305,7 @@ export class Hub implements HubApi {
       .join('\n\n');
     const folder = this.folders.get(meta.id) ?? meta.folder;
     return [
-      `You are a Claude Code session running in a Discord thread named "${meta.name}" (thread id ${meta.id}). You are managed from Discord and a browser board: the user is not at a terminal. One thread is one session; the user reads only your final reply of each turn.`,
+      `You are a Claude Code session running in a hub thread named "${meta.name}" (thread id ${meta.id}). You are managed from a browser board: the user is not at a terminal. One thread is one session; the user reads only your final reply of each turn.`,
       `The thread name is the user's own title for this work: treat it as the topic. Your working folder is ${meta.cwd}.`,
       'If you do not know what the user wants, ask with the AskUserQuestion tool and wait. Be quiet: no mid-turn status. When you have nothing for the user, end the turn with exactly `[[quiet]]` as your whole reply.',
       `Questions you ask the owner expire after ${fmtSpan(this.questionMs())} (max 30 minutes); ask only when truly blocked, keep working on anything that does not depend on the answer, and never ask the same question twice.`,
@@ -2912,7 +2779,6 @@ export class Hub implements HubApi {
     this.store.state.folders = this.folders.toJSON();
     this.mirror.delete(meta.id);
     this.shown.delete(meta.id);
-    if (this.pendingFinals.delete(meta.id)) this.persistFinals();
     this.turnFiles.delete(meta.id);
     this.ackPending.delete(meta.id);
     this.needPut.delete(meta.id);

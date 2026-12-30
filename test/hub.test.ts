@@ -18,10 +18,10 @@ test('snapshot: known threads are stopped without a runner session; main items a
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('my work');
-  await h.hub.incoming({ threadId: id, text: '!todo buy milk', origin: 'discord' });
-  await h.hub.incoming({ threadId: id, text: '!in 10m ping', origin: 'discord' });
-  await h.hub.incoming({ threadId: 'main', text: '!todo main thing', origin: 'discord' });
-  await h.hub.incoming({ threadId: 'main', text: '!remind 1h stand up', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!todo buy milk', origin: 'web' });
+  await h.hub.incoming({ threadId: id, text: '!in 10m ping', origin: 'web' });
+  await h.hub.incoming({ threadId: 'main', text: '!todo main thing', origin: 'web' });
+  await h.hub.incoming({ threadId: 'main', text: '!remind 1h stand up', origin: 'web' });
   const s = h.hub.snapshot();
   assert.equal(s.sessions.length, 1);
   const b = s.sessions[0]!;
@@ -33,7 +33,7 @@ test('snapshot: known threads are stopped without a runner session; main items a
   assert.equal(s.schedules.length, 2, 'main schedule included');
   assert.equal(s.main.name, 'Main');
   assert.equal(s.quota, null);
-  assert.deepEqual(s.health, { runner: false, discord: false, drop: null });
+  assert.deepEqual(s.health, { runner: false, drop: null });
   assert.equal(s.now, h.clock.now());
 });
 
@@ -42,20 +42,17 @@ test('state events are coalesced within a tick; unsubscribe stops them', async (
   t.after(h.cleanup);
   const seen: HubEvent[] = [];
   const off = h.hub.subscribe((e) => seen.push(e));
-  h.hub.setDiscordUp(true);
-  h.hub.setDiscordUp(false);
-  h.hub.setDiscordUp(true);
+  h.hub.publish();
+  h.hub.publish();
+  h.hub.publish();
   assert.equal(seen.length, 0, 'published in a microtask');
   await Promise.resolve();
   assert.equal(seen.filter((e) => e.type === 'state').length, 1);
-  const st = seen.find((e) => e.type === 'state');
-  assert.ok(st?.type === 'state' && st.state.health.discord);
   off();
   seen.length = 0;
-  h.hub.setDiscordUp(false);
+  h.hub.publish();
   await Promise.resolve();
   assert.equal(seen.length, 0);
-  h.hub.setDiscordUp(false); // unchanged: no publish
 });
 
 test('quota comes from the provider and null hides it; a throwing provider is survived', async (t) => {
@@ -103,21 +100,19 @@ test('health transitions are logged once per edge: runner, drop, discord', async
   h.runner.healthy = false;
   await h.hub.start();
   await h.settle();
-  const edges = () => h.logs.map((l) => String(l[0])).filter((m) => /^(runner|drop|discord) (up|down)$/.test(m));
+  const edges = () => h.logs.map((l) => String(l[0])).filter((m) => /^(runner|drop) (up|down)$/.test(m));
   assert.deepEqual(edges(), ['runner up', 'drop up']); // the event stream opened
-  h.hub.setDiscordUp(true);
-  h.hub.setDiscordUp(true);
   h.runner.healthy = true;
   dropUp = false;
   h.clock.advance(61_000);
   await h.settle();
-  assert.deepEqual(edges(), ['runner up', 'drop up', 'discord up', 'drop down']);
+  assert.deepEqual(edges(), ['runner up', 'drop up', 'drop down']);
 });
 
 test('main: plain text gets the hint, thread-only commands say so, allowed commands work', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
-  const plain = await h.hub.incoming({ threadId: 'main', text: 'hello', origin: 'discord' });
+  const plain = await h.hub.incoming({ threadId: 'main', text: 'hello', origin: 'web' });
   assert.deepEqual(plain, {
     kind: 'text',
     text: 'Start a thread with !new <title> (or !new <title> in <folder>). !help lists the commands.',
@@ -141,7 +136,8 @@ test('ordinary thread text: chat record, sort key, session created with prompt, 
   const id = await h.thread('Fix the build');
   const t0 = h.clock.now();
   h.clock.advance(5000);
-  const r = await h.hub.incoming({ threadId: id, text: 'please look', origin: 'discord', attachments: ['/a/b.txt'] });
+  const up = await h.hub.saveUpload(id, 'b.txt', new TextEncoder().encode('data'));
+  const r = await h.hub.incoming({ threadId: id, text: 'please look', origin: 'web', attachments: [up.handle] });
   assert.deepEqual(r, { kind: 'none' });
   const put = h.runner.puts[0]!;
   assert.equal(put.key, id);
@@ -152,40 +148,39 @@ test('ordinary thread text: chat record, sort key, session created with prompt, 
   assert.match(prompt, /\[\[file:<absolute path>\]\]/);
   assert.match(prompt, /Your thread folder: in\\Fix the build, out\\Fix the build/);
   assert.match(prompt, /Thread title: Fix the build/);
-  assert.deepEqual(h.runner.sent, [{ key: id, text: 'please look', attachments: ['/a/b.txt'] }]);
+  assert.equal(h.runner.sent.length, 1);
+  assert.equal(h.runner.sent[0]!.text, 'please look');
+  assert.ok(h.runner.sent[0]!.attachments![0]!.endsWith('b.txt'));
   assert.deepEqual(h.chat.typings, [{ threadId: id, on: true }]);
   assert.equal(h.hub.snapshot().sessions[0]!.lastUserMessageAt, t0 + 5000);
   assert.equal(
-    h.hub.history(id).filter((m) => m.role === 'user' && m.text === 'please look' && m.origin === 'discord').length,
+    h.hub.history(id).filter((m) => m.role === 'user' && m.text === 'please look' && m.origin === 'web').length,
     1,
   );
-  await h.hub.incoming({ threadId: id, text: 'second', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'second', origin: 'web' });
   assert.equal(h.runner.puts.length, 1, 'session is created once');
   assert.equal(h.chat.texts(id).length, 0, 'no chat output between receipt and the final reply');
 });
 
-test('web messages are mirrored into the Discord thread, Discord ones are not', async (t) => {
+test('board messages are not mirrored into chat', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.incoming({ threadId: id, text: 'from web', origin: 'web' });
-  await h.hub.incoming({ threadId: id, text: 'from discord', origin: 'discord' });
-  assert.deepEqual(h.chat.said, [{ target: id, text: '🌐 from web' }]);
-  assert.equal(h.chat.said[0]!.mention, undefined);
+  assert.deepEqual(h.chat.said, []);
 });
-
 test('only user text moves lastUserMessageAt: replies, rules notices, dump and schedules do not', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   await h.hub.start();
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   const key = h.hub.snapshot().sessions[0]!.lastUserMessageAt;
   h.clock.advance(60_000);
   h.runner.emit({ type: 'assistant.text', key: id, text: 'done', final: true });
   await h.settle();
-  await h.hub.incoming({ threadId: id, text: '!dump', origin: 'discord' });
-  await h.hub.incoming({ threadId: id, text: '!in 1m later', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!dump', origin: 'web' });
+  await h.hub.incoming({ threadId: id, text: '!in 1m later', origin: 'web' });
   h.clock.advance(61_000);
   await h.settle();
   assert.ok(
@@ -193,20 +188,20 @@ test('only user text moves lastUserMessageAt: replies, rules notices, dump and s
     'scheduled text reached the session',
   );
   assert.equal(h.hub.snapshot().sessions[0]!.lastUserMessageAt, key);
-  await h.hub.incoming({ threadId: id, text: 'again', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'again', origin: 'web' });
   assert.ok(h.hub.snapshot().sessions[0]!.lastUserMessageAt! > key!);
 });
 
-test('paused thread holds messages (and still moves the sort key); web text is still mirrored', async (t) => {
+test('paused thread holds messages (and still moves the sort key); web text is not mirrored', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: '!pause', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!pause', origin: 'web' });
   const up = await h.hub.saveUpload(id, 'y.txt', new Uint8Array(1));
   await h.hub.incoming({ threadId: id, text: 'one', origin: 'web', attachments: [up.handle] });
   assert.equal(h.runner.sent.length, 0);
-  assert.deepEqual(h.chat.texts(id), ['🌐 one']);
-  const peek = await h.hub.incoming({ threadId: id, text: '!peek', origin: 'discord' });
+  assert.deepEqual(h.chat.texts(id), []);
+  const peek = await h.hub.incoming({ threadId: id, text: '!peek', origin: 'web' });
   assert.ok(peek.kind === 'text' && /1\. \[/.test(peek.text) && /attachment: .*y\.txt/.test(peek.text));
 });
 
@@ -214,7 +209,7 @@ test('answer: true on success, false when no such open question (409), other err
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   h.runner.sessions.get(id)!.question = { requestId: 'r1', questions: [] };
   assert.equal(await h.hub.answer(id, 'r1', { q: 'a' }), true);
   assert.equal(await h.hub.answer(id, 'r1', { q: 'a' }), false);
@@ -227,7 +222,7 @@ test('stop(threadId) interrupts, ignores 409 and 404, rethrows others', async (t
   t.after(h.cleanup);
   const id = await h.thread();
   await h.hub.stop(id); // no session: 404 ignored
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   await h.hub.stop(id);
   assert.deepEqual(h.runner.interrupts, [id]);
   await h.hub.stop(id); // not running now: 409 ignored
@@ -239,8 +234,8 @@ test('schedule and to-do board actions delegate and publish', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: '!remind 1h x', origin: 'discord' });
-  await h.hub.incoming({ threadId: id, text: '!todo a', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!remind 1h x', origin: 'web' });
+  await h.hub.incoming({ threadId: id, text: '!todo a', origin: 'web' });
   const ev: HubEvent[] = [];
   h.hub.subscribe((e) => ev.push(e));
   assert.equal(h.hub.cancelSchedule(1), true);
@@ -256,7 +251,7 @@ test('schedule and to-do board actions delegate and publish', async (t) => {
   assert.ok(ev.some((e) => e.type === 'state'));
 });
 
-test('voice: pending bubble, transcript delivered as a mirrored web message, file deleted', async (t) => {
+test('voice: pending bubble, transcript delivered as a web message, file deleted', async (t) => {
   let seen = '';
   const h = makeHub({
     hub: {
@@ -283,7 +278,7 @@ test('voice: pending bubble, transcript delivered as a mirrored web message, fil
   assert.deepEqual([bubbles[0]!.pending, bubbles[0]!.text], [false, '🎙 hello world']);
   assert.deepEqual(h.runner.sent.at(-1), { key: id, text: '[voice message transcript] hello world' });
   assert.equal(h.hub.history(id).filter((m) => m.role === 'user').length, 0, 'no duplicate user bubble');
-  assert.ok(h.chat.texts(id).includes('🌐 [voice message transcript] hello world'));
+  assert.deepEqual(h.chat.texts(id), []);
 });
 
 test('voice: a text result from handle() is recorded once', async (t) => {
@@ -386,9 +381,9 @@ test('hasThread: main, known, closed, unknown', async (t) => {
   assert.equal(h.hub.hasThread('main'), true);
   assert.equal(h.hub.hasThread(id), true);
   assert.equal(h.hub.hasThread('424242'), false);
-  await h.hub.incoming({ threadId: id, text: '!close', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!close', origin: 'web' });
   assert.equal(h.hub.hasThread(id), false);
-  assert.deepEqual(await h.hub.incoming({ threadId: id, text: 'hi', origin: 'discord' }), {
+  assert.deepEqual(await h.hub.incoming({ threadId: id, text: 'hi', origin: 'web' }), {
     kind: 'text',
     text: 'This thread is closed.',
     failed: true,
@@ -400,28 +395,19 @@ test('a send failure comes back as a short warning and turns typing off', async 
   t.after(h.cleanup);
   const id = await h.thread();
   h.runner.failNext('putSession', 503);
-  const r = await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  const r = await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   assert.ok(r.kind === 'text' && /could not reach the session \(503\)/.test(r.text));
   assert.ok(r.kind === 'text' && r.failed, 'marked as not delivered, so the board keeps the draft');
-  await h.hub.incoming({ threadId: id, text: 'go2', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go2', origin: 'web' });
   h.runner.failNext('send', 500);
-  const r2 = await h.hub.incoming({ threadId: id, text: 'go3', origin: 'discord' });
+  const r2 = await h.hub.incoming({ threadId: id, text: 'go3', origin: 'web' });
   assert.ok(r2.kind === 'text' && /500/.test(r2.text));
   assert.equal(h.chat.typings.at(-1)!.on, false);
   const odd = await h.hub.incoming({ threadId: 'bad id!', text: 'x', origin: 'web' });
   assert.deepEqual(odd, { kind: 'text', text: 'Unknown thread.', failed: true });
 });
 
-test('a thread made by hand in Discord is registered by its first message', async (t) => {
-  const h = makeHub();
-  t.after(h.cleanup);
-  await h.hub.incoming({ threadId: '777', text: 'hi', origin: 'discord', threadName: '🔨 Fix the bug' });
-  assert.equal(h.hub.snapshot().sessions[0]!.id, '777');
-  assert.equal(h.hub.snapshot().sessions[0]!.name, 'Fix the bug');
-  assert.equal(h.runner.sent[0]!.key, '777');
-});
-
-test('an unknown thread without a Discord name is not registered under a placeholder', async (t) => {
+test('an unknown thread is not registered', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const r = await h.hub.incoming({ threadId: '778', text: 'hi', origin: 'web' });

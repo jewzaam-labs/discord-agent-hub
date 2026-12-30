@@ -11,7 +11,7 @@ import type { HubEvent, Question } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
-const say = (h: Harness, threadId: string, text: string) => h.hub.incoming({ threadId, text, origin: 'discord' });
+const say = (h: Harness, threadId: string, text: string) => h.hub.incoming({ threadId, text, origin: 'web' });
 const started = async (t: { after(f: () => unknown): void }, o?: Parameters<typeof makeHub>[0]) => {
   const h = makeHub(o);
   t.after(h.cleanup);
@@ -159,62 +159,6 @@ test('a failing final post is logged and does not break the next thread', async 
     [b],
   );
   assert.ok(h.logs.some((l) => l[0] === 'say final'));
-});
-
-test('a final post that fails once is retried and delivered', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  h.chat.failSay = new Error('blip');
-  await final2(h, a, 'hello');
-  assert.deepEqual(
-    h.chat.said.map((s) => [s.target, s.text]),
-    [[a, 'hello']],
-  );
-});
-
-test('a final post that failed part-way resumes after the delivered chunks', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  h.chat.failSayAfter = 2;
-  await final2(h, a, 'long');
-  assert.deepEqual(
-    h.chat.said.map((s) => [s.text, s.skip]),
-    [['long', 2]],
-  );
-});
-
-test('a final post that keeps failing is re-posted when Discord comes back', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  h.chat.failSayAll = new Error('down');
-  await final2(h, a, 'later');
-  assert.equal(h.chat.said.length, 0);
-  h.chat.failSayAll = null;
-  h.hub.setDiscordUp(true);
-  await h.settle();
-  assert.deepEqual(
-    h.chat.said.map((s) => [s.target, s.text]),
-    [[a, 'later']],
-  );
-  h.hub.setDiscordUp(false);
-  h.hub.setDiscordUp(true);
-  await h.settle();
-  assert.equal(h.chat.said.length, 1); // not posted twice
-});
-
-test('a queued final is discarded when the thread is gone (404)', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  h.chat.failSayAll = new Error('down');
-  await final2(h, a, 'later');
-  h.chat.failSayAll = Object.assign(new Error('Unknown Channel'), { status: 404 });
-  h.hub.setDiscordUp(true);
-  await h.settle();
-  h.chat.failSayAll = null;
-  h.hub.setDiscordUp(false);
-  h.hub.setDiscordUp(true);
-  await h.settle();
-  assert.equal(h.chat.said.length, 0);
 });
 
 test('a file over the Discord limit goes to the drop and the message says where', async (t) => {
@@ -457,7 +401,7 @@ test('PR urls in a final reply register the authoring thread; review threads do 
   const rv = await h.hub.incoming({
     threadId: 'main',
     text: '!review https://github.com/o/r/tree/b6',
-    origin: 'discord',
+    origin: 'web',
   });
   const rid = /<#(\d+)>/.exec((rv as { text: string }).text)![1]!;
   await final(h, rid, 'review of https://github.com/o/r/pull/6 done');
@@ -569,7 +513,6 @@ test('stream errors back off (doubling) and retry; the runner shows as down mean
 
 test('schedules: session items say the line, then reach the session; reminders mention', async (t) => {
   const h = await started(t);
-  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!in 1m check the build');
   await say(h, id, '!remind 2m stand up');
@@ -599,7 +542,6 @@ test('schedules: an item overdue at start fires late', async (t) => {
   t.after(h.cleanup);
   h.clock.t += 20 * 60_000;
   await h.hub.start();
-  h.hub.setDiscordUp(true);
   h.clock.advance(0);
   await h.settle();
   assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ (late) overdue', mention: true });
@@ -607,7 +549,6 @@ test('schedules: an item overdue at start fires late', async (t) => {
 
 test('schedules: a deleted thread drops the item; failures retry, then give up with a mention', async (t) => {
   const h = await started(t);
-  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!remind 1m gone');
   h.chat.failSay = Object.assign(new Error('Unknown Channel'), { status: 404 });
@@ -641,12 +582,13 @@ test('schedules: a deleted thread drops the item; failures retry, then give up w
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
 });
 
-test('schedules: a reminder waits while Discord is down without spending retries', async (t) => {
+test('schedules: a reminder fires when the runner is up and waits without spending retries while it is down', async (t) => {
   const h = await started(t);
-  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!remind 1m call');
-  h.hub.setDiscordUp(false);
+  h.runner.healthy = false;
+  h.clock.advance(31_000); // the 30 s health probe notices
+  await h.settle();
   for (let i = 0; i < 6; i++) {
     h.clock.advance(61_000);
     await h.settle();
@@ -654,10 +596,13 @@ test('schedules: a reminder waits while Discord is down without spending retries
   const it = h.hub.snapshot().schedules[0]!;
   assert.equal(it.status, 'open');
   assert.equal(it.tries ?? 0, 0);
-  h.hub.setDiscordUp(true);
-  h.clock.advance(31_000);
-  await h.settle();
+  h.runner.healthy = true;
+  for (let i = 0; i < 3; i++) {
+    h.clock.advance(31_000);
+    await h.settle();
+  }
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
+  assert.deepEqual(h.chat.said.at(-1), { target: id, text: '⏰ (late) call', mention: true });
 });
 
 const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
@@ -850,7 +795,7 @@ test('!pr-owner moves a PR to a thread, back to the hub, and refuses what it can
   const owner = () => h.hub.snapshot().prs.find((c) => c.number === 5)!.threadId;
   assert.equal(owner(), a);
   const run = async (tid: string, text: string) => {
-    const r = await h.hub.incoming({ threadId: tid, text, origin: 'discord' });
+    const r = await h.hub.incoming({ threadId: tid, text, origin: 'web' });
     return r.kind === 'text' ? r.text : '';
   };
   assert.match(await run(b, '!pr-owner o/r#5'), /^o\/r#5 now belongs to <#\d+> \(was <#\d+>\)\.$/);
@@ -885,7 +830,6 @@ test('a PR closed without merging is told to the authoring session once; no orig
 
 test('alarms: a fired reminder (not a session item) becomes an alarm until cleared; persists; 404 for unknown', async (t) => {
   const h = await started(t);
-  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!in 1m check the build');
   await say(h, id, '!remind 2m stand up');

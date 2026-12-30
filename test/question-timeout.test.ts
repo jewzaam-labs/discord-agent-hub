@@ -19,7 +19,7 @@ const started = async (t: { after(f: () => unknown): void }, o?: Parameters<type
 /** A thread whose session asks Q; the fake runner holds the question like the real one. */
 const asked = async (h: Harness, q: Question = Q) => {
   const id = await h.thread();
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   h.runner.sessions.get(id)!.question = q;
   h.runner.emit({ type: 'question.asked', key: id, question: q });
   await h.settle();

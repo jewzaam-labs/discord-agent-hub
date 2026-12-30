@@ -40,7 +40,7 @@ What `discord-agent-hub` (and the runtime repository) should provide so a wiped 
 1. **One bootstrap script per machine role** (Windows and Linux): installs or checks the tool list, clones the repositories, restores the `~\.claude` configuration, installs dependencies, registers every service or scheduled task from files kept in git. Safe to run twice.
 2. **A secrets checklist, not secrets in git:** the script stops at each missing login (GitHub, Claude, Discord token, drop credential) and says which one; it never prints or stores them.
 3. **One state directory** for the hub and one for the runtime, backed up to the Pi on a schedule, restored by the bootstrap. Contents: thread-to-session map, schedules, to-dos, PR pipeline state. Session transcripts belong in the runtime's state and are backed up the same way, so threads can resume after a rebuild.
-4. **Health check** that reports each dependency (Discord connected, GitHub reachable, drop mounted, runtime reachable, Claude login valid) and is shown on the board.
+4. **Health check** that reports each dependency (GitHub reachable, drop mounted, runtime reachable, Claude login valid) and is shown on the board.
 5. **Pi side** (upload endpoint and drop shares) has its own setup, kept outside this repository; the hub's bootstrap only checks it is reachable.
 
 Order on a wiped machine: OS and accounts, remote access (so the user can reach it), tools, logins, bootstrap script, health check green, then the runtime and the hub start.

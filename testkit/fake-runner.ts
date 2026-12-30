@@ -412,7 +412,7 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     logs,
     settle,
     async thread(title = 'work') {
-      const r = await hub.incoming({ threadId: 'main', text: `!new ${title}`, origin: 'discord' });
+      const r = await hub.incoming({ threadId: 'main', text: `!new ${title}`, origin: 'web' });
       const m = /<#(\d+)>/.exec(r.kind === 'text' ? r.text : '');
       if (!m) throw new Error(`no thread created: ${JSON.stringify(r)}`);
       return m[1]!;

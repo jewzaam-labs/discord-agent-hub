@@ -44,7 +44,7 @@ const saved = (h: Harness) =>
 test('error: once per (PR, head), owner thread, reason, session told; first poll silent', async (t) => {
   const { h, poll } = await setup(t, [e('a'.repeat(40))]);
   const id = await h.thread('author');
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   h.runner.emit({ type: 'assistant.text', key: id, text: `Opened ${URL5}`, final: true });
   await h.settle();
   await poll([e('a'.repeat(40))]);
@@ -67,7 +67,7 @@ test('error: once per (PR, head), owner thread, reason, session told; first poll
 test('error: hostile reason is sanitised and quoted in Discord, absent from the session message', async (t) => {
   const { h, poll } = await setup(t, []);
   const id = await h.thread('author');
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   h.runner.emit({ type: 'assistant.text', key: id, text: `Opened ${URL5}`, final: true });
   await h.settle();
   await poll([]);

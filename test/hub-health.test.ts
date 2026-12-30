@@ -37,7 +37,7 @@ async function setup(t: { after(fn: () => unknown): void }, first: HealthNotice[
 }
 const owned = async (h: Harness) => {
   const id = await h.thread('author');
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   h.runner.emit({ type: 'assistant.text', key: id, text: `Opened ${URL5}`, final: true });
   await h.settle();
   return id;

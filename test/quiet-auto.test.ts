@@ -20,7 +20,7 @@ const setup = async (t: { after(f: () => unknown): void }) => {
   return { h, id, put, poll, base };
 };
 const owner = (h: Harness, id: string, text: string) =>
-  h.hub.incoming({ threadId: id, text, origin: 'discord' }).then(() => h.settle());
+  h.hub.incoming({ threadId: id, text, origin: 'web' }).then(() => h.settle());
 const final = async (h: Harness, key: string, text: string) => {
   h.runner.emit({ type: 'assistant.text', key, text, final: true });
   h.runner.emit({ type: 'turn.finished', key, result: 'success' });
@@ -118,7 +118,7 @@ test('agent todo: add posts one notifying message, prefixed, listed on the board
 
 test('agent todo: owner todos cannot be finished by an agent; length and count limits', async (t) => {
   const { h, id, put, poll } = await setup(t);
-  await h.hub.incoming({ threadId: id, text: '!todo mine', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!todo mine', origin: 'web' });
   const mine = h.hub.snapshot().todos[0]!;
   put('a.json', { op: 'todo-done', threadId: id, id: mine.id });
   await poll();

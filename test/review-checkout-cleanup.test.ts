@@ -5,7 +5,7 @@ import test from 'node:test';
 import { makeHub } from '../testkit/fake-runner.ts';
 
 const say = (h: ReturnType<typeof makeHub>, threadId: string, text: string) =>
-  h.hub.incoming({ threadId, text, origin: 'discord' });
+  h.hub.incoming({ threadId, text, origin: 'web' });
 
 test('review checkouts: removed on !close and on re-run, never outside quarantineRoot, old ones swept at start', async (t) => {
   const h = makeHub();
