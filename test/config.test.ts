@@ -227,6 +227,20 @@ test('loadSettings: alerts section; the old channelId and webhookId keys are ign
   });
 });
 
+test('loadSettings: old Discord and alert keys are ignored with one warning; a clean config warns nothing', () => {
+  const warns: string[] = [];
+  withDir({ ...ids, alerts: { channelId: '123456789012345678', webhookId: 'abc' } }, (dir) =>
+    loadSettings(dir, {}, (m) => warns.push(m)),
+  );
+  assert.equal(warns.length, 1);
+  for (const k of ['applicationId', 'guildId', 'mainChannelId', 'userId', 'alerts.channelId', 'alerts.webhookId'])
+    assert.ok(warns[0]!.includes(k), k);
+  assert.ok(warns[0]!.includes('POST /api/alert'));
+  const clean: string[] = [];
+  withDir({}, (dir) => loadSettings(dir, {}, (m) => clean.push(m)));
+  assert.deepEqual(clean, []);
+});
+
 test('loadSettings: alerts.prometheusUrl must be an http(s) URL', () => {
   const at = (alerts: unknown) => withDir({ ...ids, alerts }, (dir) => void loadSettings(dir, {}));
   assert.doesNotThrow(() => at({ prometheusUrl: 'http://p.example:9090' }));
