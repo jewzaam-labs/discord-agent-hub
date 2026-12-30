@@ -76,6 +76,20 @@ test('HubStore: debounced save writes owner-only state once; flush and stop writ
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'hub.json')).mode & 0o077, 0);
 });
 
+test('HubStore: an old chat entry with origin discord still loads unchanged', (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, 'chat'));
+  fs.writeFileSync(
+    path.join(dir, 'chat', '42.json'),
+    JSON.stringify([{ id: 'm1', threadId: '42', role: 'user', text: 'old', t: 1, origin: 'discord' }]),
+  );
+  const st = new HubStore({ dir, clock: new FakeClock() });
+  st.load();
+  const [m] = st.chat('42');
+  assert.equal(m!.text, 'old');
+  assert.equal((m as { origin?: string }).origin, 'discord');
+});
+
 test('HubStore: chat history is a ring of 200, persisted per thread, updatable, droppable', (t) => {
   const dir = tmp(t);
   const clock = new FakeClock();
@@ -127,10 +141,10 @@ test('everything survives a restart: threads, folders, schedules, to-dos, held m
   const a = makeHub({ dir });
   await a.hub.start();
   const id = await a.thread('⏳ Long job');
-  await a.hub.incoming({ threadId: id, text: '!in 1h later', origin: 'discord' });
-  await a.hub.incoming({ threadId: id, text: '!todo remember', origin: 'discord' });
-  await a.hub.incoming({ threadId: id, text: '!pause', origin: 'discord' });
-  await a.hub.incoming({ threadId: id, text: 'held text', origin: 'discord' });
+  await a.hub.incoming({ threadId: id, text: '!in 1h later', origin: 'web' });
+  await a.hub.incoming({ threadId: id, text: '!todo remember', origin: 'web' });
+  await a.hub.incoming({ threadId: id, text: '!pause', origin: 'web' });
+  await a.hub.incoming({ threadId: id, text: 'held text', origin: 'web' });
   a.runner.emit({ type: 'assistant.text', key: id, text: 'see https://github.com/o/r/pull/3', final: true });
   await a.settle();
   const before = a.hub.snapshot();
@@ -147,7 +161,7 @@ test('everything survives a restart: threads, folders, schedules, to-dos, held m
   assert.equal(after.sessions[0]!.scheduleCount, 1);
   assert.equal(after.sessions[0]!.todoCount, 1);
   assert.ok(b.hub.history(id).some((m) => m.text === 'held text'));
-  const peek = await b.hub.incoming({ threadId: id, text: '!peek', origin: 'discord' });
+  const peek = await b.hub.incoming({ threadId: id, text: '!peek', origin: 'web' });
   assert.ok(peek.kind === 'text' && /held text/.test(peek.text));
   await b.hub.start();
   assert.equal(b.runner.connectedSince, saved.lastSeq, 'the stream resumes after the saved seq');
@@ -352,7 +366,7 @@ test('stop(): state is flushed even when a background job never finishes, and st
   const h = makeHub({ hub: { deps: { stopWaitMs: 50 } } });
   t.after(h.cleanup);
   const id = await h.thread('x');
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   (h.hub as unknown as { track(p: Promise<unknown>): void }).track(new Promise(() => {})); // never resolves
   const t0 = Date.now();
   await h.hub.stop();
@@ -387,7 +401,7 @@ test('rules note and chat entry are recorded only after the send succeeds', asyn
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('r');
-  await h.hub.incoming({ threadId: id, text: 'go', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });
   await h.hub.stop();
   const boot = path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
   fs.writeFileSync(boot, 'BOOT RULE ONE: be brief.\nNEW RULE TWO.');
@@ -396,11 +410,11 @@ test('rules note and chat entry are recorded only after the send succeeds', asyn
   meta.rulesHash = 'stale';
   const before = h.chat.texts(id).length;
   h.runner.failNext('send', 500);
-  await h.hub.incoming({ threadId: id, text: 'again', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'again', origin: 'web' });
   assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 0);
   assert.equal(h.chat.texts(id).filter((x) => /Global rules changed/.test(x)).length, 0);
   assert.ok(h.chat.texts(id).length >= before);
-  await h.hub.incoming({ threadId: id, text: 'third', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: 'third', origin: 'web' });
   assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
 });
 
@@ -430,8 +444,8 @@ test('a closed thread records no chat afterwards', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('x');
-  await h.hub.incoming({ threadId: id, text: '!close', origin: 'discord' });
-  await h.hub.incoming({ threadId: id, text: 'late', origin: 'discord' });
+  await h.hub.incoming({ threadId: id, text: '!close', origin: 'web' });
+  await h.hub.incoming({ threadId: id, text: 'late', origin: 'web' });
   assert.deepEqual(h.hub.history(id), []);
 });
 
@@ -507,59 +521,6 @@ test('lastSeq moves past an event only after its handler finished', async (t) =>
   release();
   await h.settle();
   assert.equal(saved(), h.runner.seq);
-});
-
-test('final replies Discord refused survive a restart', async (t) => {
-  const dir = tmp(t);
-  const a = makeHub({ dir });
-  await a.hub.start();
-  const id = await a.thread('Down');
-  a.chat.failSayAll = new Error('down');
-  a.runner.emit({ type: 'assistant.text', key: id, text: 'later', final: true });
-  let done = false;
-  const settled = a.settle().then(() => void (done = true));
-  while (!done) {
-    await new Promise((r) => setImmediate(r)); // the retry back-off runs on the fake clock
-    a.clock.advance(5000);
-  }
-  await settled;
-  await a.hub.stop();
-  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'hub.json'), 'utf8'));
-  assert.equal(saved.pendingFinals[id][0].text, 'later');
-  const b = makeHub({ dir }); // not started: the new runner knows no sessions yet
-  b.hub.setDiscordUp(false);
-  b.hub.setDiscordUp(true);
-  await b.settle();
-  assert.deepEqual(
-    b.chat.said.map((s) => [s.target, s.text]),
-    [[id, 'later']],
-  );
-  await b.cleanup();
-  await a.cleanup();
-});
-
-test('pending finals are retried by the periodic timer while Discord stays up, never overlapping', async (t) => {
-  const dir = tmp(t);
-  const a = makeHub({ dir });
-  await a.hub.start();
-  const id = await a.thread('Down');
-  a.chat.failSayAll = new Error('down');
-  a.runner.emit({ type: 'assistant.text', key: id, text: 'later', final: true });
-  let done = false;
-  const settled = a.settle().then(() => void (done = true));
-  while (!done) {
-    await new Promise((r) => setImmediate(r));
-    a.clock.advance(5000);
-  }
-  await settled;
-  a.hub.setDiscordUp(true);
-  a.chat.failSayAll = null;
-  const before = a.chat.said.length;
-  a.clock.advance(60_000);
-  await a.settle();
-  assert.equal(a.chat.said.slice(before).filter((s) => s.text === 'later').length, 1);
-  await a.hub.stop();
-  await a.cleanup();
 });
 
 test('normalizeState drops malformed optional thread fields', () => {

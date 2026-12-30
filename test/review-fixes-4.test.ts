@@ -7,7 +7,7 @@ import { makeHub } from '../testkit/fake-runner.ts';
 
 const DAY = 24 * 3_600_000;
 const say = (h: ReturnType<typeof makeHub>, threadId: string, text: string) =>
-  h.hub.incoming({ threadId, text, origin: 'discord' });
+  h.hub.incoming({ threadId, text, origin: 'web' });
 const started = async (t: { after(f: () => unknown): void }, o?: Parameters<typeof makeHub>[0]) => {
   const h = makeHub(o);
   t.after(h.cleanup);
@@ -85,31 +85,8 @@ test('S39: a handler finishing after a 410 reset does not move the replay cursor
   assert.ok(saved.lastSeq === null || saved.lastSeq >= 0, `lastSeq ${saved.lastSeq}`);
 });
 
-test('S40: a final waits behind queued finals of its thread instead of overtaking them', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  h.chat.failSayAll = new Error('down');
-  h.runner.emit({ type: 'assistant.text', key: a, text: 'first', final: true });
-  for (let i = 0; i < 200 && !h.logs.some((l) => l[0] === 'say final'); i++) {
-    await ticks(1);
-    h.clock.advance(5000);
-  }
-  await h.settle();
-  h.chat.failSayAll = null; // Discord is back, but the queue has not drained yet
-  h.runner.emit({ type: 'assistant.text', key: a, text: 'second', final: true });
-  await h.settle();
-  assert.equal(h.chat.said.length, 0, 'nothing posted ahead of the queued final');
-  h.hub.setDiscordUp(true);
-  await h.settle();
-  assert.deepEqual(
-    h.chat.said.map((s) => s.text),
-    ['first', 'second'],
-  );
-});
-
 test('S42: a runner 404 on a scheduled session send is retried, not dropped as a deleted thread', async (t) => {
   const h = await started(t);
-  h.hub.setDiscordUp(true);
   const id = await h.thread();
   await say(h, id, '!in 1m check');
   h.runner.failNext('send', 404);

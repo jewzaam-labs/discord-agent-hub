@@ -206,19 +206,15 @@ export class DiscordAdapter implements ChatPort {
     );
     c.on('shardDisconnect', (e: { code?: unknown } | undefined, id: unknown) => {
       this.log.warn('discord shard disconnect', { shard: id, detail: `code ${String(e?.code)}` });
-      this.hub?.setDiscordUp(false);
     });
     c.on('shardReconnecting', (id: unknown) => this.log.info('discord shard reconnecting', { shard: id }));
     c.on('shardResume', (id: unknown) => {
       this.log.info('discord shard resumed', { shard: id });
-      this.hub?.setDiscordUp(true);
       this.hub?.alertsDoorbell?.();
     });
     c.on('clientReady', () => {
-      this.hub?.setDiscordUp(true);
       this.hub?.alertsDoorbell?.();
     });
-    c.on('shardReady', () => this.hub?.setDiscordUp(true));
   }
 
   // ---------- alerts channel ----------
@@ -307,7 +303,7 @@ export class DiscordAdapter implements ChatPort {
     const isCmd = parse(text) !== null;
     if (lobby) {
       if (!isCmd) return void (await this.say('main', { text: HINT })); // the main channel has only the hub: commands, never an agent
-      return this.deliver(target, { threadId: 'main', text, origin: 'discord' });
+      return this.deliver(target, { threadId: 'main', text, origin: 'web' });
     }
     const pq = this.pq.get(tid);
     if (pq?.cur && !isCmd) {
@@ -321,14 +317,13 @@ export class DiscordAdapter implements ChatPort {
       if (await this.answer(tid, parseReply(pq.cur.q, text))) return;
       // the session no longer waits for the answer: the text goes to it as a message
     }
-    if (isCmd) return this.deliver(target, { threadId: tid, text, origin: 'discord', threadName: msg.channel.name });
+    if (isCmd) return this.deliver(target, { threadId: tid, text, origin: 'web' });
     const p = await this.prepare(msg, text, tid);
     if (!p) return;
     return this.deliver(target, {
       threadId: tid,
       text: p.text,
-      origin: 'discord',
-      threadName: msg.channel.name,
+      origin: 'web',
       ...(p.attachments.length ? { attachments: p.attachments } : {}),
     });
   }

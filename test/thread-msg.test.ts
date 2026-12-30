@@ -157,7 +157,7 @@ test('the spokesperson is told to post one summary; a non-spokesperson final is 
 test('refusals go to the sender session, not the board or Discord', async (t) => {
   const { h, a, b, put, poll, to, dir } = await setup(t);
   const gone = await h.thread('gone');
-  await h.hub.incoming({ threadId: gone, text: '!close', origin: 'discord' });
+  await h.hub.incoming({ threadId: gone, text: '!close', origin: 'web' });
   put({ from: a, to: a });
   put({ from: a, to: gone });
   put({ from: a, to: '999999' });
@@ -267,7 +267,7 @@ test('switch off: nothing delivered, sender session told; on again delivers; per
 test('!threadmsg shows and sets the switch', async (t) => {
   const { h } = await setup(t);
   const say = async (text: string) => {
-    const r = await h.hub.incoming({ threadId: 'main', text, origin: 'discord' });
+    const r = await h.hub.incoming({ threadId: 'main', text, origin: 'web' });
     return r.kind === 'text' ? r.text : '';
   };
   assert.match(await say('!threadmsg'), /are on/);
@@ -279,7 +279,7 @@ test('!threadmsg shows and sets the switch', async (t) => {
 
 test('a paused target queues the message and the sender session is told it is held', async (t) => {
   const { h, a, b, put, poll, to } = await setup(t);
-  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'web' });
   put({ from: a, to: b, text: 'while paused' });
   await poll();
   assert.equal(to(b).length, 0);
@@ -287,7 +287,7 @@ test('a paused target queues the message and the sender session is told it is he
   assert.deepEqual(to(a), [
     '[thread message to beta is held: that thread is paused/held for quota; it will be delivered when it resumes]',
   ]);
-  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'web' });
   assert.match(to(b)[0]!, /thread message from "alpha".*while paused/);
 });
 
@@ -306,7 +306,7 @@ test('threads.json lists open threads only and follows changes', async (t) => {
     ].sort(),
   );
   assert.ok(!JSON.stringify(read()).includes('hello'));
-  await h.hub.incoming({ threadId: a, text: '!close', origin: 'discord' });
+  await h.hub.incoming({ threadId: a, text: '!close', origin: 'web' });
   await h.settle();
   assert.deepEqual(
     read().map((x) => x.id),
@@ -321,10 +321,10 @@ const turnEnds = async (h: Awaited<ReturnType<typeof setup>>['h'], id: string, t
 
 test('held peer message for a non-spokesperson: its reply is suppressed after release', async (t) => {
   const { h, a, b, put, poll } = await setup(t);
-  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'web' });
   put({ from: a, to: b, spokesperson: a });
   await poll();
-  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'web' });
   await turnEnds(h, b, 'chatter after release');
   assert.ok(!h.chat.said.some((m) => m.target === b && /chatter/.test(m.text)));
   h.runner.emit({ type: 'turn.finished', key: b, result: 'success' } as never);
@@ -335,18 +335,18 @@ test('held peer message for a non-spokesperson: its reply is suppressed after re
 
 test('held batch with owner text, or for the spokesperson, is not suppressed', async (t) => {
   const { h, a, b, put, poll } = await setup(t);
-  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!pause', origin: 'web' });
   put({ from: a, to: b, spokesperson: a });
   await poll();
   await h.hub.incoming({ threadId: b, text: 'owner says hi', origin: 'web' }); // held with it
-  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'discord' });
+  await h.hub.incoming({ threadId: b, text: '!resume', origin: 'web' });
   await turnEnds(h, b, 'mixed reply');
   assert.ok(h.chat.said.some((m) => m.target === b && /mixed reply/.test(m.text)));
   // spokesperson target
-  await h.hub.incoming({ threadId: a, text: '!pause', origin: 'discord' });
+  await h.hub.incoming({ threadId: a, text: '!pause', origin: 'web' });
   put({ from: b, to: a, spokesperson: a });
   await poll();
-  await h.hub.incoming({ threadId: a, text: '!resume', origin: 'discord' });
+  await h.hub.incoming({ threadId: a, text: '!resume', origin: 'web' });
   await turnEnds(h, a, 'summary');
   assert.ok(h.chat.said.some((m) => m.target === a && /summary/.test(m.text)));
 });

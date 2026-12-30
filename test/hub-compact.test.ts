@@ -7,7 +7,7 @@ import { compactDumpPrompt, compactFocus, parseHandoffPath, resumePrompt } from 
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
-const say = (h: Harness, threadId: string, text: string, origin: 'web' | 'discord' = 'discord') =>
+const say = (h: Harness, threadId: string, text: string, origin: 'web' = 'web') =>
   h.hub.incoming({ threadId, text, origin });
 const finish = async (
   h: Harness,

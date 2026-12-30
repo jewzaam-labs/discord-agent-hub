@@ -13,7 +13,7 @@ const state = {
   now: 1,
   main: { name: 'Main', voice: 0, voiceRecording: 0 },
   sessions: [],
-  health: { runner: true, discord: true, drop: null },
+  health: { runner: true, drop: null },
 } as unknown as BoardState;
 let imgPath = '';
 const calls: string[] = [];
@@ -21,7 +21,6 @@ const listeners = new Set<(e: HubEvent) => void>();
 const hub: HubApi = {
   hostProcs: async () => ({ t: 1, cpu: [{ kind: 'hub', label: 'Hub (main)', cpu: 3, memMb: 100 }], mem: [] }),
   snapshot: () => state,
-  setDiscordUp: () => {},
   history: (t) => [{ id: '1', threadId: t, role: 'user', text: 'hi', t: 1 }],
   chatFile: (t, id, n) =>
     t === 't1' && id === '1' && n === 0
@@ -166,16 +165,16 @@ test('static allow-list, security headers, healthz, traversal and unknown paths'
     assert.equal((await call('GET', p)).status, 404, p);
   }
   const h = await call('GET', '/healthz');
-  assert.deepEqual(h.json, { ok: true, runner: true, discord: true, drop: null });
+  assert.deepEqual(h.json, { ok: true, runner: true, drop: null });
   assert.equal((await call('GET', '/readyz')).status, 200);
-  state.health = { runner: true, discord: false, drop: null };
+  state.health = { runner: true, drop: false };
   try {
     const r = await call('GET', '/readyz');
     assert.equal(r.status, 503);
-    assert.deepEqual(r.json, { ready: false, runner: true, discord: false, drop: null });
+    assert.deepEqual(r.json, { ready: false, runner: true, drop: false });
     assert.equal((await call('GET', '/healthz')).status, 200, 'liveness stays 200');
   } finally {
-    state.health = { runner: true, discord: true, drop: null };
+    state.health = { runner: true, drop: null };
   }
 });
 

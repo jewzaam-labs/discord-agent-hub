@@ -425,9 +425,7 @@ function renderTop() {
   }
   if (chipNote) top.append(h('div', 'chip warn', chipNote));
   const hl = state.health;
-  if (hl && (!hl.runner || !hl.discord)) {
-    top.append(h('div', 'chip warn', !hl.runner ? 'runner offline' : 'discord offline'));
-  }
+  if (hl && !hl.runner) top.append(h('div', 'chip warn', 'runner offline'));
   top.append(prRefreshBtn(), h('div', 'sp'));
 
   const openSch = ownerSchedules().filter((x) => x.status === 'open').length;

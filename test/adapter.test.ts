@@ -31,10 +31,6 @@ class FakeClock implements Clock {
 }
 
 class FakeHub {
-  up: boolean[] = [];
-  setDiscordUp(up: boolean): void {
-    this.up.push(up);
-  }
   got: Incoming[] = [];
   answers: { threadId: string; requestId: string; answers: Record<string, string> }[] = [];
   cancelled: number[] = [];
@@ -130,7 +126,7 @@ describe('DiscordAdapter', () => {
     it('hands thread text to the hub and says nothing else', async () => {
       d.say(th, '  hi there ');
       await a.idle();
-      assert.deepEqual(hub.got, [{ threadId: th.id, text: 'hi there', origin: 'discord', threadName: th.name }]);
+      assert.deepEqual(hub.got, [{ threadId: th.id, text: 'hi there', origin: 'web' }]);
       assert.deepEqual(th.sent, []);
       assert.equal(th.typing, 1); // typing while handling, no reaction or chatter
     });
@@ -171,7 +167,7 @@ describe('DiscordAdapter', () => {
       d.say(d.main, '!sessions');
       d.say(d.main, 'just chatting');
       await a.idle();
-      assert.deepEqual(hub.got, [{ threadId: 'main', text: '!sessions', origin: 'discord' }]);
+      assert.deepEqual(hub.got, [{ threadId: 'main', text: '!sessions', origin: 'web' }]);
       assert.equal(d.main.sent.length, 1);
       assert.match(d.main.texts[0]!, /!new/);
     });
@@ -953,18 +949,6 @@ describe('DiscordAdapter', () => {
   });
 
   describe('gateway events', () => {
-    it('reports the gateway state to the hub', () => {
-      d.emit('shardDisconnect', {}, 0);
-      d.emit('shardResume', 0);
-      d.emit('clientReady');
-      assert.deepEqual(hub.up, [false, true, true]);
-    });
-
-    it('shardReady marks Discord up', () => {
-      d.emit('shardReady', 0);
-      assert.deepEqual(hub.up, [true]);
-    });
-
     it('logs disconnects and errors only', () => {
       d.emit('shardDisconnect', {}, 0);
       d.emit('shardReconnecting', 0);

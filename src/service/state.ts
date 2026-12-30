@@ -54,7 +54,6 @@ export interface PersistedState {
   prOrigin: Record<string, string>; // 'owner/repo#n' -> thread id that authored it
   prEnd?: Record<string, 'silent' | 'notify'>; // 'owner/repo#n' -> is its merge/close sent to the owning session; absent = notify
   prInferred?: string[]; // prOrigin keys inferred from a bump PR's `Source:` lines (explicit registrations are never overridden)
-  pendingFinals: Record<string, { text: string; mention: boolean; silent?: boolean; skip?: number }[]>; // final replies Discord refused (files are not kept)
   prefs: Prefs; // owner's board settings and read markers
   order: string[]; // owner's thread list order (may miss open threads; the hub appends them)
   groups: ThreadGroup[]; // owner's thread groups, in display order
@@ -77,7 +76,6 @@ export const emptyState = (): PersistedState => ({
   lastSeq: null,
   announcedPrs: [],
   prOrigin: {},
-  pendingFinals: {},
   prefs: { settings: null, read: {} },
   order: [],
   groups: [],
@@ -167,18 +165,6 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     s.prEnd = e;
   }
   if (Array.isArray(raw['prInferred'])) s.prInferred = raw['prInferred'].filter((x) => typeof x === 'string');
-  let badFinals = 0;
-  if (isObj(raw['pendingFinals']))
-    for (const [k, v] of Object.entries(raw['pendingFinals'])) {
-      if (!Array.isArray(v)) {
-        badFinals++;
-        continue;
-      }
-      const q = v.filter((x) => isObj(x) && typeof x['text'] === 'string' && typeof x['mention'] === 'boolean');
-      badFinals += v.length - q.length;
-      if (q.length) s.pendingFinals[k] = q as PersistedState['pendingFinals'][string];
-    }
-  if (badFinals) warn(`state: dropped ${badFinals} malformed pending final(s)`);
   if (raw['interThread'] === false) s.interThread = false;
   if (raw['idlePrep'] === false) s.idlePrep = false;
   if (isObj(raw['threadPairs'])) {

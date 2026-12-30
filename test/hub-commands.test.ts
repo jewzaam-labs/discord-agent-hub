@@ -8,7 +8,7 @@ import { normalizeState } from '../src/service/state.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
-const say = async (h: Harness, threadId: string, text: string, origin: 'web' | 'discord' = 'discord') =>
+const say = async (h: Harness, threadId: string, text: string, origin: 'web' = 'web') =>
   h.hub.incoming({ threadId, text, origin });
 const txt = (r: { kind: string; text?: string }): string => (r.kind === 'text' ? r.text! : `<${r.kind}>`);
 

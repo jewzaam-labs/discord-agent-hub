@@ -181,7 +181,7 @@ test('I0/I1: an unexpected failure is a 500 and is logged with its cause', async
 });
 
 // ---- hub ----
-const say = (h: Harness, threadId: string, text: string) => h.hub.incoming({ threadId, text, origin: 'discord' });
+const say = (h: Harness, threadId: string, text: string) => h.hub.incoming({ threadId, text, origin: 'web' });
 const txt = (r: { kind: string; text?: string }): string => (r.kind === 'text' ? r.text! : `<${r.kind}>`);
 
 test('C4: !resume keeps paused and held when delivery fails', async (t) => {
@@ -215,8 +215,7 @@ test('I2: a failed send does not record the new rules fingerprint', async (t) =>
 });
 
 // ---------- second review round ----------
-const sayAs = (h: Harness, threadId: string, text: string, origin: 'web' | 'discord') =>
-  h.hub.incoming({ threadId, text, origin });
+const sayAs = (h: Harness, threadId: string, text: string, origin: 'web') => h.hub.incoming({ threadId, text, origin });
 const started = async (t: { after(f: () => unknown): void }, o?: Parameters<typeof makeHub>[0]) => {
   const h = makeHub(o);
   t.after(h.cleanup);
@@ -261,7 +260,7 @@ test('C1: a hub.json from a newer version is refused, kept and never rewritten',
 test('I0: a failing rules send posts nothing, repeats nothing, and notifies once on success', async (t) => {
   const h = await started(t);
   const id = await h.thread('live');
-  await sayAs(h, id, 'go', 'discord');
+  await sayAs(h, id, 'go', 'web');
   await h.settle();
   const said = h.chat.said.length;
   fs.writeFileSync(bootFile(h), 'BOOT RULE ONE: be brief.\nNEW RULE TWO: always test.');
@@ -279,7 +278,7 @@ test('I0: a failing rules send posts nothing, repeats nothing, and notifies once
 test('I1: a scheduled item that fails to reach the session posts its note once, on success', async (t) => {
   const h = await started(t);
   const id = await h.thread();
-  await sayAs(h, id, '!in 1m check the build', 'discord');
+  await sayAs(h, id, '!in 1m check the build', 'web');
   h.runner.failNext('send', 500);
   const said = h.chat.said.length;
   h.clock.advance(61_000);
@@ -326,9 +325,6 @@ test('I3: the board attaches by handle only; a raw path is refused', async (t) =
   const att = h.runner.sent.at(-1)!.attachments!;
   assert.equal(att.length, 1);
   assert.ok(att[0]!.startsWith(h.settings.quarantineRoot) && att[0]!.endsWith('a.txt'), att[0]);
-  // Discord attachments are saved by the adapter and stay paths
-  await h.hub.incoming({ threadId: id, text: 'y', origin: 'discord', attachments: ['/a/b.txt'] });
-  assert.deepEqual(h.runner.sent.at(-1)!.attachments, ['/a/b.txt']);
 });
 
 test('drop config rejects non-positive or non-finite rate and ttl values', () => {

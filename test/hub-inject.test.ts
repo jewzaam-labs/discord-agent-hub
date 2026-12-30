@@ -55,7 +55,7 @@ test('invalid, unknown-thread and closed-thread files are deleted without delive
   const { h, dir, put, poll } = await setup(t);
   const id = await h.thread();
   const closed = await h.thread('gone');
-  await h.hub.incoming({ threadId: closed, text: '!close', origin: 'discord' });
+  await h.hub.incoming({ threadId: closed, text: '!close', origin: 'web' });
   put('1.json', 'not json');
   put('2.json', { threadId: id, text: '', from: 'x' });
   put('3.json', { threadId: '../x', text: 't', from: 'x' });

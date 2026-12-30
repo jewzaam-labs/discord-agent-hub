@@ -183,7 +183,7 @@ export interface BoardState {
   prsFailingSince?: number | null; // ms: when the current run of failures began
   prsNextTryAt?: number | null; // ms: when the timer polls again while failing (backoff)
   quota: Quota | null; // null = hide
-  health: { runner: boolean; discord: boolean; drop: boolean | null };
+  health: { runner: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
   closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
   botName: string; // the name Discord shows for the bot: the board labels its messages with it
@@ -231,7 +231,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system' | 'inject' | 'voice' | 'question';
   text: string;
   t: number; // ms epoch
-  origin?: 'web' | 'discord';
+  origin?: 'web'; // old stored messages may carry 'discord': they load and render as before
   quiet?: boolean; // shown in the history but never counted as unread (quota setting replies and notes)
   pending?: boolean; // voice bubble waiting for its transcript
   rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download
@@ -283,9 +283,8 @@ export interface ChatPort {
 export interface Incoming {
   threadId: string; // thread id or 'main'
   text: string; // already prepared: voice transcribed, attachments saved and described
-  origin: 'web' | 'discord';
+  origin: 'web';
   attachments?: string[]; // absolute paths the session may read
-  threadName?: string; // the Discord channel name, used to register a hand-made thread
 }
 
 /** The service API used by the Discord adapter, the web server and the main entry point. */
@@ -294,7 +293,6 @@ export interface HubApi {
   alertsDoorbell?(): boolean;
   /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
   hostProcs(): Promise<HostProcs>;
-  setDiscordUp(up: boolean): void;
   snapshot(): BoardState;
   history(threadId: string): ChatMessage[];
   chatFile(threadId: string, msgId: string, n: number): { path: string; name: string } | { error: string };

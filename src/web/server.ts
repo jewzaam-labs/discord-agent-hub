@@ -317,7 +317,7 @@ data: ${JSON.stringify(e.prefs)}
     // liveness (always 200 while the process serves) with the dependency states; readiness is 503 while one is down
     if (method === 'GET' && (p === '/healthz' || p === '/readyz')) {
       const h = hub.snapshot().health;
-      const ready = h.runner && h.discord && h.drop !== false;
+      const ready = h.runner && h.drop !== false;
       if (p === '/healthz') return send(res, 200, { ok: true, ...h });
       return send(res, ready ? 200 : 503, { ready, ...h });
     }

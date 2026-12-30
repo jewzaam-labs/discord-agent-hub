@@ -163,7 +163,7 @@ test('a paused thread holds the fired item; it survives a restart', async (t) =>
     [],
     'not sent while paused',
   );
-  const peek = await h2.hub.incoming({ threadId: a, text: '!peek', origin: 'discord' });
+  const peek = await h2.hub.incoming({ threadId: a, text: '!peek', origin: 'web' });
   assert.ok(peek.kind === 'text' && /scheduled by this thread at .*id \d+\] later/.test(peek.text));
 });
 
@@ -259,7 +259,7 @@ test('limit: a paused thread holds the continue', async (t) => {
   h.clock.advance(800_000);
   await h.settle();
   assert.ok(!to(a).some((x) => x.startsWith('[automated, limit]')), 'not sent while paused');
-  const peek = await h.hub.incoming({ threadId: a, text: '!peek', origin: 'discord' });
+  const peek = await h.hub.incoming({ threadId: a, text: '!peek', origin: 'web' });
   assert.ok(peek.kind === 'text' && /\[automated, limit\] The usage limit stopped/.test(peek.text));
 });
 
