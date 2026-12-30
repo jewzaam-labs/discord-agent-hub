@@ -5,7 +5,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
@@ -40,12 +39,6 @@ async function scenario(sec, port, body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qt-'));
   fs.mkdirSync(dir + '/state/out', { recursive: true });
   fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-  const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-  const now = Date.now();
-  fs.writeFileSync(
-    dir + '/state/sessions.json',
-    JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-  );
   const runner = new FakeRunner();
   const svc = await start(
     { ...parseArgs(['--config-dir', dir, '--port', String(port)]), devInsecureLoopback: true },
@@ -60,7 +53,6 @@ async function scenario(sec, port, body) {
     runner.emit({ type: 'question.asked', key: id, question: Q });
     await new Promise((r) => setTimeout(r, 300));
     const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
-    await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${port}/` }]);
     const page = await ctx.newPage();
     await page.goto(`http://127.0.0.1:${port}/`);
     await page.waitForSelector('.s');

@@ -9,16 +9,13 @@ import { MAX_PINS } from '../service/state.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES, VOICE_RID } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
-import { Auth, REQUEST_TTL } from './auth.ts';
-import { HttpError, cookie, parseCookies, readBody, readJson, str } from './http.ts';
+import { HttpError, readBody, readJson, str } from './http.ts';
 import { full } from '../util/errors.ts';
 import type { Logger } from '../util/logger.ts';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_SSE = 50;
 const PING_MS = 20_000;
-const SESSION_COOKIE = 'hub_session';
-const NONCE_COOKIE = 'hub_nonce';
 
 export interface ServerSettings {
   host: string;
@@ -30,15 +27,14 @@ export interface ServerSettings {
 
 export interface ServerOptions {
   hub: HubApi;
-  auth: Auth;
   settings: ServerSettings;
-  /** The single exception to HTTPS-only: loopback, plain HTTP, no Secure cookie flag. */
+  /** The single exception to HTTPS-only: loopback, plain HTTP, no TLS. */
   devInsecureLoopback?: boolean;
   publicDir?: string;
   /** Origin of the drop service, allowed in connect-src. */
   dropOrigin?: string;
   now?: () => number;
-  /** Unexpected request failures (method and path only; never query or cookies). */
+  /** Unexpected request failures (method and path only; never query). */
   log?: Logger;
 }
 
@@ -83,10 +79,9 @@ function bool(v: unknown): boolean {
 }
 
 export function createServer(o: ServerOptions) {
-  const { hub, auth } = o;
+  const { hub } = o;
   const dev = o.devInsecureLoopback === true;
   const now = o.now ?? Date.now;
-  const secure = !dev;
   let tls: https.ServerOptions | undefined;
   if (!dev) {
     if (!o.settings.tlsCert || !o.settings.tlsKey) {
@@ -119,7 +114,6 @@ export function createServer(o: ServerOptions) {
   ].join('; ');
 
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
-  const authLimit = new RateLimit(30, 60_000, now);
   const pingLimit = new RateLimit(120, 60_000, now); // recording start/stop/heartbeat pings: one heartbeat per 30 s is the norm
   const decodeSegment = (s: string): string => {
     try {
@@ -159,7 +153,7 @@ export function createServer(o: ServerOptions) {
     return t;
   }
 
-  function events(req: http.IncomingMessage, res: http.ServerResponse, token: string | undefined) {
+  function events(req: http.IncomingMessage, res: http.ServerResponse) {
     if (streams >= MAX_SSE) {
       if (logRefusal('sse cap')) o.log?.warn('sse refused: stream cap reached', { streams, max: MAX_SSE });
       return send(res, 503, { error: 'too many streams' });
@@ -191,11 +185,7 @@ data: ${JSON.stringify(e.prefs)}
     };
     const unsub = hub.subscribe(emit);
     streams++; // only once subscribed: a throwing subscribe must not leak a stream slot
-    const unwatch = auth.onRevoke(() => {
-      if (!auth.validate(token, false)) stop(); // sign-out ends the stream now, not at the next ping
-    });
     const timer = setInterval(() => {
-      if (!auth.validate(token, false)) return stop();
       write(': ping\n\n');
     }, PING_MS);
     timer.unref();
@@ -205,7 +195,6 @@ data: ${JSON.stringify(e.prefs)}
       streams--;
       clearInterval(timer);
       unsub();
-      unwatch();
       res.end();
     }
     req.on('close', stop);
@@ -310,7 +299,6 @@ data: ${JSON.stringify(e.prefs)}
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;
     const method = req.method ?? 'GET';
-    const cookies = parseCookies(req.headers.cookie);
     const source = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
 
     if (method === 'GET' && p in STATIC) {
@@ -338,53 +326,7 @@ data: ${JSON.stringify(e.prefs)}
       if (typeof origin !== 'string' || !allowedOrigins().includes(origin)) throw new HttpError(403, 'bad origin');
     }
 
-    if (p.startsWith('/auth/')) {
-      if (method === 'POST' && p === '/auth/request') {
-        await readJson(req, 4096);
-        if (!authLimit.take(source)) throw new HttpError(429, 'too many requests');
-        const r = await auth.request(source, String(req.headers['user-agent'] ?? ''));
-        if (!r.ok) {
-          const body: Record<string, unknown> = { error: r.error, retryAfterS: r.retryAfterS };
-          if (r.locked) body.locked = true;
-          return send(res, r.status, body, { 'Retry-After': String(r.retryAfterS) });
-        }
-        return send(
-          res,
-          200,
-          { requestId: r.requestId, pairingCode: r.pairingCode, expiresAt: r.expiresAt },
-          { 'Set-Cookie': cookie(NONCE_COOKIE, r.nonce, { path: '/auth', maxAge: REQUEST_TTL / 1000, secure }) },
-        );
-      }
-      if (method === 'GET' && p === '/auth/status') {
-        const s = auth.status(url.searchParams.get('requestId') ?? '', cookies[NONCE_COOKIE]);
-        const headers: string[] = [];
-        if (s.token) {
-          headers.push(cookie(SESSION_COOKIE, s.token, { path: '/', maxAge: Math.floor(auth.maxMs / 1000), secure }));
-          headers.push(cookie(NONCE_COOKIE, '', { path: '/auth', maxAge: 0, secure }));
-        }
-        return send(
-          res,
-          200,
-          s.retryAfterS ? { status: s.status, retryAfterS: s.retryAfterS } : { status: s.status },
-          headers.length ? { 'Set-Cookie': headers } : {},
-        );
-      }
-      if (method === 'POST' && p === '/auth/signout') {
-        auth.signOut(cookies[SESSION_COOKIE]);
-        return send(
-          res,
-          200,
-          { ok: true },
-          { 'Set-Cookie': cookie(SESSION_COOKIE, '', { path: '/', maxAge: 0, secure }) },
-        );
-      }
-      throw new HttpError(404, 'not found');
-    }
-
     if (!p.startsWith('/api/')) throw new HttpError(404, 'not found');
-    const token = cookies[SESSION_COOKIE];
-    const sid = auth.validate(token);
-    if (!sid) throw new HttpError(401, 'signin');
 
     if (method === 'GET') {
       if (p === '/api/me') return send(res, 200, { ok: true });
@@ -392,7 +334,7 @@ data: ${JSON.stringify(e.prefs)}
       if (p === '/api/prefs') return send(res, 200, hub.prefs());
       if (p === '/api/host') return send(res, 200, hostStats()); // CPU and memory of this machine, polled by the board
       if (p === '/api/host/procs') return send(res, 200, await hub.hostProcs()); // top consumers per thread, read when a CPU or MEM popup opens
-      if (p === '/api/events') return events(req, res, token);
+      if (p === '/api/events') return events(req, res);
       const fm = /^\/api\/file\/([^/]+)\/([^/]+)\/(\d{1,3})$/.exec(p);
       if (fm)
         return serveChatFile(
@@ -433,7 +375,7 @@ data: ${JSON.stringify(e.prefs)}
       };
       try {
         if (p === '/api/voice/start' || p === '/api/voice/stop') {
-          if (!pingLimit.take(sid)) throw new HttpError(429, 'rate limit');
+          if (!pingLimit.take(source)) throw new HttpError(429, 'rate limit');
           await (p === '/api/voice/start' ? hub.voiceStart(threadId, rid) : hub.voiceStop(threadId, rid));
           return send(res, 200, { ok: true });
         }
@@ -461,7 +403,7 @@ data: ${JSON.stringify(e.prefs)}
       const voice = p === '/api/voice';
       const threadId = await requireThread(url.searchParams.get('threadId'));
       const name = voice ? '' : str(url.searchParams.get('name'), 255);
-      if (!voice && !uploadLimit.canTake(sid)) throw new HttpError(429, 'rate limit'); // before the body is read; consumed once accepted
+      if (!voice && !uploadLimit.canTake(source)) throw new HttpError(429, 'rate limit'); // before the body is read; consumed once accepted
       const body = await readBody(req, voice ? MAX_AUDIO_BYTES : MAX_UPLOAD_BYTES).catch((e) => {
         throw voice && e instanceof HttpError && e.status === 413
           ? new HttpError(413, 'audio too large (limit 25 MB)')
@@ -476,11 +418,11 @@ data: ${JSON.stringify(e.prefs)}
         }
         return send(res, 200, { ok: true });
       }
-      if (!uploadLimit.take(sid)) throw new HttpError(429, 'rate limit'); // concurrent uploads can pass the early check
+      if (!uploadLimit.take(source)) throw new HttpError(429, 'rate limit'); // concurrent uploads can pass the early check
       try {
         return send(res, 200, await hub.saveUpload(threadId, name, body));
       } catch (e) {
-        uploadLimit.refund(sid); // a failed save costs no quota
+        uploadLimit.refund(source); // a failed save costs no quota
         throw e;
       }
     }
@@ -677,10 +619,7 @@ data: ${JSON.stringify(e.prefs)}
           (path?.startsWith('/api/file/') || path === '/api/voice/audio') &&
           String(req.headers.accept).includes('text/html')
         ) {
-          const msg =
-            e.status === 401
-              ? 'Your board session has expired. Open the board and sign in again, then reopen the file.'
-              : e.message;
+          const msg = e.message;
           const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>File unavailable</title><body style="font:16px system-ui;padding:2em;max-width:36em"><h3>File unavailable</h3><p>${msg.replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')}</p><p><a href="/">Open the board</a></p>`;
           res.writeHead(e.status, {
             'Content-Type': 'text/html; charset=utf-8',
@@ -698,8 +637,6 @@ data: ${JSON.stringify(e.prefs)}
   };
 
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
-  const sweeper = setInterval(() => auth.sweep(), 10_000);
-  sweeper.unref();
 
   return {
     listen(): Promise<{ host: string; port: number }> {
@@ -713,7 +650,6 @@ data: ${JSON.stringify(e.prefs)}
       });
     },
     close(): Promise<void> {
-      clearInterval(sweeper);
       return new Promise((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();

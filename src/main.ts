@@ -1,4 +1,4 @@
-// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--discard-corrupt-sessions] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
+// Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
 import { checkClaudeAuth } from './service/auth-alert.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,9 +20,8 @@ import { makeLogGate } from './util/log-dedupe.ts';
 import { createLogger, installCrashHandlers, nullLogger, takeLogFlag } from './util/logger.ts';
 import type { Logger } from './util/logger.ts';
 import type { RawPr } from './service/prs.ts';
-import type { AuthNotifier, ChatPort, RunnerPort } from './service/types.ts';
+import type { ChatPort, RunnerPort } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
-import { Auth } from './web/auth.ts';
 import { createServer } from './web/server.ts';
 
 export interface Args {
@@ -31,8 +30,6 @@ export interface Args {
   port?: number;
   /** Validate the configuration and exit; the daemon listens on nothing and writes nothing. */
   dryrun?: boolean;
-  /** Start with no board sessions when sessions.json cannot be recovered at all (default: fail the start). */
-  discardCorruptSessions?: boolean;
   debug?: boolean;
   quiet?: boolean;
   logFile?: string;
@@ -53,7 +50,6 @@ export function parseArgs(argv: string[]): Args {
     if (takeLogFlag(x, a, value)) continue;
     if (x === '--dev-insecure-loopback') a.devInsecureLoopback = true;
     else if (x === '--dryrun') a.dryrun = true;
-    else if (x === '--discard-corrupt-sessions') a.discardCorruptSessions = true;
     else if (x === '--config-dir') a.configDir = value();
     else if (x === '--port') {
       const v = value();
@@ -108,7 +104,7 @@ export function makePrFeed(
 export interface Ports {
   log?: Logger;
   runner?: RunnerPort;
-  chat?: ChatPort & AuthNotifier;
+  chat?: ChatPort;
   version?: HubVersion; // tests and the dev testkit; default: read from this checkout's git
 }
 
@@ -134,7 +130,7 @@ export async function start(
   // Undo steps for what start() has built so far; run in reverse if a later step throws.
   const undo: Array<() => unknown> = [];
   try {
-    let chat: ChatPort & AuthNotifier;
+    let chat: ChatPort;
     let discord: { destroy(): unknown } | null = null;
     let adapter: DiscordAdapter | null = null;
     let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
@@ -179,12 +175,6 @@ export async function start(
       bootClient = client;
     }
 
-    const auth = new Auth({
-      notifier: chat,
-      store: path.join(settings.stateDir, 'sessions.json'),
-      startEmptyOnUnreadableStore: opts.discardCorruptSessions,
-      log: log.child('hub.auth'),
-    });
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
     const { githubUser, agentUser } = settings;
@@ -205,7 +195,6 @@ export async function start(
         readQuota(settings.quotaFile, Date.now(), {
           warn: (msg) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)),
         }),
-      auth,
       log: log.child('hub.service'),
       dropSecret,
       configDir: dir,
@@ -217,14 +206,13 @@ export async function start(
     undo.push(() => hub.stop());
     await hub.start();
     if (adapter) {
-      adapter.attach(hub, auth);
+      adapter.attach(hub);
       if (bootClient) detachBootLog(bootClient);
       hub.setDiscordUp(true);
     }
 
     const web = createServer({
       hub,
-      auth,
       settings: settings.board,
       log: log.child('hub.web'),
       devInsecureLoopback: dev,

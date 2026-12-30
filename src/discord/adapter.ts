@@ -9,16 +9,7 @@ import { makeLogGate } from '../util/log-dedupe.ts';
 import { parse } from '../service/commands.ts';
 import * as media from '../service/media.ts';
 import { QUESTION_MAX_MS } from '../service/types.ts';
-import type {
-  AuthNotifier,
-  AuthPort,
-  ChatPort,
-  CommandResult,
-  HubApi,
-  Incoming,
-  Question,
-  SignInRequest,
-} from '../service/types.ts';
+import type { ChatPort, CommandResult, HubApi, Incoming, Question } from '../service/types.ts';
 import { validate } from './files.ts';
 import {
   listMessages,
@@ -170,32 +161,7 @@ const isGone = (e: unknown): boolean => {
 };
 const msgOf = (e: unknown): string => String((e as Error | undefined)?.message ?? e).slice(0, 300);
 
-// Coarse browser/OS label from fixed tokens only; the raw user agent is attacker-controlled and never shown.
-const uaLabel = (ua: string): string => {
-  const b = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Firefox\//.test(ua)
-      ? 'Firefox'
-      : /Chrome\//.test(ua)
-        ? 'Chrome'
-        : /Safari\//.test(ua)
-          ? 'Safari'
-          : '';
-  const o = /Windows/.test(ua)
-    ? 'Windows'
-    : /Android/.test(ua)
-      ? 'Android'
-      : /iPhone|iPad/.test(ua)
-        ? 'iOS'
-        : /Mac OS X/.test(ua)
-          ? 'macOS'
-          : /Linux/.test(ua)
-            ? 'Linux'
-            : '';
-  return b || o ? [b, o].filter(Boolean).join(' on ') : 'unknown browser';
-};
-
-export class DiscordAdapter implements ChatPort, AuthNotifier {
+export class DiscordAdapter implements ChatPort {
   private client: DClient;
   private cfg: Required<Omit<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir' | 'alerts'>> &
     Pick<AdapterConfig, 'guildId' | 'transcribeCommand' | 'gzDir' | 'alerts'>;
@@ -204,7 +170,6 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   private gwGate: (key: string) => boolean; // gateway error events can arrive in bursts: once a minute per kind
   private log: Logger;
   private hub: HubApi | null = null;
-  private auth: AuthPort | null = null;
   private channels = new Map<string, DChannel>();
   private seen = new Set<string>();
   private tails = new Map<string, Promise<unknown>>();
@@ -212,7 +177,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
   private pq = new Map<string, Pq>();
   private typers = new Map<string, { iv?: unknown }>();
 
-  constructor(o: { client: DClient; config: AdapterConfig; deps?: AdapterDeps; hub?: HubApi; auth?: AuthPort }) {
+  constructor(o: { client: DClient; config: AdapterConfig; deps?: AdapterDeps; hub?: HubApi }) {
     this.client = o.client;
     this.cfg = { typingMs: 8000, questionMs: QUESTION_MAX_MS, maxDiscordFileBytes: 20 * 1024 * 1024, ...o.config };
     this.deps = o.deps ?? {};
@@ -220,13 +185,11 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     this.gwGate = makeLogGate(() => this.clock.now());
     this.log = this.deps.log ?? nullLogger;
     this.hub = o.hub ?? null;
-    this.auth = o.auth ?? null;
   }
 
   /** Sets the service and registers the gateway listeners. */
-  attach(hub: HubApi, auth: AuthPort): void {
+  attach(hub: HubApi): void {
     this.hub = hub;
-    this.auth = auth;
     const c = this.client;
     c.on('messageCreate', (m: DMessage) =>
       this.cfg.alerts && m.channelId === this.cfg.alerts.channelId ? this.alertIn(m) : this.incoming(m),
@@ -781,23 +744,7 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
     const hub = this.hub;
     const run = (fn: () => Promise<void>): void =>
       void this.chain('b' + (i.message?.id ?? i.id), fn).catch((e) => this.log.error('button', { detail: full(e) }));
-    if (id.startsWith('signin-deny:')) {
-      run(async () => {
-        await i.deferUpdate();
-        await this.auth?.resolve(id.slice('signin-deny:'.length), { deny: true });
-      });
-    } else if (id.startsWith('signin:')) {
-      const rest = id.slice('signin:'.length);
-      const k = rest.lastIndexOf(':');
-      if (k < 1) return;
-      run(async () => {
-        await i.deferUpdate();
-        await this.auth?.resolve(rest.slice(0, k), { code: rest.slice(k + 1) });
-      });
-    } else if (
-      hub &&
-      (id.startsWith(SCHED_PREFIX) || id.startsWith(SCHED_RETRY_PREFIX) || id.startsWith(TODO_PREFIX))
-    ) {
+    if (hub && (id.startsWith(SCHED_PREFIX) || id.startsWith(SCHED_RETRY_PREFIX) || id.startsWith(TODO_PREFIX))) {
       const retry = id.startsWith(SCHED_RETRY_PREFIX);
       const sched = retry || id.startsWith(SCHED_PREFIX);
       const n = Number(id.slice((retry ? SCHED_RETRY_PREFIX : sched ? SCHED_PREFIX : TODO_PREFIX).length));
@@ -814,30 +761,5 @@ export class DiscordAdapter implements ChatPort, AuthNotifier {
         await i.update({ flags: V2, components: left ?? [textBlock('Nothing left in this list.')] });
       });
     }
-  }
-
-  // ---------- AuthNotifier ----------
-  async postRequest(r: SignInRequest): Promise<string> {
-    const ch = await this.channel('main');
-    const buttons = r.codes.map((code) => ({ type: 2, style: 1, label: code, custom_id: `signin:${r.id}:${code}` }));
-    buttons.push({ type: 2, style: 4, label: 'Deny', custom_id: `signin-deny:${r.id}` });
-    const m = await ch.send({
-      content: `Board sign-in request from ${plain(r.source, 60)} (${uaLabel(r.userAgent)}, unverified), expires <t:${Math.floor(r.expiresAt / 1000)}:R>. Pick the code shown on the board, or Deny.`,
-      components: [{ type: 1, components: buttons }],
-      allowedMentions: { parse: [] },
-    });
-    return m.id;
-  }
-
-  async deleteRequest(ref: string): Promise<void> {
-    try {
-      await (await this.channel('main')).messages?.delete(ref);
-    } catch (e) {
-      if (!isGone(e)) this.log.warn('delete request', { detail: msgOf(e) });
-    }
-  }
-
-  notify(text: string): Promise<void> {
-    return this.say('main', { text, mention: true });
   }
 }

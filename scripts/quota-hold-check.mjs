@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -24,11 +23,6 @@ const quotaJson = JSON.stringify({
 });
 fs.writeFileSync(dir + '/quota.json', quotaJson);
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state', quotaFile: dir + '/quota.json' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const say = (threadId, text) => svc.hub.incoming({ threadId, text, origin: 'web' });
 for (const n of ['Nightly build', 'Docs pass', 'Review helper']) await say('main', '!new ' + n);
@@ -56,7 +50,6 @@ for (const [label, vp] of [
   ['phone', { width: 390, height: 800 }],
 ]) {
   const ctx = await browser.newContext({ viewport: vp });
-  await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
   const page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.waitForSelector('.s');

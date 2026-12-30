@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Auth } from '../src/web/auth.ts';
 import { loadSettings, parseConfig } from '../src/config.ts';
 import { loadConfig as loadDropConfig } from '../src/drop/config.ts';
 import { PrFeed } from '../src/service/prs.ts';
@@ -16,22 +15,6 @@ import { HubStore } from '../src/service/state.ts';
 import { parseJsonFile } from '../src/util/store.ts';
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sweep-'));
-
-test('auth: unauthenticated refusals are logged once a minute per reason and address', async () => {
-  const logs: unknown[][] = [];
-  const clock = { t: 1_000_000 };
-  const auth = new Auth({
-    notifier: { postRequest: async () => 'ref', deleteRequest: async () => {}, notify: async () => {} },
-    now: () => clock.t,
-    log: recordingLogger(logs),
-  });
-  await auth.request('10.0.0.1', 'UA'); // accepted
-  for (let i = 0; i < 5; i++) await auth.request('10.0.0.1', 'UA'); // "a request is already open", five times
-  assert.equal(logs.filter((l) => l[0] === 'sign-in request refused').length, 1);
-  clock.t += 61_000;
-  await auth.request('10.0.0.1', 'UA');
-  assert.equal(logs.filter((l) => l[0] === 'sign-in request refused').length, 2);
-});
 
 test('state: a failing save is retried every debounce but logged once a minute', () => {
   const dir = tmp();

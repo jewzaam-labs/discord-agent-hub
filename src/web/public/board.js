@@ -163,7 +163,6 @@ async function api(path, o = {}) {
   }
   try {
     const r = await fetch(path, init);
-    if (r.status === 401 && !o.noAuth) showSignin();
     let data = null;
     try {
       data = await r.json();
@@ -585,11 +584,6 @@ on(document, 'keydown', (e) => {
     renderTop();
   }
 });
-async function signOut() {
-  await post('/auth/signout');
-  location.reload();
-}
-
 function safeUrl(u) {
   return /^https:\/\//i.test(String(u)) ? String(u) : '#';
 }
@@ -3015,7 +3009,6 @@ function profileMenu() {
     row.append(paintModel(h('span', '', k), k), inp, reset);
     menu.append(row);
   }
-  menu.append(twoClick(h('button', 'btn dng so', 'Sign out'), 'Click again to sign out', signOut));
 }
 on($('newb'), 'click', newThread);
 on($('findb'), 'click', findThread);
@@ -3074,63 +3067,14 @@ function connect() {
   };
   es.onerror = () => {
     dropped = true;
-    // the browser retries by itself unless it gave up (e.g. 401); then re-check the session and reconnect
+    // the browser retries by itself unless it gave up; then re-check the hub and reconnect
     if (es.readyState === EventSource.CLOSED) setTimeout(recheck, 3000);
   };
 }
 async function recheck() {
   const me = await api('/api/me');
-  if (me.status === 401) return;
   if (me.ok) connect();
   else setTimeout(recheck, 3000);
-}
-
-// ---------- sign-in ----------
-let signinTimer = null;
-function showSignin() {
-  const root = $('signin');
-  if (!root.classList.contains('hidden')) return;
-  if (es) es.close();
-  root.classList.remove('hidden');
-  signinPanel('Sign in', 'This board needs approval from the owner on Discord.', true);
-}
-function signinPanel(title, text, withButton, code, isErr) {
-  clearInterval(signinTimer);
-  const box = h('div');
-  box.append(h('h2', '', title));
-  if (code) box.append(h('div', 'code', code));
-  box.append(h('p', isErr ? 'err' : '', text));
-  if (withButton) box.append(on(h('button', 'btn pri', 'Request sign-in'), 'click', requestSignin));
-  $('signin').replaceChildren(box);
-}
-async function requestSignin() {
-  const r = await api('/auth/request', { method: 'POST', json: {}, noAuth: true });
-  if (!r.ok || !r.data || !r.data.requestId) {
-    const d = r.data || {};
-    const wait = d.retryAfterS ? ' Try again in ' + fmtCountdown(d.retryAfterS).join(' ') + '.' : '';
-    signinPanel(d.locked ? 'Locked' : 'Sign in', (d.error || 'Request failed.') + wait, !d.locked, null, true);
-    return;
-  }
-  const id = r.data.requestId;
-  signinPanel('Pairing code', 'Press the matching code on Discord to approve. Waiting…', false, r.data.pairingCode);
-  let busy = false;
-  signinTimer = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    const s = await api('/auth/status?requestId=' + encodeURIComponent(id), { noAuth: true });
-    busy = false;
-    const st = s.ok && s.data ? s.data.status : 'pending';
-    if (st === 'approved') {
-      clearInterval(signinTimer);
-      $('signin').classList.add('hidden');
-      start();
-    } else if (st === 'denied') signinPanel('Denied', 'The request was denied.', true, null, true);
-    else if (st === 'expired') signinPanel('Expired', 'The request expired.', true, null, true);
-    else if (st === 'locked') {
-      const w = s.data.retryAfterS ? ' Try again in ' + fmtCountdown(s.data.retryAfterS).join(' ') + '.' : '';
-      signinPanel('Locked', 'Too many attempts.' + w, false, null, true);
-    }
-  }, 2000);
 }
 
 // ---------- boot ----------
@@ -3145,7 +3089,6 @@ async function start() {
 }
 (async () => {
   const me = await api('/api/me');
-  if (me.status === 401) return showSignin();
   if (!me.ok) {
     $('side').textContent = 'Cannot reach the hub: ' + errText(me);
     return;

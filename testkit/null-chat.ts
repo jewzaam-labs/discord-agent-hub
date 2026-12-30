@@ -1,9 +1,9 @@
-import type { AuthNotifier, ChatPort, CommandResult, Question } from '../src/service/types.ts';
+import type { ChatPort, CommandResult, Question } from '../src/service/types.ts';
 
 const err = (...a: unknown[]) => console.error(...a);
 
 /** Stands in for Discord in the dev entry: one stderr line per call. */
-export class NullChat implements ChatPort, AuthNotifier {
+export class NullChat implements ChatPort {
   private n = 0;
   async createThread(title: string): Promise<string> {
     const id = `dev-${++this.n}`;
@@ -31,15 +31,5 @@ export class NullChat implements ChatPort, AuthNotifier {
   typing(): void {}
   async sayResult(target: string, r: CommandResult): Promise<void> {
     err(`[chat] result ${target} ${r.kind}`);
-  }
-  async postRequest(r: { id: string }): Promise<string> {
-    err(`[chat] sign-in request ${r.id}`); // the pairing code is shown in the browser only
-    return r.id;
-  }
-  async deleteRequest(ref: string): Promise<void> {
-    err(`[chat] sign-in request ${ref} removed`);
-  }
-  async notify(text: string): Promise<void> {
-    err(`[chat] notify: ${text}`);
   }
 }

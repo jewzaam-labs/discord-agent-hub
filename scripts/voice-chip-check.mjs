@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -36,12 +35,7 @@ fs.writeFileSync(
     transcribeCommand: ['node', dir + '/slow.mjs', '{file}'],
   }),
 );
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
 const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 const LONG = 'A very long thread name that cannot fit on one line and is truncated';
@@ -57,10 +51,7 @@ for (const n of ['Voice one', LONG]) {
 }
 
 const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200)]);
-const post = (p, body) =>
-  fetch(BASE + p, { method: 'POST', headers: { cookie: 'hub_session=' + tok, origin: BASE }, body }).then(
-    (r) => r.status,
-  );
+const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { origin: BASE }, body }).then((r) => r.status);
 const q = (k, t, rid, x = '') => `/api/voice/${k}?threadId=${encodeURIComponent(t)}&rid=${rid}${x}`;
 const gateFile = (t, rid) => {
   const base = path.join(svc.hub.settings.quarantineRoot, `hub-voice-${t}`);
@@ -75,7 +66,6 @@ for (const [w, hgt, name] of [
   [390, 844, '390'],
 ]) {
   const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, deviceScaleFactor: 3 });
-  await ctx.addCookies([{ name: 'hub_session', value: tok, url: BASE + '/' }]);
   const page = await ctx.newPage();
   await page.goto(BASE + '/');
   await page.waitForFunction(() => document.querySelectorAll('.s').length >= 4);

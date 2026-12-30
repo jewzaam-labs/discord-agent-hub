@@ -16,7 +16,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
@@ -75,12 +74,6 @@ fs.mkdirSync(dir + '/state/out', { recursive: true });
 const qroot = path.join(dir, 'quarantine');
 fs.mkdirSync(qroot);
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state', quarantineRoot: qroot }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-const t0 = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: t0, l: t0 }] }),
-);
 const { startDev } = await import(pathToFileURL(path.resolve('testkit/dev-main.ts')).href);
 const svc = await startDev(['--config-dir', dir, '--port', String(PORT)]);
 const hub = svc.hub;
@@ -129,7 +122,6 @@ async function open(w, h, mobile) {
     deviceScaleFactor: mobile ? 3 : 1,
     ...(mobile ? { hasTouch: true, isMobile: true } : {}),
   });
-  await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
   const page = await ctx.newPage();
   let n = 0;
   await page.route('**/api/file/**', async (route) => {

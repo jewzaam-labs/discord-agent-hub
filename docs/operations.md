@@ -46,11 +46,9 @@ The dump reply is not posted to the thread. It must end with a `PRS:` line (`PRS
 
 ## Run the hub
 
-`node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board, press "Request sign-in", pick the matching code in the Discord message. `!signin` (owner) clears a sign-in lockout, resets the per-hour request counters and reserves a slot so the next request is accepted even while other requests are open; `!signout-all` ends all board sessions (open event streams close at once).
+`node src/main.ts` (HTTPS only; it refuses to start without `board.tlsCert` and `board.tlsKey`). Open the board at its URL: there is no sign-in, so every `/api` route is open to whoever reaches the listener. Bind it to the tailnet address only (`board.host`).
 
-Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), `--discard-corrupt-sessions` (see below), plus the logging flags below.
-
-Board sign-ins are kept in `sessions.json` in the state folder. At start every valid record is recovered; invalid records are skipped and logged (count and position, never content). If the file cannot be read or parsed as a whole, the hub refuses to start with an error naming the file, and leaves it untouched (no copy or backup is made). Repair or remove the file, or start with `--discard-corrupt-sessions` to continue with no sessions: the file is not touched until the next save, which overwrites it, so copy it first if you want to keep it.
+Flags: `--config-dir <dir>` (config folder, default `%APPDATA%\discord-agent-hub`), `--port <n>` (overrides `board.port`), `--dev-insecure-loopback` (plain HTTP on 127.0.0.1 for development only; never expose it), plus the logging flags below.
 
 ### HTTPS on a private network (tailnet)
 
@@ -81,13 +79,13 @@ Board uploads are saved under `<quarantineRoot>/hub-upload-<thread>/`. A handle 
 
 A session sends a file with a `[[file:<absolute path>]]` line in its final reply. The hub checks the path against `fileRoots` (default `<stateDir>/out`), the allowed types and the deny list, attaches the file in Discord, and records it on the board message. The file is copied once, at send time, to `<stateDir>/out/chat-files/<thread>/f-<random>/<name>` (owner-only); Discord is sent that copy and the board message records its path, so a session that later overwrites or deletes the original does not change what the board (or Discord) shows for the earlier message. Validation (roots, type, deny list, size) runs on the original before the copy. The board serves a recorded path only if it resolves inside that thread's snapshot folder; any other path (records from before snapshots exist, or a copy that failed and was logged as a warning) goes through the old check against `fileRoots` and the deny list. Snapshots live as long as their chat message: when the 200-message chat ring drops a message, or a thread's history is dropped (thread deleted, review thread closed), its snapshot folders are deleted too (closing or archiving a thread keeps its history and snapshots). Files over 20 MiB still go to the drop (or gzip) and are not snapshotted. The board shows a chip per file: images as thumbnails, everything else as a link that opens the file in a new tab plus a download arrow (`?dl=1`).
 
-`GET /api/file/<threadId>/<messageId>/<n>` serves it (session cookie required; the path is re-checked on every request, never taken from the URL). Types: png jpg gif webp txt md log json pdf mp4 open inline; csv zip gz download. All responses are `Content-Security-Policy: sandbox` and `nosniff`; one byte range is supported (phones need it for video). Files over 20 MiB are not served (they live in the drop).
+`GET /api/file/<threadId>/<messageId>/<n>` serves it (the path is re-checked on every request, never taken from the URL). Types: png jpg gif webp txt md log json pdf mp4 open inline; csv zip gz download. All responses are `Content-Security-Policy: sandbox` and `nosniff`; one byte range is supported (phones need it for video). Files over 20 MiB are not served (they live in the drop).
 
 A 404 carries a JSON `error` saying why: no such message (history trimmed), no file with that number, the file was deleted or moved, it is now outside the allowed folders or on the deny list, its type cannot be served, or it is over 20 MiB. A file refused at send time (outside the roots, wrong type, secret-looking name, empty, over the message total) is named in the reply text as `(not attached: <name>: <reason>)`, on the board and in Discord.
 
 ### Board read state and settings
 
-The hub keeps the owner's board settings (chat width, model colours, the scale the image viewer opens at) and read markers in `prefs` inside `<stateDir>/hub.json` (same atomic, owner-only, debounced write as the rest of the state), so they follow the owner across browsers and sign-ins. The browser's localStorage is only a cache; a hub with no saved settings adopts the first browser's. Routes (all need a session; POSTs check the origin): `GET /api/prefs`, `POST /api/prefs` (`{width?, colors?, unreadOnly?, imageScale?}`, known keys only, colours `#rrggbb`, `imageScale` one of `fit`, `actual`, `last`), `POST /api/read` (`{threadId, upTo, force?}`; `upTo` is a message id or null for nothing read; markers only move forward unless `force`). Changes are pushed to every open board as the SSE event `prefs`; unread counts are `unread` in the board state.
+The hub keeps the owner's board settings (chat width, model colours, the scale the image viewer opens at) and read markers in `prefs` inside `<stateDir>/hub.json` (same atomic, owner-only, debounced write as the rest of the state), so they follow the owner across browsers. The browser's localStorage is only a cache; a hub with no saved settings adopts the first browser's. Routes (POSTs check the origin): `GET /api/prefs`, `POST /api/prefs` (`{width?, colors?, unreadOnly?, imageScale?}`, known keys only, colours `#rrggbb`, `imageScale` one of `fit`, `actual`, `last`), `POST /api/read` (`{threadId, upTo, force?}`; `upTo` is a message id or null for nothing read; markers only move forward unless `force`). Changes are pushed to every open board as the SSE event `prefs`; unread counts are `unread` in the board state.
 
 Rule: a thread is read while it is open in a visible tab, up to its last message (not when held with "Mark unread from here" on a message, until the owner leaves the thread). Only assistant, question and system messages can be unread. Opening a thread with unread messages puts a "New" line above the first one and scrolls to it. A thread never opened has everything unread. Read markers are board-only: no Discord command. A marker is dropped when its thread closes.
 
@@ -95,7 +93,7 @@ Rule: a thread is read while it is open in a visible tab, up to its last message
 
 The hub polls GitHub for the PR chips once a minute (see the PR feed section below: small requests, about 2-3 GraphQL points per steady-state poll) and again right after a board action that changes a PR (dismiss, restore). A PR that merges or closes drops out of the next poll's open list and leaves the chips with it; nothing else keeps it (the `!pr-owner` mapping only decides which thread a listed card belongs to). The hub also tells the authoring thread "PR ... was merged" from that same poll, so there is no separate message to hook a refresh on. A failed poll (gh error, rate limit) keeps the last good chips and turns the refresh button red (see below); `!prs` appends the error.
 
-Refresh now: the circular-arrow button next to the PR chips in the board's top bar (on a phone: "Refresh pull requests" at the top of the Owner menu), or `!prs refresh` in Discord. Both call `POST /api/prs/refresh` (board session required, like the other board actions) or the same hub method, which polls and returns when the poll is done: `{ ok, throttled, updatedAt, error }`. Concurrent requests share one poll; a request that arrives while a poll runs (the timer's too) waits for it, and one within 5 seconds of the last poll's start starts none; both return `throttled: true` with the current state. There is no other rate-limit guard: the 5-second gap and the one-minute timer are the budget. The tooltip shows "Updated hh:mm:ss" (the last successful poll). If a merged PR stays listed right after a refresh, GitHub's search index lagging behind the merge is a possible cause (not verified here); refresh again.
+Refresh now: the circular-arrow button next to the PR chips in the board's top bar (on a phone: "Refresh pull requests" at the top of the Owner menu), or `!prs refresh` in Discord. Both call `POST /api/prs/refresh` or the same hub method, which polls and returns when the poll is done: `{ ok, throttled, updatedAt, error }`. Concurrent requests share one poll; a request that arrives while a poll runs (the timer's too) waits for it, and one within 5 seconds of the last poll's start starts none; both return `throttled: true` with the current state. There is no other rate-limit guard: the 5-second gap and the one-minute timer are the budget. The tooltip shows "Updated hh:mm:ss" (the last successful poll). If a merged PR stays listed right after a refresh, GitHub's search index lagging behind the merge is a possible cause (not verified here); refresh again.
 
 ### PR feed: cost model, tiers, retries, error indicator
 
@@ -170,7 +168,7 @@ A board voice recording is sent to the hub in pieces while it is recorded (`POST
 
 The board's large-file upload sends no sha256: the drop hashes the stream while receiving and returns the digest (the single-use, origin-bound, size-bound token still gates the upload; the hub's own `put` tokens carry the hash and the drop verifies it).
 
-`!signout-all` and board sign-out do not reach the drop: a drop session cookie is a signed, stateless token and the drop holds no hub state. Its lifetime is therefore `sessionTtlMs`, default 5 minutes (the read token's lifetime), so a signed-out device keeps read access to listings and downloads for at most that long. Lower `sessionTtlMs` to narrow the window; raising it widens it.
+A drop session cookie is a signed, stateless token and the drop holds no hub state. Its lifetime is `sessionTtlMs`, default 5 minutes (the read token's lifetime). Lower `sessionTtlMs` to shorten the window a read cookie stays valid; raising it widens it.
 
 `drop.json` keys (default `%APPDATA%\discord-agent-hub\drop.json`):
 
@@ -184,12 +182,12 @@ The board's large-file upload sends no sha256: the drop hashes the stream while 
 | `allowedOrigins`      | required: non-empty array of board origins                                        |
 | `freeFloor`           | `0.1`: refuse an upload that would leave less than this fraction of the disk free |
 | `uploadRate`          | `{ "max": 20, "windowMs": 60000 }` per thread                                     |
-| `sessionTtlMs`        | `300000` (5 minutes): how long a drop cookie outlives sign-out, see below         |
+| `sessionTtlMs`        | `300000` (5 minutes): how long a drop read cookie stays valid, see below          |
 | `devInsecureLoopback` | `false`: plain HTTP on 127.0.0.1, development only                                |
 
 ## Dev mode
 
-`node testkit/dev-main.ts [--config-dir <dir>] [--port N]` binds 127.0.0.1 over plain HTTP (default port 8443), uses the in-memory fake runner and no Discord. Without `--config-dir` it creates a fresh temp folder for config.json and the state folder, and prints its path. With `--config-dir` it reads that folder's config.json and writes the hub store, rules, chat and sign-in sessions under its `stateDir`: never point it at the live hub's config folder. This is the only plain-HTTP mode. Never expose it.
+`node testkit/dev-main.ts [--config-dir <dir>] [--port N]` binds 127.0.0.1 over plain HTTP (default port 8443), uses the in-memory fake runner and no Discord. Without `--config-dir` it creates a fresh temp folder for config.json and the state folder, and prints its path. With `--config-dir` it reads that folder's config.json and writes the hub store, rules and chat under its `stateDir`: never point it at the live hub's config folder. This is the only plain-HTTP mode. Never expose it.
 
 ## Container image
 
@@ -215,8 +213,6 @@ The hub reads its git HEAD sha and subject once at start-up and sends them in th
 
 ## Troubleshooting
 
-- 401 on the board: sign in again; sessions last 7 days from sign-in, with no idle sign-out.
-- Sign-in locked: send `!signin` in Discord.
 - Messages arrive empty in Discord: Message Content intent is off.
 - Runner offline chip: check the runner and `runner.url` / token file.
 - Run `npm run check:discord` to validate bot setup.

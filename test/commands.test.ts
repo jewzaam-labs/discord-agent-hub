@@ -21,20 +21,12 @@ test('every table entry has a parse case and appears in HELP exactly once', () =
 
 test('HELP groups', () => {
   const titles = [...HELP.matchAll(/^\*\*(.+)\*\*$/gm)].map((m) => m[1]);
-  assert.deepEqual(titles, [
-    'Main channel',
-    'Session control',
-    'Hold messages',
-    'Scheduling',
-    'To-dos',
-    'Board access',
-    'Other',
-  ]);
+  assert.deepEqual(titles, ['Main channel', 'Session control', 'Hold messages', 'Scheduling', 'To-dos', 'Other']);
   assert.ok(!/!reviews/.test(HELP));
 });
 
 test('dropped commands are unknown', () => {
-  for (const n of ['reviews']) {
+  for (const n of ['reviews', 'signin', 'signout-all', 'signoutall']) {
     const p = parse(`!${n}`);
     assert.equal(p?.name, 'error');
     assert.match((p as { message: string }).message, /unknown command/);
@@ -42,7 +34,7 @@ test('dropped commands are unknown', () => {
 });
 
 test('simple commands, case-insensitive', () => {
-  for (const n of ['stop', 'help', 'sessions', 'prs', 'close', 'dump', 'schedules', 'pause', 'signin'] as const)
+  for (const n of ['stop', 'help', 'sessions', 'prs', 'close', 'dump', 'schedules', 'pause'] as const)
     assert.deepEqual(parse(`!${n.toUpperCase()}`), { name: n });
 });
 
@@ -55,8 +47,6 @@ test('!prs refresh', () => {
 test('aliases', () => {
   assert.deepEqual(parse('!unpause'), { name: 'resume' });
   assert.deepEqual(parse('!resume'), { name: 'resume' });
-  assert.deepEqual(parse('!signout-all'), { name: 'signout-all' });
-  assert.deepEqual(parse('!signoutall'), { name: 'signout-all' });
   assert.deepEqual(parse('!queue'), { name: 'peek' });
   assert.deepEqual(parse('!queue 2'), { name: 'peek', text: '2' });
 });

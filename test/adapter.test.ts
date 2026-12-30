@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { DiscordAdapter } from '../src/discord/adapter.ts';
 import type { Clock, DClient } from '../src/discord/adapter.ts';
-import type { AuthPort, CommandResult, HubApi, Incoming, Question, ScheduleItem } from '../src/service/types.ts';
+import type { CommandResult, HubApi, Incoming, Question, ScheduleItem } from '../src/service/types.ts';
 import { FakeDiscord, FakeMessage } from '../testkit/fake-discord.ts';
 import type { FakeChannel } from '../testkit/fake-discord.ts';
 
@@ -59,17 +59,6 @@ class FakeHub {
   }
 }
 
-class FakeAuth {
-  resolved: unknown[] = [];
-  async resolve(id: string, c: unknown): Promise<void> {
-    this.resolved.push([id, c]);
-  }
-  ownerRecover(): void {}
-  signOutAll(): number {
-    return 0;
-  }
-}
-
 const Q1 = (multi = false): Question => ({
   requestId: 'R1',
   questions: [
@@ -90,7 +79,6 @@ describe('DiscordAdapter', () => {
   let tmp: string;
   let d: FakeDiscord;
   let hub: FakeHub;
-  let auth: FakeAuth;
   let clock: FakeClock;
   let a: DiscordAdapter;
   let th: FakeChannel;
@@ -103,7 +91,6 @@ describe('DiscordAdapter', () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
     d = new FakeDiscord();
     hub = new FakeHub();
-    auth = new FakeAuth();
     clock = new FakeClock();
     logs = [];
     downloads = [];
@@ -134,7 +121,7 @@ describe('DiscordAdapter', () => {
         },
       },
     });
-    a.attach(hub as unknown as HubApi, auth as unknown as AuthPort);
+    a.attach(hub as unknown as HubApi);
     th = d.makeThread('work');
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -307,7 +294,7 @@ describe('DiscordAdapter', () => {
           },
         },
       });
-      a2.attach(hub as unknown as HubApi, auth as unknown as AuthPort);
+      a2.attach(hub as unknown as HubApi);
       const t2 = d.makeThread('t2');
       d.say(t2, '', { attachments: [{ name: 'a.zip', url: 'u', size: 3 }] });
       await a2.idle();
@@ -962,98 +949,6 @@ describe('DiscordAdapter', () => {
       d.say(th, '!schedules');
       await a.idle();
       assert.equal(th.sent[0]!.opts.flags, 32768);
-    });
-  });
-
-  describe('sign-in', () => {
-    const req = {
-      id: 'req1',
-      codes: ['4821', '7305', '1166'] as [string, string, string],
-      userAgent: 'Mozilla <@everyone> `x`',
-      source: '192.168.1.5',
-      expiresAt: 1_800_000_000_000,
-    };
-
-    it('shows only a coarse browser label, never the raw user agent or a link', async () => {
-      await a.postRequest({
-        ...req,
-        source: 'x [click](http://evil.example) http://evil.example',
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/120 [click](http://evil.example) http://evil.example',
-      });
-      const c = d.main.sent[0]!.opts.content!;
-      assert.match(c, /Chrome on Windows/);
-      assert.ok(!c.includes('://') && !/\]\(/.test(c));
-      assert.ok(!c.includes('Mozilla'));
-      await a.postRequest({ ...req, userAgent: 'curl <x>' });
-      assert.match(d.main.sent[1]!.opts.content!, /unknown browser/);
-    });
-
-    it('posts three code buttons and Deny to the main channel, mentioning only the owner, no link or secret', async () => {
-      const ref = await a.postRequest(req);
-      const m = d.main.sent[0]!;
-      assert.equal(ref, m.id);
-      assert.deepEqual(m.opts.allowedMentions, { parse: [] });
-      const row = (
-        m.opts.components as { type: number; components: { label: string; custom_id: string; style: number }[] }[]
-      )[0]!;
-      assert.equal(row.type, 1);
-      assert.deepEqual(
-        row.components.map((b) => [b.label, b.custom_id]),
-        [
-          ['4821', 'signin:req1:4821'],
-          ['7305', 'signin:req1:7305'],
-          ['1166', 'signin:req1:1166'],
-          ['Deny', 'signin-deny:req1'],
-        ],
-      );
-      assert.equal(row.components[3]!.style, 4);
-      assert.ok(!/https?:\/\//.test(m.opts.content!));
-      assert.ok(!m.opts.content!.includes('@everyone'));
-      assert.match(m.opts.content!, /192\.168\.1\.5/);
-    });
-
-    it('a code button resolves with the code and acknowledges; Deny resolves deny', async () => {
-      await a.postRequest(req);
-      const m = d.main.sent[0]!;
-      const i1 = d.press(m, 'signin:req1:7305');
-      await a.idle();
-      assert.equal(i1.deferred, 1);
-      const i2 = d.press(m, 'signin-deny:req1');
-      await a.idle();
-      assert.equal(i2.deferred, 1);
-      assert.deepEqual(auth.resolved, [
-        ['req1', { code: '7305' }],
-        ['req1', { deny: true }],
-      ]);
-    });
-
-    it('ignores presses from anyone but the owner', async () => {
-      await a.postRequest(req);
-      const i = d.press(d.main.sent[0]!, 'signin:req1:4821', 'U2');
-      await a.idle();
-      assert.equal(i.deferred, 0);
-      assert.deepEqual(auth.resolved, []);
-    });
-
-    it('request ids with colons still split on the last colon', async () => {
-      await a.postRequest({ ...req, id: 'a:b' });
-      d.press(d.main.sent[0]!, 'signin:a:b:4821');
-      await a.idle();
-      assert.deepEqual(auth.resolved, [['a:b', { code: '4821' }]]);
-    });
-
-    it('deleteRequest deletes the message and tolerates one already gone', async () => {
-      const ref = await a.postRequest(req);
-      await a.deleteRequest(ref);
-      assert.equal(d.main.sent[0]!.deleted, true);
-      await a.deleteRequest(ref);
-      await a.deleteRequest('does-not-exist');
-    });
-
-    it('notify posts text in main without pinging the owner', async () => {
-      await a.notify('Sign-in locked for one hour.');
-      assert.equal(d.main.sent[0]!.opts.content, 'Sign-in locked for one hour.');
-      assert.deepEqual(d.main.sent[0]!.opts.allowedMentions, { parse: [] });
     });
   });
 

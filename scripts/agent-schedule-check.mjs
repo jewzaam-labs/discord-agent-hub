@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -14,13 +13,6 @@ const OUT = process.env.OUT ?? os.tmpdir();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({
-    sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: Date.now(), l: Date.now() }],
-  }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const say = (threadId, text) => svc.hub.incoming({ threadId, text, origin: 'web' });
 await say('main', '!new Nightly build');
@@ -39,7 +31,6 @@ fs.writeFileSync(
 await new Promise((r) => setTimeout(r, 32_000)); // the hub polls the inject folder every 30 s
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 800 } });
-await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
 const page = await ctx.newPage();
 await page.goto(`http://127.0.0.1:${PORT}/`);
 await page.waitForSelector('.s');

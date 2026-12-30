@@ -1074,39 +1074,6 @@ button:disabled {
 .mut {
   color: var(--mut);
 }
-#signin {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: var(--bg);
-  display: grid;
-  place-items: center;
-}
-#signin > div {
-  width: 420px;
-  background: var(--side);
-  border: 1px solid #333b4d;
-  border-radius: 12px;
-  padding: 28px;
-  text-align: center;
-}
-#signin h2 {
-  margin: 0 0 10px;
-}
-#signin p {
-  color: var(--mut);
-  margin: 0 0 16px;
-}
-#signin .code {
-  font-size: 44px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  font-variant-numeric: tabular-nums;
-  margin: 8px 0 16px;
-}
-#signin .err {
-  color: var(--bad);
-}
 .q.done .opt,
 .q.done button {
   pointer-events: none;
@@ -1388,11 +1355,6 @@ button:disabled {
   color: var(--mut);
   font-size: 12px;
   text-decoration: underline;
-}
-#pmenu .so {
-  width: 100%;
-  margin-top: 8px;
-  justify-content: center;
 }
 /* unread: small red pill, number only, right after the name on line 1; never shrinks, so only the name is cut */
 .upill {
@@ -1826,8 +1788,7 @@ button:disabled {
   .chips {
     display: none;
   }
-  .modal > div,
-  #signin > div {
+  .modal > div {
     width: calc(100vw - 24px);
   }
 }
