@@ -274,18 +274,28 @@ Usage limit: when a turn ends with `limit.reached` and a parseable reset time, t
 
 Best-effort triage. Paging is Alertmanager to PagerDuty; a missed alert here is acceptable.
 
-Prometheus is the source of truth: the hub reads `GET <prometheusUrl>/api/v1/alerts`. The Alertmanager webhook that posts into a Discord channel (`discord_configs`) is only a doorbell: its content is never read. Off unless `config.json` has an `alerts` section. The hub opens ONE triage thread under the main channel.
+Prometheus is the source of truth: the hub reads `GET <prometheusUrl>/api/v1/alerts`. Alertmanager's webhook is only a doorbell: it calls `POST /api/alert`, the hub ignores the body (never posted or read) and reconciles against Prometheus. Off unless `config.json` has an `alerts` section; any `alerts` section (even `{}`) enables it, otherwise the route answers 404. The hub opens ONE triage thread under the main channel.
 
 | Key                    | Meaning                                                                                                                                                                          |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `alerts.channelId`     | Required. The channel the webhook posts into (the hub bot needs View Channel there).                                                                                             |
+| `alerts.channelId`     | Optional, legacy. A Discord channel whose webhook messages also ring the doorbell (removed with the Discord adapter).                                                            |
 | `alerts.webhookId`     | Optional. Pins one webhook: only messages with this `webhookId` count. Absent: any webhook-authored message in the channel counts. Users and bots are ignored (logged at debug). |
 | `alerts.prometheusUrl` | Optional, default `http://prometheus.tail64dfcc.ts.net:9090` (keep the port). Also named in the triage brief.                                                                    |
 | `alerts.threadName`    | Triage thread title, default `k3s alert triage`.                                                                                                                                 |
 
-Owner setup: create the channel and a webhook in it (the webhook URL is the Alertmanager secret and stays out of git). Only `alerts.channelId` is needed. To pin the webhook, set `alerts.webhookId` to the first number in its URL `.../webhooks/<id>/<token>`; never copy the token part.
+Owner setup: point Alertmanager at the hub. The route is unauthenticated (a doorbell that only triggers a Prometheus read) and exempt from the POST Origin check because Alertmanager sends no Origin; keep it tailnet-only. It accepts an empty or JSON body of up to 1 MiB (415 otherwise for a non-JSON content type, 400 for invalid JSON, 413 for oversize) and is limited to 30 requests a minute per source address (429).
 
-When the hub reconciles: at start, on a Discord reconnect, and after a webhook message (debounced by 30 s). There is no polling. A missed webhook post is caught at the next doorbell, the next restart, or Alertmanager's `repeat_interval` (12 h) re-send. A reconcile fetches Prometheus, keeps alerts with `state=firing`, severity `critical` or `warning`, no `domain=astrophotography` label and not `Watchdog` or `InfoInhibitor`, and diffs them against the open episodes. Identity of an alert is the first 16 hex characters of the sha256 of its sorted labels (without `alertstate`).
+```yaml
+receivers:
+  - name: hub
+    webhook_configs:
+      - url: https://<hub-host>:8443/api/alert
+        send_resolved: true
+```
+
+The Discord path (`alerts.channelId`, and `alerts.webhookId` to pin one webhook) still works until the adapter is removed.
+
+When the hub reconciles: at start, on a Discord reconnect, and after a `POST /api/alert` or a Discord webhook message (debounced by 30 s). There is no polling. A missed webhook call is caught at the next doorbell, the next restart, or Alertmanager's `repeat_interval` (12 h) re-send. A reconcile fetches Prometheus, keeps alerts with `state=firing`, severity `critical` or `warning`, no `domain=astrophotography` label and not `Watchdog` or `InfoInhibitor`, and diffs them against the open episodes. Identity of an alert is the first 16 hex characters of the sha256 of its sorted labels (without `alertstate`).
 
 Rules:
 

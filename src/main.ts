@@ -160,7 +160,7 @@ export async function start(
           gzDir: hubGzDir(settings.stateDir),
           quarantineRoot: settings.quarantineRoot,
           transcribeCommand: settings.transcribeCommand,
-          ...(settings.alerts
+          ...(settings.alerts?.channelId
             ? {
                 alerts: {
                   channelId: settings.alerts.channelId,
