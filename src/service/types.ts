@@ -202,7 +202,7 @@ export interface ThreadGroup {
   members: string[];
 }
 
-/** Owner preferences kept on the hub so every browser and sign-in sees the same: board settings and read markers. */
+/** Owner preferences kept on the hub so every browser sees the same: board settings and read markers. */
 export interface Prefs {
   settings: { width: string; colors: Record<string, string>; unreadOnly: boolean; imageScale: string } | null; // null = never saved (browsers keep their own)
   read: Record<string, { id: string; t: number }>; // thread id or 'main' -> last message read
@@ -363,32 +363,6 @@ export interface HubApi {
   /** True when threadId is "main" or a live thread id. */
   hasThread(threadId: string): boolean;
   dropConfigured(): boolean;
-}
-
-// ---------- board sign-in (web/auth.ts implements AuthPort; the adapter implements AuthNotifier) ----------
-export interface SignInRequest {
-  id: string;
-  codes: [string, string, string]; // candidate codes shown as buttons, shuffled; one matches the board's pairing code
-  userAgent: string; // unverified, from the requesting browser
-  source: string; // remote address
-  expiresAt: number;
-}
-
-export interface AuthNotifier {
-  /** Posts the request with three code buttons and Deny; returns an opaque reference for deleteRequest. */
-  postRequest(r: SignInRequest): Promise<string>;
-  deleteRequest(ref: string): Promise<void>;
-  /** Tells the owner (main channel) something about sign-in, e.g. the lockout. */
-  notify(text: string): Promise<void>;
-}
-
-export interface AuthPort {
-  /** The owner pressed a code button or Deny. */
-  resolve(requestId: string, choice: { code: string } | { deny: true }): Promise<void>;
-  /** !signin: clear lockout and hourly counters, reserve a fresh slot. */
-  ownerRecover(): void;
-  /** !signout-all: invalidate every board session. */
-  signOutAll(): number;
 }
 
 // ---------- configuration (config.json next to secrets.env; see config.ts) ----------

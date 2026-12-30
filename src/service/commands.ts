@@ -15,8 +15,7 @@ export type Parsed =
   | { name: 'idleprep'; on?: boolean }
   | { name: 'peek' | 'discard'; text?: string }
   | {
-      name:
-        'stop' | 'help' | 'sessions' | 'close' | 'dump' | 'schedules' | 'pause' | 'resume' | 'signin' | 'signout-all';
+      name: 'stop' | 'help' | 'sessions' | 'close' | 'dump' | 'schedules' | 'pause' | 'resume';
     }
   | { name: 'error'; message: string };
 
@@ -85,13 +84,11 @@ export const COMMANDS: [string, string, string][] = [
   ['schedules', '', 'pending !in/!at/!remind items here'],
   ['cancel', ' <id>', 'cancel a pending item here'],
   ['todo', ' [text|done]', 'your to-dos'],
-  ['signin', '', 'let the board sign-in start again (clears lockout and hourly counters)'],
   [
     'idleprep',
     ' [on|off]',
     'global switch for idle prep: dump and compact big idle threads before the prompt cache expires (default on; also in the board Owner menu); without an argument it shows the state. Anywhere',
   ],
-  ['signout-all', '', 'sign every browser out of the board (alias !signoutall)'],
   ['help', '', 'this list. Anything starting with / (/clear, /compact, /context, ...) goes to Claude'],
 ];
 
@@ -101,7 +98,6 @@ const GROUPS: [string, string[]][] = [
   ['Hold messages', ['pause', 'resume', 'peek', 'discard']],
   ['Scheduling', ['in', 'at', 'remind', 'schedules', 'cancel']],
   ['To-dos', ['todo']],
-  ['Board access', ['signin', 'signout-all']],
   ['Other', ['help']],
 ];
 
@@ -130,7 +126,6 @@ export function parse(text: string): Parsed | null {
     case 'dump':
     case 'schedules':
     case 'pause':
-    case 'signin':
       return { name };
     case 'prs':
       return /^refresh$/i.test(arg) ? { name, refresh: true } : { name };
@@ -146,9 +141,6 @@ export function parse(text: string): Parsed | null {
         : arg
           ? { name: 'error', message: '!idleprep takes on, off, or nothing (shows the state)' }
           : { name };
-    case 'signout-all':
-    case 'signoutall':
-      return { name: 'signout-all' };
     case 'compact':
       return capped(name, arg, 500, { name, text: arg });
     case 'in':

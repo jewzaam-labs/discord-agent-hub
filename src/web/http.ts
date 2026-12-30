@@ -43,19 +43,6 @@ export async function readJson(req: http.IncomingMessage, max = 1024 * 1024): Pr
   return v as Record<string, unknown>;
 }
 
-export function parseCookies(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const part of (header ?? '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
-  }
-  return out;
-}
-
-export function cookie(name: string, value: string, o: { path: string; maxAge: number; secure: boolean }): string {
-  return `${name}=${value}; Path=${o.path}; Max-Age=${o.maxAge}; HttpOnly; SameSite=Strict${o.secure ? '; Secure' : ''}`;
-}
-
 export function str(v: unknown, max: number): string {
   if (typeof v !== 'string' || v.length === 0 || v.length > max) throw new HttpError(400, 'invalid field');
   return v;

@@ -5,7 +5,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -17,12 +16,6 @@ const shotDir = process.argv[2];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 await hub.incoming({ threadId: 'main', text: '!new pin select', origin: 'web' });
@@ -35,7 +28,6 @@ const check = (name, ok) => (console.log(ok ? 'OK  ' : 'FAIL', name), ok || bad+
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
-await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
 const page = await ctx.newPage();
 await page.goto(`http://127.0.0.1:${PORT}/`);
 await page.waitForSelector('#side .s');

@@ -229,14 +229,8 @@ const final = async (h: Harness, key: string, text: string) => {
 };
 const bootFile = (h: Harness) => path.join(h.settings.sourceRoot, '.claude', 'rules', 'boot.md');
 
-test('C0: the board cannot send signin or signout-all; the others still work', async (t) => {
+test('C0: the board can send !help', async (t) => {
   const h = await started(t);
-  for (const c of ['!signin', '!signout-all']) {
-    const web = (await sayAs(h, 'main', c, 'web')) as { text: string };
-    assert.match(web.text, /cannot be sent from the board.*Discord/);
-    const dc = (await sayAs(h, 'main', c, 'discord')) as { text: string };
-    assert.match(dc.text, /not configured/);
-  }
   assert.match(((await sayAs(h, 'main', '!help', 'web')) as { text: string }).text, /!new/);
 });
 

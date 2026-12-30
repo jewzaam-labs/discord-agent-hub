@@ -54,7 +54,6 @@ import type { ThreadGroup } from './types.ts';
 import { full } from '../util/errors.ts';
 import type { HubVersion } from '../util/version.ts';
 import type {
-  AuthPort,
   BoardSession,
   BoardState,
   Prefs,
@@ -116,10 +115,8 @@ const MAIN_COMMANDS = new Set([
   'remind',
   'schedules',
   'cancel',
-  'signin',
-  'signout-all',
 ]);
-// What the board may issue. signin and signout-all are owner-only out-of-band commands: Discord only.
+// What the board may issue.
 const WEB_COMMANDS = new Set([
   'pr-owner',
   'threadmsg',
@@ -265,7 +262,6 @@ export interface HubOptions {
   prFeed?: PrFeed | null;
   quota?: () => Quota | null;
   authCheck?: () => Promise<LoginStatus>; // `claude auth status`; unset = no proactive login check
-  auth?: AuthPort;
   clock?: Clock;
   log?: Logger;
   dropSecret?: Buffer;
@@ -359,7 +355,6 @@ export class Hub implements HubApi {
   private version: HubVersion | undefined;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
-  private auth: AuthPort | null;
   private clock: Clock;
   private log: Logger;
   private logGate: (key: string) => boolean;
@@ -444,7 +439,6 @@ export class Hub implements HubApi {
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
     this.authCheck = o.authCheck ?? null;
-    this.auth = o.auth ?? null;
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? nullLogger;
     this.logGate = makeLogGate(() => this.clock.now());
@@ -544,9 +538,6 @@ export class Hub implements HubApi {
     this.alerts?.doorbell();
   }
 
-  setAuth(auth: AuthPort | null): void {
-    this.auth = auth;
-  }
   setDiscordUp(up: boolean): void {
     if (this.discordUp === up) return;
     this.healthEdge('discord', up);
@@ -2672,15 +2663,6 @@ export class Hub implements HubApi {
       case 'schedules':
       case 'cancel':
         return this.scheduleCmd(tid, p.name, 'text' in p ? p.text : '');
-      case 'signin':
-        if (!this.auth) return text('Board sign-in is not configured.');
-        this.auth.ownerRecover();
-        return text('Board sign-in is open again: the lockout and the hourly counters are cleared.');
-      case 'signout-all': {
-        if (!this.auth) return text('Board sign-in is not configured.');
-        const n = this.auth.signOutAll();
-        return text(`Signed out ${plural(n, 'board session')}.`);
-      }
     }
     if (!meta) return text(`!${p.name} works in a thread. ${MAIN_HINT}`);
     switch (p.name) {

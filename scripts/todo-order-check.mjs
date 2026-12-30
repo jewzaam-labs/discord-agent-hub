@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -14,12 +13,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state', quarantineRoot: dir + '/q' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 await hub.incoming({ threadId: 'main', text: '!new Todo thread', origin: 'web' });
@@ -32,7 +25,6 @@ const check = (name, ok) => {
   if (!ok) bad++;
 };
 const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 } });
-await ctx.addCookies([{ name: 'hub_session', value: tok, url: BASE + '/' }]);
 const page = await ctx.newPage();
 await page.goto(BASE + '/');
 await page.locator('.s', { hasText: 'Todo thread' }).first().click();

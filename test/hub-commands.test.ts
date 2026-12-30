@@ -5,7 +5,6 @@ import test from 'node:test';
 import { HELP } from '../src/service/commands.ts';
 import { DUMP_PROMPT } from '../src/service/hub.ts';
 import { normalizeState } from '../src/service/state.ts';
-import type { AuthPort } from '../src/service/types.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
@@ -554,25 +553,6 @@ test('!help returns the generated table; command parse errors come back as text'
   assert.match(txt(await say(h, id, '!cancel x')), /needs an id/);
   assert.match(txt(await say(h, id, '!peek abc')), /takes a message number/);
   assert.equal(h.runner.sent.length, 0);
-});
-
-test('!signin / !signout-all use the auth port; without one they say so', async (t) => {
-  const calls: string[] = [];
-  const auth: AuthPort = {
-    resolve: async () => {},
-    ownerRecover: () => void calls.push('recover'),
-    signOutAll: () => (calls.push('out'), 3),
-  };
-  const h = makeHub();
-  t.after(h.cleanup);
-  assert.match(txt(await say(h, 'main', '!signin')), /not configured/);
-  h.hub.setAuth(auth);
-  assert.match(txt(await say(h, 'main', '!signin')), /sign-in is open again/);
-  assert.equal(txt(await say(h, 'main', '!signoutall')), 'Signed out 3 board sessions.');
-  assert.deepEqual(calls, ['recover', 'out']);
-  const h2 = makeHub({ hub: { auth } });
-  t.after(h2.cleanup);
-  assert.match(txt(await say(h2, 'main', '!signout-all')), /Signed out 3/);
 });
 
 test('command text and results are recorded in the board chat', async (t) => {

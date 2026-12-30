@@ -33,7 +33,6 @@ test('NullChat numbers threads and never throws', async () => {
   assert.equal(await c.createThread('a'), 'dev-1');
   assert.equal(await c.createThread('b'), 'dev-2');
   await c.say('main', { text: 'x' });
-  await c.postRequest({ id: 'r' });
   c.typing();
 });
 

@@ -126,7 +126,7 @@ test('main: plain text gets the hint, thread-only commands say so, allowed comma
     const r = await h.hub.incoming({ threadId: 'main', text: c, origin: 'web' });
     assert.ok(r.kind === 'text' && /works in a thread/.test(r.text), c);
   }
-  for (const c of ['!help', '!sessions', '!prs', '!schedules', '!todo', '!signin']) {
+  for (const c of ['!help', '!sessions', '!prs', '!schedules', '!todo']) {
     const r = await h.hub.incoming({ threadId: 'main', text: c, origin: 'web' });
     assert.ok(!(r.kind === 'text' && /works in a thread/.test(r.text)), c);
   }

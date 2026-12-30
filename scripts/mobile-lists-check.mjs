@@ -7,7 +7,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,12 +21,7 @@ async function boot(root, port) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ml-'));
   fs.mkdirSync(dir + '/state/out', { recursive: true });
   fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-  const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
   const now = Date.now();
-  fs.writeFileSync(
-    dir + '/state/sessions.json',
-    JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-  );
   const svc = await startDev(['--config-dir', dir, '--port', String(port)]);
   const hub = svc.hub;
   const tid = hub.snapshot().sessions[0].id;
@@ -69,7 +63,7 @@ async function boot(root, port) {
     card('dismissed', 'dismissed', '', 15, 'build: bump the toolchain'),
   ];
   hub.prFeed = { cards: () => cards };
-  return { svc, hub, tok, port };
+  return { svc, hub, port };
 }
 
 const VIEWS = [
@@ -86,7 +80,6 @@ const phonePage = async (b, w, h) => {
     hasTouch: true,
     isMobile: true,
   });
-  await ctx.addCookies([{ name: 'hub_session', value: b.tok, url: `http://127.0.0.1:${b.port}/` }]);
   const page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${b.port}/`);
   await page.waitForSelector('.s');

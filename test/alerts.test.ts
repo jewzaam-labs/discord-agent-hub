@@ -367,7 +367,7 @@ function adapterRig(webhookId: string | null = 'WH') {
     },
     deps: { log: recordingLogger(logs) },
   });
-  a.attach(hub, {} as never);
+  a.attach(hub);
   return { handlers, logs, msg, rings: () => rings };
 }
 

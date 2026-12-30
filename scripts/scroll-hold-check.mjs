@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -15,12 +14,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state', quarantineRoot: dir + '/q' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
-const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 await hub.incoming({ threadId: 'main', text: '!new Long thread', origin: 'web' });
@@ -28,10 +21,7 @@ const id = hub.snapshot().sessions.find((s) => s.name === 'Long thread').id;
 for (let i = 0; i < 60; i++)
   hub.addChat({ threadId: id, role: 'assistant', text: 'filler message ' + i + '\nsecond line' });
 const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200)]);
-const post = (p, body) =>
-  fetch(BASE + p, { method: 'POST', headers: { cookie: 'hub_session=' + tok, origin: BASE }, body }).then(
-    (r) => r.status,
-  );
+const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { origin: BASE }, body }).then((r) => r.status);
 const q = (k, x = '') => `/api/voice/${k}?threadId=${encodeURIComponent(id)}&rid=scrollrec${x}`;
 
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
@@ -41,7 +31,6 @@ const check = (name, ok) => {
   if (!ok) bad++;
 };
 const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 } });
-await ctx.addCookies([{ name: 'hub_session', value: tok, url: BASE + '/' }]);
 const page = await ctx.newPage();
 await page.goto(BASE + '/');
 await page.locator('.s', { hasText: 'Long thread' }).first().click();

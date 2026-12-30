@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { startDev } from '../testkit/dev-main.ts';
 
@@ -15,12 +14,7 @@ const OUT = process.env.OUT ?? os.tmpdir();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
 const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', PORT]);
 const hub = svc.hub;
 const [A, B] = hub.snapshot().sessions.map((s) => s.id);
@@ -64,7 +58,6 @@ for (const [label, vp] of [
   ['phone', { width: 390, height: 800 }],
 ]) {
   const ctx = await browser.newContext({ viewport: vp });
-  await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
   const page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.waitForSelector('.gh');

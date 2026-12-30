@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
@@ -14,12 +13,7 @@ const { startDev } = await import(pathToFileURL(path.resolve('testkit/dev-main.t
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-'));
 fs.mkdirSync(dir + '/state/out', { recursive: true });
 fs.writeFileSync(dir + '/config.json', JSON.stringify({ stateDir: dir + '/state' }));
-const tok = 'devtoken-' + crypto.randomBytes(8).toString('hex');
 const now = Date.now();
-fs.writeFileSync(
-  dir + '/state/sessions.json',
-  JSON.stringify({ sessions: [{ h: crypto.createHash('sha256').update(tok).digest('hex'), c: now, l: now }] }),
-);
 const svc = await startDev(['--config-dir', dir, '--port', String(PORT)]);
 const N = 8;
 const mk = (i, state, extra = {}) => ({
@@ -50,7 +44,6 @@ let bad = 0;
 const fail = (m) => (bad++, console.log('FAIL', m));
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-await ctx.addCookies([{ name: 'hub_session', value: tok, url: `http://127.0.0.1:${PORT}/` }]);
 // the opened PR pages are github.com: stop them from loading
 await ctx.route('https://github.com/**', (r) => r.fulfill({ status: 200, body: 'x' }));
 const page = await ctx.newPage();
