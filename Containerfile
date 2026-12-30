@@ -1,16 +1,22 @@
 # Hub image: runs `node src/main.ts` (Node type stripping, no build step).
 # Built by .github/workflows/image.yml (context = repo root); the cluster pulls it by digest.
 # Needed at run time: config.json and secrets.env (still Discord today) in /config/discord-agent-hub, a TLS cert and key,
-# a state volume at /state. See docs/operations.md, "Container image".
+# a state volume at /state (also holds the whisper model cache, HF_HOME). See docs/operations.md, "Container image".
 
 # node 26 bookworm-slim, index digest checked 2026-12-29 (a Containerfile FROM line takes no trailing comment); matches .nvmrc and engines
 FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 LABEL org.opencontainers.image.source="https://github.com/jewzaam-labs/discord-agent-hub"
 
-# git: the review checkouts shell out to it. No gh, claude or whisper yet: the PR feed and voice transcripts stay off.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
-    && rm -rf /var/lib/apt/lists/*
+# git: the review checkouts shell out to it (and pip installs local-transcribe from git). ffmpeg + python3: voice transcripts.
+# No gh or claude yet: the PR feed stays off.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg python3 python3-venv     && rm -rf /var/lib/apt/lists/*
+
+# local-transcribe (the owner's transcriber; faster-whisper on CPU, no torch, no GPU) pinned to a release tag, in a venv on PATH.
+# scripts/transcribe.sh calls it. Debian's python is externally managed, hence the venv.
+ARG LOCAL_TRANSCRIBE_REF=v0.6.6
+RUN python3 -m venv /opt/venv     && /opt/venv/bin/pip install --no-cache-dir "git+https://github.com/jewzaam-labs/local-transcribe.git@${LOCAL_TRANSCRIBE_REF}"
+ENV PATH=/opt/venv/bin:$PATH
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -20,7 +26,7 @@ COPY src/ src/
 COPY scripts/ scripts/
 
 # The hub derives its config and state folders from these (src/config.ts: configDir, stateDirDefault) when run as non-root `node` (uid 1000).
-ENV XDG_CONFIG_HOME=/config XDG_STATE_HOME=/state
+ENV XDG_CONFIG_HOME=/config XDG_STATE_HOME=/state HF_HOME=/state/huggingface
 RUN mkdir -p /config /state && chown node:node /config /state
 VOLUME /state
 USER node
