@@ -292,6 +292,8 @@ export interface Incoming {
 export interface HubApi {
   /** POST /api/alert, a webhook message in the alerts channel or a Discord reconnect: rings the doorbell; the alerts are read from Prometheus. Returns false when alerts are not configured. */
   alertsDoorbell?(): boolean;
+  /** True when alerts are configured; side-effect free. */
+  alertsConfigured?(): boolean;
   /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
   hostProcs(): Promise<HostProcs>;
   setDiscordUp(up: boolean): void;

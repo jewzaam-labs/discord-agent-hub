@@ -533,6 +533,10 @@ export class Hub implements HubApi {
       });
   }
 
+  alertsConfigured(): boolean {
+    return !!this.alerts;
+  }
+
   /** The alert doorbell (HubApi); false (nothing done) when alerts are not configured. */
   alertsDoorbell(): boolean {
     this.alerts?.doorbell();
