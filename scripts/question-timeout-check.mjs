@@ -1,4 +1,4 @@
-// Question-timeout check: three throwaway dev hubs (fake runner, no Discord, fake data) with a short question timeout set through
+// Question-timeout check: three throwaway dev hubs (fake runner, fake data) with a short question timeout set through
 // HUB_QUESTION_TIMEOUT_SEC, headless Chrome. Screenshots: active with countdown, amber (last 5 minutes), expired on the board, and
 // an answer after expiry. Not part of make check. Usage:
 //   PW_DIR=<dir containing node_modules/playwright-core> node scripts/question-timeout-check.mjs [outDir]

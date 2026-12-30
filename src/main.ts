@@ -2,11 +2,7 @@
 import { checkClaudeAuth } from './service/auth-alert.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chatFilesDir, denyList, hubGzDir } from './discord/files.ts';
-import { configDir, loadConfig, loadSettings, loadToken } from './config.ts';
-import { DiscordAdapter } from './discord/adapter.ts';
-import type { DClient } from './discord/adapter.ts';
-import { createClient, detachBootLog } from './discord/client.ts';
+import { configDir, loadSettings } from './config.ts';
 import { loadSecret } from './drop/config.ts';
 import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
@@ -20,7 +16,7 @@ import { makeLogGate } from './util/log-dedupe.ts';
 import { createLogger, installCrashHandlers, nullLogger, takeLogFlag } from './util/logger.ts';
 import type { Logger } from './util/logger.ts';
 import type { RawPr } from './service/prs.ts';
-import type { ChatPort, RunnerPort } from './service/types.ts';
+import type { RunnerPort } from './service/types.ts';
 import { ensureOwnerOnlyDir, setStoreWarn } from './util/store.ts';
 import { createServer } from './web/server.ts';
 
@@ -100,11 +96,10 @@ export function makePrFeed(
   });
 }
 
-/** Ports a caller may inject instead of the real runner client and Discord adapter (used by testkit/dev-main.ts). */
+/** Ports a caller may inject instead of the real runner client (used by testkit/dev-main.ts). */
 export interface Ports {
   log?: Logger;
   runner?: RunnerPort;
-  chat?: ChatPort;
   version?: HubVersion; // tests and the dev testkit; default: read from this checkout's git
 }
 
@@ -130,51 +125,6 @@ export async function start(
   // Undo steps for what start() has built so far; run in reverse if a later step throws.
   const undo: Array<() => unknown> = [];
   try {
-    let chat: ChatPort;
-    let discord: { destroy(): unknown } | null = null;
-    let adapter: DiscordAdapter | null = null;
-    let bootClient: Awaited<ReturnType<typeof createClient>> | null = null;
-    let botName: string | undefined;
-    let guildId: string | undefined;
-    if (ports.chat) chat = ports.chat;
-    else {
-      const cfg = loadConfig(dir);
-      const client = await createClient(loadToken(dir), log.child('hub.discord'));
-      discord = client;
-      guildId = cfg.guildId;
-      botName = client.user?.displayName; // shortcut: ignores a per-server nickname; read the guild member if one is set
-      undo.push(() => client.destroy());
-      adapter = new DiscordAdapter({
-        client: client as unknown as DClient,
-        config: {
-          mainChannelId: cfg.mainChannelId,
-          userId: cfg.userId,
-          guildId: cfg.guildId,
-          fileRoots: [...settings.fileRoots, chatFilesDir(settings.stateDir)],
-          deny: denyList({
-            stateDir: settings.stateDir,
-            tokenFile: settings.runner.tokenFile,
-            secretFile: settings.drop?.secretFile,
-            configDir: dir,
-          }),
-          gzDir: hubGzDir(settings.stateDir),
-          quarantineRoot: settings.quarantineRoot,
-          transcribeCommand: settings.transcribeCommand,
-          ...(settings.alerts?.channelId
-            ? {
-                alerts: {
-                  channelId: settings.alerts.channelId,
-                  ...(settings.alerts.webhookId ? { webhookId: settings.alerts.webhookId } : {}),
-                },
-              }
-            : {}),
-        },
-        deps: { log: log.child('hub.discord') },
-      });
-      chat = adapter;
-      bootClient = client;
-    }
-
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
     const { githubUser, agentUser } = settings;
@@ -187,7 +137,6 @@ export async function start(
     const dropSecret = settings.drop ? loadSecret(settings.drop.secretFile) : undefined;
     const hub = new Hub({
       runner,
-      chat,
       settings,
       prFeed,
       authCheck: () => checkClaudeAuth(),
@@ -199,16 +148,10 @@ export async function start(
       dropSecret,
       configDir: dir,
       version: ports.version ?? readVersion(path.resolve(import.meta.dirname, '..')),
-      botName,
-      guildId,
     });
     hubRef = hub;
     undo.push(() => hub.stop());
     await hub.start();
-    if (adapter) {
-      adapter.attach(hub);
-      if (bootClient) detachBootLog(bootClient);
-    }
 
     const web = createServer({
       hub,
@@ -225,7 +168,7 @@ export async function start(
     const stop = (): Promise<void> =>
       (stopping ??= (async () => {
         const errs: unknown[] = [];
-        for (const step of [() => web.close(), () => hub.stop(), () => discord?.destroy()]) {
+        for (const step of [() => web.close(), () => hub.stop()]) {
           try {
             await step();
           } catch (e) {
@@ -254,8 +197,6 @@ export function dryRun(opts: Args, out: (line: string) => void = (l) => console.
   const settings = loadSettings(dir);
   const port = opts.port ?? settings.board.port;
   if (!opts.devInsecureLoopback && (!settings.board.tlsCert || !settings.board.tlsKey)) throw new Error(TLS_REQUIRED);
-  loadConfig(dir);
-  loadToken(dir);
   out(`[DRYRUN] Configuration in ${dir} is valid; would listen on ${settings.board.host}:${port}`);
 }
 

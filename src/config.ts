@@ -1,4 +1,4 @@
-// Hub configuration: non-secret IDs in config.json, the bot token in secrets.env, both in one per-user folder.
+// Hub configuration: config.json in one per-user folder. Keys from the removed Discord bot (applicationId, guildId, ...) are ignored.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,16 +7,6 @@ import { transcribeDefault } from './service/media.ts';
 import { DEFAULT_AUTO_REVIEW_OWNERS } from './service/prs.ts';
 import type { HubSettings } from './service/types.ts';
 import { parseJsonFile } from './util/store.ts';
-
-export interface HubConfig {
-  applicationId: string;
-  guildId: string;
-  mainChannelId: string;
-  userId: string;
-}
-
-const KEYS = ['applicationId', 'guildId', 'mainChannelId', 'userId'] as const;
-const SNOWFLAKE = /^\d{15,25}$/;
 
 /** %APPDATA%\discord-agent-hub on Windows; $XDG_CONFIG_HOME (or ~/.config)/discord-agent-hub elsewhere. */
 export function configDir(
@@ -35,44 +25,6 @@ const GH_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const GH_ACTOR = /^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/; // a user, or a GitHub App's bot login
 // Files written by Windows PowerShell 5.1 often start with a UTF-8 byte order mark.
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
-
-/** Parses config.json. IDs must be strings of digits (they exceed JavaScript's safe integer range). */
-export function parseConfig(text: string): HubConfig {
-  const raw = parseJsonFile(stripBom(text), 'config.json');
-  if (typeof raw !== 'object' || raw === null) throw new Error('config.json must be a JSON object');
-  const obj = raw as Record<string, unknown>;
-  const bad = KEYS.filter((k) => typeof obj[k] !== 'string' || !SNOWFLAKE.test(obj[k] as string));
-  if (bad.length) throw new Error(`config.json: missing or not a string of digits: ${bad.join(', ')}`);
-  return {
-    applicationId: obj.applicationId,
-    guildId: obj.guildId,
-    mainChannelId: obj.mainChannelId,
-    userId: obj.userId,
-  } as HubConfig;
-}
-
-/** Returns the DISCORD_BOT_TOKEN value from secrets.env text, or undefined. */
-export function parseToken(text: string): string | undefined {
-  const m = /^DISCORD_BOT_TOKEN=(.+)$/m.exec(stripBom(text));
-  const token = m?.[1]?.trim();
-  return token || undefined;
-}
-
-export function loadConfig(dir: string = configDir()): HubConfig {
-  return parseConfig(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
-}
-
-export function loadToken(dir: string = configDir()): string {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(dir, 'secrets.env'), 'utf8');
-  } catch {
-    throw new Error(`no secrets.env in ${dir} (run scripts/set-token)`);
-  }
-  const token = parseToken(text);
-  if (!token) throw new Error(`no DISCORD_BOT_TOKEN in ${path.join(dir, 'secrets.env')}`);
-  return token;
-}
 
 // ---------- settings (optional keys in the same config.json) ----------
 export type LoadedSettings = HubSettings & { quotaFile?: string };
@@ -182,17 +134,7 @@ export function loadSettings(
   const alertsSec = section(root, 'alerts');
   let alerts: HubSettings['alerts'];
   if (alertsSec) {
-    const channelId = optStr(alertsSec, 'channelId', 'alerts.channelId');
-    const webhookId = optStr(alertsSec, 'webhookId', 'alerts.webhookId');
-    for (const [k, v] of [
-      ['channelId', channelId],
-      ['webhookId', webhookId],
-    ] as const)
-      if (v !== undefined && !SNOWFLAKE.test(v))
-        throw new Error(`config.json: "alerts.${k}" must be a string of digits`);
     alerts = {
-      ...(channelId ? { channelId } : {}),
-      ...(webhookId ? { webhookId } : {}),
       threadName: optStr(alertsSec, 'threadName', 'alerts.threadName') ?? 'k3s alert triage',
       prometheusUrl: optUrl(alertsSec, 'prometheusUrl', 'alerts.prometheusUrl') ?? DEFAULT_PROMETHEUS_URL,
     };

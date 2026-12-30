@@ -61,7 +61,7 @@ const OVER: Quota = {
 test('idle prep: dump, /compact, then the resume text is kept, not sent; quiet board line only', async (t) => {
   const { h, id } = await idle();
   t.after(h.cleanup);
-  const said = h.chat.texts(id).length;
+  const said = h.chat.said.filter((s) => s.target === id && s.mention).length;
   await prep(h);
   assert.equal(sent(h), 2);
   assert.match(h.runner.sent[1]!.text, /TRIAGE first: list what is new since this thread's last dump at never/);
@@ -74,7 +74,7 @@ test('idle prep: dump, /compact, then the resume text is kept, not sent; quiet b
   assert.match(m['pendingHandoff'] as string, /^The compaction removed/);
   assert.equal(m['prepped'], true);
   assert.equal(typeof m['lastDumpAt'], 'number');
-  assert.equal(h.chat.texts(id).length, said, 'nothing posted to Discord');
+  assert.equal(h.chat.said.filter((s) => s.target === id && s.mention).length, said, 'nothing unread');
   const line = h.hub.snapshot().sessions.find((s) => s.id === id)!;
   assert.equal(line.prepped, true);
   const chat = (h.hub as unknown as { store: { chat(id: string): { text: string; quiet?: boolean }[] } }).store.chat(
@@ -208,7 +208,10 @@ test('idle prep: the 60 s timer starts it in the window and an unprepared thread
   assert.equal(sent(h), 2, 'dump sent by the timer');
   await finish(h, id, null, 'error');
   assert.equal(sent(h), 2);
-  assert.match(h.chat.texts(id).join('\n') + 'x', /^((?!abandoned)[^])*x$/, 'abandon is not posted to Discord');
+  assert.ok(
+    h.chat.said.some((s) => s.target === id && /abandoned/.test(s.text) && s.silent),
+    'abandon is a quiet line',
+  );
   for (let i = 0; i < 5; i++) {
     h.clock.advance(MIN);
     await h.settle();

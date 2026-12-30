@@ -7,6 +7,7 @@ import test from 'node:test';
 import { CHAT_RING, HubStore, loadAnnounced, normalizeState, stripIcons } from '../src/service/state.ts';
 import type { RunnerEvent } from '../src/service/types.ts';
 import { RunnerError } from '../src/service/types.ts';
+import { FILE_LIMIT } from '../src/service/hub.ts';
 import { FakeClock, FakeRunner, makeHub } from '../testkit/fake-runner.ts';
 
 const tmp = (t: { after(f: () => unknown): void }): string => {
@@ -500,19 +501,22 @@ test('normalizeState drops malformed schedule and to-do items with a warning', (
 });
 
 test('lastSeq moves past an event only after its handler finished', async (t) => {
-  const h = makeHub();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = makeHub({
+    settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },
+    hub: {
+      dropSecret: Buffer.from('k'.repeat(32)),
+      deps: { putToDrop: async () => (await gate, { path: 'x', size: 1, sha256: 'ab' }) },
+    },
+  });
   t.after(h.cleanup);
   await h.hub.start();
   const id = await h.thread('Slow');
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  const say = h.chat.say.bind(h.chat);
-  h.chat.say = async (...a: Parameters<typeof say>) => {
-    await gate;
-    return say(...a);
-  };
+  const big = path.join(h.settings.sourceRoot, 'big.log');
+  fs.writeFileSync(big, Buffer.alloc(FILE_LIMIT + 1));
   const seqBefore = h.runner.seq;
-  h.runner.emit({ type: 'assistant.text', key: id, text: 'done', final: true });
+  h.runner.emit({ type: 'assistant.text', key: id, text: `done\n[[file:${big}]]`, final: true });
   await new Promise((r) => setTimeout(r, 20));
   const saved = (): number | null => {
     return (h.hub as unknown as { store: { state: { lastSeq: number | null } } }).store.state.lastSeq;

@@ -1,5 +1,7 @@
 # discord-agent-hub: relation to the router, dependencies, and rebuilding the laptop
 
+> Update 2026-12-29: Discord is removed from the hub (owner decision). Mentions of the Discord bot below are historical.
+
 Date: 2026-12-12. Companion to `design.md`.
 
 ## 1. Does the hub consume the router, or is it separate?
@@ -20,14 +22,14 @@ Why two projects:
 Dependency direction (arrows = "calls"):
 
 ```
-browser board --> hub --> Discord (bot)
+browser board --> hub
                   hub --> GitHub (PRs, reviews, checks)
                   hub --> Pi drop (uploads, in/out folders)
                   hub --> session runtime --> Claude Code CLI --> Anthropic
                                           --> source repos, rules and hooks
 ```
 
-The hub never runs Claude itself; the runtime never talks to Discord.
+The hub never runs Claude itself.
 
 ## 2. What the current machine needs today
 
@@ -38,7 +40,7 @@ The inventory of the current laptop (accounts, remote access, tools, logins, rep
 What `discord-agent-hub` (and the runtime repository) should provide so a wiped laptop comes back with one script plus the manual logins:
 
 1. **One bootstrap script per machine role** (Windows and Linux): installs or checks the tool list, clones the repositories, restores the `~\.claude` configuration, installs dependencies, registers every service or scheduled task from files kept in git. Safe to run twice.
-2. **A secrets checklist, not secrets in git:** the script stops at each missing login (GitHub, Claude, Discord token, drop credential) and says which one; it never prints or stores them.
+2. **A secrets checklist, not secrets in git:** the script stops at each missing login (GitHub, Claude, drop credential) and says which one; it never prints or stores them.
 3. **One state directory** for the hub and one for the runtime, backed up to the Pi on a schedule, restored by the bootstrap. Contents: thread-to-session map, schedules, to-dos, PR pipeline state. Session transcripts belong in the runtime's state and are backed up the same way, so threads can resume after a rebuild.
 4. **Health check** that reports each dependency (GitHub reachable, drop mounted, runtime reachable, Claude login valid) and is shown on the board.
 5. **Pi side** (upload endpoint and drop shares) has its own setup, kept outside this repository; the hub's bootstrap only checks it is reachable.

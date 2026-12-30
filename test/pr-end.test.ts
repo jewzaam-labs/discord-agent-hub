@@ -104,7 +104,7 @@ test('!pr-owner silent persists across a state reload and silences the end notic
   const a = await h.thread('first');
   await final(a, `Opened ${URL5}`);
   const r = await h.hub.incoming({ threadId: a, text: `!pr-owner o/r#5 silent`, origin: 'web' });
-  assert.match(r.kind === 'text' ? r.text : '', /belongs to <#\d+>; merge and close notices: silent/);
+  assert.match(r.kind === 'text' ? r.text : '', /belongs to .* \(\d+\); merge and close notices: silent/);
   await h.hub.stop();
   const saved = JSON.parse(fs.readFileSync(path.join(h.settings.stateDir, 'hub.json'), 'utf8'));
   assert.deepEqual(normalizeState(saved).prEnd, { 'o/r#5': 'silent' });

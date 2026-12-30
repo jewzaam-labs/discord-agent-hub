@@ -203,7 +203,7 @@ data: ${JSON.stringify(e.prefs)}
     emit({ type: 'prefs', prefs: hub.prefs() });
   }
 
-  // Files on chat messages: only the allowlisted types (src/discord/files.ts EXT, plus the hub's .gz), never more than the upload cap, always sandboxed
+  // Files on chat messages: only the allowlisted types (src/util/files.ts EXT, plus the hub's .gz), never more than the upload cap, always sandboxed
   // (an SVG or HTML cannot run script). Images, text and pdf/mp4 open inline; csv and zip are downloads. ?dl=1 forces a download.
   const FILE_TYPES: Record<string, [string, boolean]> = {
     '.png': ['image/png', true],

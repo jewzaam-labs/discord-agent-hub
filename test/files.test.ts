@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { MAX_FILES, denyList, hubGzDir, validate } from '../src/discord/files.ts';
-import type { FileOptions } from '../src/discord/files.ts';
+import { MAX_FILES, denyList, hubGzDir, validate } from '../src/util/files.ts';
+import type { FileOptions } from '../src/util/files.ts';
 
 describe('files.validate', () => {
   let root: string;

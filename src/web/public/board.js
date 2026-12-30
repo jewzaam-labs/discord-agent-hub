@@ -1346,13 +1346,6 @@ function openMenu(id, x, y) {
     inp.select();
   };
   const items = [item('Rename', rename)];
-  if (state.discordGuildId) {
-    const a = h('a', 'btn', 'Open in Discord');
-    a.href = 'https://discord.com/channels/' + encodeURIComponent(state.discordGuildId) + '/' + encodeURIComponent(id);
-    a.target = '_blank';
-    a.rel = 'noopener';
-    items.push(on(a, 'click', closeMenu));
-  }
   items.push(item('Move to top', edge('top')), item('Move to bottom', edge('bottom')));
   // auto-pause when the quota is on pace to run out before it resets (the board's red bar); resumes by itself when it is back on pace
   let gate = s.quotaGate || 'always';
@@ -1583,9 +1576,9 @@ function renderTitle() {
         : 'Pause: messages are queued until you resume';
   ui.send.textContent = s && (s.paused || s.quotaHeld) ? '⏸ Queue' : 'Send';
   ui.typ.textContent = typing.has(sel) ? 'typing…' : '';
-  // like Discord's "is typing…": visible above the composer while a turn or background tasks run
+  // visible above the composer while a turn or background tasks run
   const parts = [];
-  if (s && s.state === 'running') parts.push((state.botName || 'claude') + ' is working');
+  if (s && s.state === 'running') parts.push('claude is working');
   const queued = 'messages are queued' + (s && s.held ? ' (' + s.held + ' held)' : '');
   if (s && s.quotaHeld)
     parts.push(
@@ -1986,7 +1979,7 @@ function renderPins() {
       const open = pinOpen(pinUi.exp, key, p === pinList[pinList.length - 1]);
       const it = h('div', 'pi pr');
       const ph = h('div', 'ph');
-      const who = p.role === 'assistant' ? (state && state.botName) || 'claude' : 'you';
+      const who = p.role === 'assistant' ? 'claude' : 'you';
       const time = hhmm(p.t);
       ph.append(h('span', 'gc', open ? '▾' : '▸'), h('b', '', who), h('span', '', time));
       if (!open) ph.append(h('span', 'pv', preview(p.text)));
@@ -2032,11 +2025,7 @@ function bodyEl(m) {
   if (m.role === 'question') return qCard(m);
   const user = m.role === 'user' || m.role === 'voice';
   const el = h('div', 'msg ' + (user ? 'u' : 'a'));
-  const who =
-    (user ? 'you' : (state && state.botName) || 'claude') +
-    ' · ' +
-    when(m) +
-    (m.origin === 'discord' ? ' · discord' : '');
+  const who = (user ? 'you' : 'claude') + ' · ' + when(m) + (m.origin === 'discord' ? ' · discord' : '');
   el.append(h('div', 'w', who));
   const body = h('div', 'body');
   if (m.role === 'voice') {
@@ -2378,7 +2367,7 @@ async function doSend() {
   if (!text) return;
   sending = true;
   ui.send.disabled = true;
-  // clear at once, not after the round trip: a slow reply (long text, Discord mirror, pause) must not leave the sent text in the box
+  // clear at once, not after the round trip: a slow reply (long text, pause) must not leave the sent text in the box
   const sent = list.filter((c) => c.kind === 'file' || c.kind === 'drop');
   const cur = chipsFor(tid);
   for (const c of sent) {
@@ -2889,7 +2878,7 @@ function newThread() {
   const inp = h('input');
   inp.type = 'text';
   inp.placeholder = 'Thread title';
-  inp.maxLength = 100; // Discord's limit for a thread name
+  inp.maxLength = 100;
   const go = async () => {
     const title = inp.value.trim();
     if (!title || !state) return;

@@ -1,5 +1,7 @@
 # discord-agent-hub and discord-agent-runner: before building, and migration
 
+> Update 2026-12-29: Discord is removed from the hub (owner decision). Mentions of the Discord bot below are historical.
+
 Date: 2026-12-12. Companion to `design.md` and `dependencies-and-rebuild.md`.
 
 Hard constraint (user, 2026-12-12): nothing that is running today is changed while the new system is built and tested. That covers the current router (code, state and its scheduled tasks), the live Discord bot and its token, the host-side tooling and scheduled tasks, and the Claude Code configuration. The new system is built beside it and replaces it only at an explicit cutover.

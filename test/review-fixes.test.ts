@@ -257,7 +257,7 @@ test('C1: a hub.json from a newer version is refused, kept and never rewritten',
   }
 });
 
-test('I0: a failing rules send posts nothing, repeats nothing, and notifies once on success', async (t) => {
+test('I0: a failing rules send records nothing, repeats nothing, and notes once on success', async (t) => {
   const h = await started(t);
   const id = await h.thread('live');
   await sayAs(h, id, 'go', 'web');
@@ -268,10 +268,10 @@ test('I0: a failing rules send posts nothing, repeats nothing, and notifies once
   h.runner.failNext('send', 500);
   await h.hub.checkRules(true);
   await h.hub.checkRules(true);
-  assert.equal(h.chat.said.length, said, 'no Discord note while delivery fails');
+  assert.equal(h.chat.said.length, said, 'no note while delivery fails');
   assert.ok(!h.hub.history(id).some((m) => m.role === 'inject'), 'no board entry while delivery fails');
   await h.hub.checkRules(true);
-  assert.equal(h.chat.said.slice(said).filter((s) => /rules changed/.test(s.text)).length, 1);
+  assert.equal(h.chat.said.slice(said).filter((s) => /Rules updated/.test(s.text)).length, 1);
   assert.equal(h.hub.history(id).filter((m) => m.role === 'inject').length, 1);
 });
 

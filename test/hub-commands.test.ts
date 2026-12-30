@@ -23,10 +23,13 @@ test('!new: title, folder under the source root, unknown folder stays in the tit
   const h = makeHub();
   t.after(h.cleanup);
   const r = await say(h, 'main', '!new Build the thing in proj-a');
-  assert.match(txt(r), /^<#101> is ready \(working folder .*proj-a\)\. Your first message there starts the session\.$/);
+  assert.match(
+    txt(r),
+    /^Build the thing \(101\) is ready \(working folder .*proj-a\)\. Your first message there starts the session\.$/,
+  );
   assert.deepEqual(h.chat.threads, [{ id: '101', title: 'Build the thing' }]);
   const r2 = await say(h, 'main', '!new Plan in nowhere');
-  assert.match(txt(r2), /<#102> is ready\. .*"nowhere" is not a folder under/);
+  assert.match(txt(r2), /\(102\) is ready\. .*"nowhere" is not a folder under/);
   assert.equal(h.chat.threads[1]!.title, 'Plan in nowhere');
   const r3 = await say(h, 'main', '!new Escape in ../..');
   assert.match(txt(r3), /is not a folder under/);
@@ -34,13 +37,8 @@ test('!new: title, folder under the source root, unknown folder stays in the tit
   assert.equal(h.runner.puts[0]!.body.cwd, path.join(h.settings.sourceRoot, 'proj-a'));
   assert.equal(h.hub.snapshot().sessions.find((s) => s.id === '101')!.folder, 'Build the thing');
   const clash = await say(h, 'main', '!new Build the thing');
-  assert.match(txt(clash), /<#104>/);
+  assert.match(txt(clash), /\(104\)/);
   assert.equal(h.hub.snapshot().sessions.find((s) => s.id === '104')!.folder, 'Build the thing - 104');
-  h.chat.failCreate = new Error('Missing Permissions');
-  assert.match(
-    txt(await say(h, 'main', '!new nope')),
-    /^!new failed: the thread could not be created \(Missing Permissions\)/,
-  );
 });
 
 test('board "+" creates a thread without a message in Main; the new thread is unread until opened', async (t) => {
@@ -49,16 +47,11 @@ test('board "+" creates a thread without a message in Main; the new thread is un
   const r = await h.hub.newThreadFromBoard('from the board');
   assert.equal(r.ok, true);
   assert.equal(r.threadId, '101'); // the board opens it right away
-  assert.match(r.text, /^<#101> is ready/);
+  assert.match(r.text, /^from the board \(101\) is ready/);
   assert.deepEqual(h.chat.threads, [{ id: '101', title: 'from the board' }]);
   assert.deepEqual(h.hub.history('main'), []);
-  assert.equal(h.chat.said.length, 0); // nothing posted to Discord either
   assert.deepEqual(h.hub.snapshot().unread, { '101': 1 });
   assert.equal(h.hub.history('101')[0]!.role, 'system');
-  h.chat.failCreate = new Error('Missing Permissions');
-  const bad = await h.hub.newThreadFromBoard('nope');
-  assert.equal(bad.ok, false);
-  assert.match(bad.text, /^!new failed/);
 });
 
 test('!new strips control characters and long titles, and works from inside a thread', async (t) => {
@@ -73,7 +66,7 @@ test('!rule opens a thread whose first message is the curator prompt', async (t)
   const h = makeHub();
   t.after(h.cleanup);
   const r = await say(h, 'main', '!rule never use emojis');
-  assert.match(txt(r), /<#101> is ready.*rules curator is working on it/);
+  assert.match(txt(r), /\(101\) is ready.*rules curator is working on it/);
   assert.equal(h.chat.threads[0]!.title, 'rule: never use emojis');
   assert.match(h.runner.sent[0]!.text, /You are the rules curator/);
   assert.match(h.runner.sent[0]!.text, /never use emojis/);
@@ -84,7 +77,7 @@ test('!rule says the curator did not start when its first message cannot be sent
   t.after(h.cleanup);
   h.runner.failNext('send', 500);
   const r = await say(h, 'main', '!rule never use emojis');
-  assert.match(txt(r), /<#101> was created, but the session could not be started/);
+  assert.match(txt(r), /\(101\) was created, but the session could not be started/);
   assert.doesNotMatch(txt(r), /curator is working/);
 });
 
@@ -111,7 +104,7 @@ test('!review: new thread with checkout, two messages, same URL reuses the threa
   });
   t.after(h.cleanup);
   const r = await say(h, 'main', '!review https://github.com/o/r/tree/b7 be strict');
-  assert.match(txt(r), /<#101> started \(checkout \/co\/b7, head aaaaaaa\)\. Findings are reported in the thread/);
+  assert.match(txt(r), /\(101\) started \(checkout \/co\/b7, head aaaaaaa\)\. Findings are reported in the thread/);
   assert.equal(h.chat.threads[0]!.title, 'review: o/r/tree/b7');
   assert.equal(h.runner.puts[0]!.body.cwd, '/co/b7');
   assert.equal(h.runner.sent.length, 2);
@@ -121,23 +114,20 @@ test('!review: new thread with checkout, two messages, same URL reuses the threa
   assert.equal(h.hub.snapshot().sessions[0]!.review, 'o/r/tree/b7');
 
   const again = await say(h, 'main', '!review https://github.com/o/r/tree/b7');
-  assert.match(txt(again), /<#101> is the review thread for o\/r\/tree\/b7; a new review run started there/);
+  assert.match(txt(again), /\(101\) is the review thread for o\/r\/tree\/b7; a new review run started there/);
   assert.equal(h.chat.threads.length, 1, 'no second thread');
   assert.equal(h.runner.sent.length, 4);
   assert.equal(h.runner.sent[2]!.text, '/jewzaam-reviews:review', 'slash command stays first');
   assert.equal(h.hub.snapshot().sessions.length, 1);
 
-  h.chat.failSay = Object.assign(new Error('Unknown Channel'), { code: 10003 });
-  const replaced = await say(h, 'main', '!review https://github.com/o/r/tree/b7');
-  assert.match(txt(replaced), /<#102> started/);
-  assert.equal(h.hub.snapshot().sessions.filter((s) => s.review).length, 1);
+  assert.ok(h.hub.history('101').some((m) => m.text === '🔁 New review run for o/r/tree/b7.'));
 
   assert.match(txt(await say(h, 'main', '!review not-a-url')), /^!review needs a GitHub/);
   const tree = await say(h, 'main', '!review https://github.com/o/r');
   assert.match(txt(tree), /Findings are reported in the thread/);
 });
 
-test('!review: failed checkout and failed thread creation are reported, nothing is left behind', async (t) => {
+test('!review: a failed checkout is reported, nothing is left behind', async (t) => {
   let ok = false;
   const h = makeHub({
     hub: {
@@ -151,34 +141,17 @@ test('!review: failed checkout and failed thread creation are reported, nothing 
     txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
     '!review failed: cannot clone o/r: not found',
   );
-  ok = true;
-  h.chat.failCreate = new Error('nope');
-  assert.match(txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')), /thread could not be created/);
   assert.equal(h.hub.snapshot().sessions.length, 0);
-  h.chat.failCreate = null;
+  ok = true;
   await say(h, 'main', '!review https://github.com/o/r/tree/b1');
   ok = false;
   assert.match(
     txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
-    /<#101> exists, but the checkout failed/,
+    /\(101\) exists, but the checkout failed/,
   );
   const lines = h.logs.filter((l) => l[0] === 'review checkout');
   assert.equal(lines.length, 2, 'both checkout failures are logged');
   assert.deepEqual(lines[0]!.slice(1), ['https://github.com/o/r/tree/b1', 'cannot clone o/r: not found']);
-});
-
-test('!review: a failed notice in the old thread is logged', async (t) => {
-  const h = makeHub({ hub: { deps: { checkout } } });
-  t.after(h.cleanup);
-  await say(h, 'main', '!review https://github.com/o/r/tree/b1');
-  h.chat.failSayAll = new Error('Missing Permissions');
-  assert.equal(
-    txt(await say(h, 'main', '!review https://github.com/o/r/tree/b1')),
-    '!review failed: Missing Permissions',
-  );
-  const l = h.logs.find((x) => x[0] === 'review say');
-  assert.equal(l?.[1], '101');
-  assert.match(String(l?.[2]), /Error: Missing Permissions\n\s+at /);
 });
 
 test('!sessions groups by state; empty list shows the hint', async (t) => {
@@ -193,9 +166,9 @@ test('!sessions groups by state; empty list shows the hint', async (t) => {
   h.runner.sessions.get(b)!.state = 'stopped';
   await h.hub.start();
   const s = txt(await say(h, 'main', '!sessions'));
-  assert.match(s, new RegExp(`\\*\\*running\\*\\* \\(1\\)\\n.*<#${a}>`));
-  assert.match(s, new RegExp(`\\*\\*idle\\*\\* \\(1\\)\\n.*<#${b}>`));
-  assert.match(s, new RegExp(`\\*\\*stopped\\*\\* \\(1\\)\\n.*<#${c}>`));
+  assert.match(s, new RegExp(`\\*\\*running\\*\\* \\(1\\)\\n.*\\(${a}\\)`));
+  assert.match(s, new RegExp(`\\*\\*idle\\*\\* \\(1\\)\\n.*\\(${b}\\)`));
+  assert.match(s, new RegExp(`\\*\\*stopped\\*\\* \\(1\\)\\n.*\\(${c}\\)`));
 });
 
 test('!prs reports cards grouped by state with links; not configured; stale note', async (t) => {
@@ -293,7 +266,7 @@ test('!model: puts the session with the new model; during a running turn it wait
   assert.match(txt(await say(h, id, '!model gpt')), /takes one of/);
 });
 
-test('!close: runner session removed, schedules and to-dos dropped, folder released, reply then archive', async (t) => {
+test('!close: runner session removed, schedules and to-dos dropped, folder released', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('closing');
@@ -303,8 +276,6 @@ test('!close: runner session removed, schedules and to-dos dropped, folder relea
   const r = await say(h, id, '!close');
   assert.deepEqual(r, { kind: 'none' });
   assert.deepEqual(h.runner.removed, [id]);
-  assert.deepEqual(h.chat.texts(id).at(-1), 'Session ended; archiving this thread.');
-  assert.deepEqual(h.chat.archived, [id]);
   const s = h.hub.snapshot();
   assert.equal(s.sessions.length, 0);
   assert.equal(s.schedules.length, 0);
@@ -329,7 +300,6 @@ test('reopen: a closed thread comes back with its history and resumes the same C
   );
   const r = await h.hub.reopen(id);
   assert.deepEqual(r, { ok: true, text: 'reopened' });
-  assert.deepEqual(h.chat.unarchived, [id]);
   assert.equal(h.hub.hasThread(id), true);
   assert.deepEqual(h.hub.snapshot().closed, []);
   assert.ok(
@@ -366,7 +336,6 @@ test('reopen: a message in a closed thread (Discord unarchives it) reopens it; a
   await say(h, id, '!close');
   await say(h, id, 'more');
   assert.equal(h.hub.hasThread(id), true);
-  assert.deepEqual(h.chat.unarchived, [id]);
   assert.equal(h.runner.sent.at(-1)!.text.endsWith('more'), true);
   const idle = await h.thread('never used');
   await say(h, idle, '!close');
@@ -375,18 +344,12 @@ test('reopen: a message in a closed thread (Discord unarchives it) reopens it; a
   assert.equal((await h.hub.reopen(idle)).ok, false);
 });
 
-test('reopen: an unarchive failure keeps it closed; a refused resume starts a fresh session', async (t) => {
+test('reopen: a refused resume starts a fresh session', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('x');
   await say(h, id, 'go');
   await say(h, id, '!close');
-  h.chat.failUnarchive = new Error('Missing Access');
-  const bad = await h.hub.reopen(id);
-  assert.equal(bad.ok, false);
-  assert.match(bad.text, /could not be unarchived/);
-  assert.equal(h.hub.hasThread(id), false);
-  h.chat.failUnarchive = null;
   assert.equal((await h.hub.reopen(id)).ok, true);
   h.runner.puts.length = 0;
   h.runner.failNext('putSession', 400);
@@ -397,7 +360,7 @@ test('reopen: an unarchive failure keeps it closed; a refused resume starts a fr
   assert.equal(h.runner.sent.at(-1)!.text.endsWith('again'), true);
 });
 
-test('!close survives a failing runner remove and a failing archive', async (t) => {
+test('!close survives a runner that no longer knows the session', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread();
@@ -414,7 +377,6 @@ test('!close keeps the thread when the runner remove fails', async (t) => {
   const r = await say(h, id, '!close');
   assert.match(txt(r), /Close failed/);
   assert.equal(h.hub.hasThread(id), true);
-  assert.deepEqual(h.chat.archived, []);
   assert.ok(h.logs.some((l) => l[0] === 'remove'));
 });
 
@@ -474,20 +436,6 @@ test('snapshot: paused and held follow !pause, held messages and !resume', async
   assert.deepEqual([row().paused, row().held], [true, 2]);
   await h.hub.incoming({ threadId: id, text: '!resume', origin: 'web' });
   assert.deepEqual([row().paused, row().held], [false, 0]);
-});
-
-test('paused title shows the pause icon in the status', async (t) => {
-  const h = makeHub();
-  t.after(h.cleanup);
-  await h.hub.start();
-  const id = await h.thread('Topic');
-  await say(h, id, 'go');
-  await h.settle();
-  const n = h.chat.statuses.length;
-  await say(h, id, '!pause');
-  await h.settle();
-  assert.equal(h.chat.statuses.length, n + 1);
-  assert.equal(h.chat.statuses.at(-1)!.name, '⏸ Topic');
 });
 
 test('!in / !at / !remind / !schedules / !cancel in a thread', async (t) => {
@@ -569,6 +517,7 @@ test('command text and results are recorded in the board chat', async (t) => {
       ['system', 'To-do #1 added.', undefined],
     ],
   );
+  await say(h, 'main', '!sessions');
   const main = h.hub.history('main');
   assert.equal(main[0]!.role, 'user');
   assert.ok(fs.existsSync(h.settings.stateDir));
@@ -625,15 +574,6 @@ test('!new in <folder>: a link inside the root that points outside is refused', 
   assert.match(txt(await say(h, 'main', '!new Sneak in link')), /is not a folder under/);
   await say(h, '101', 'go');
   assert.notEqual(h.runner.puts[0]?.body.cwd, outside);
-});
-
-test('the board labels assistant messages with the Discord bot name (default claude)', (t) => {
-  const a = makeHub();
-  t.after(a.cleanup);
-  assert.equal(a.hub.snapshot().botName, 'claude');
-  const b = makeHub({ hub: { botName: 'thelenorith-bot' } });
-  t.after(b.cleanup);
-  assert.equal(b.hub.snapshot().botName, 'thelenorith-bot');
 });
 
 const labelHub = (t: { after: (f: () => void) => void }, results: { code: number; stderr?: string }[]) => {
@@ -730,7 +670,7 @@ test('thread groups: persisted, members must be open threads in one group only, 
   );
 });
 
-test('rename: name cleaned, folder mapping and Discord thread follow; empty name refused', async (t) => {
+test('rename: name cleaned, folder mapping follows; empty name refused', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('old');
@@ -738,21 +678,11 @@ test('rename: name cleaned, folder mapping and Discord thread follow; empty name
   const s = h.hub.snapshot().sessions[0]!;
   assert.equal(s.name, 'new name');
   assert.equal(s.folder, 'new name');
-  assert.equal(h.chat.statuses.at(-1)!.name, 'new name');
   assert.equal((await h.hub.rename(id, 'x'.repeat(150))).ok, true);
   assert.equal(h.hub.snapshot().sessions[0]!.name.length, 100);
   assert.equal((await h.hub.rename(id, ' \n ')).ok, false);
   assert.equal((await h.hub.rename('nope', 'a')).ok, false);
   assert.equal(h.hub.snapshot().sessions[0]!.name.length, 100);
-});
-
-test('the board gets the Discord server id for thread links (null without one)', (t) => {
-  const a = makeHub();
-  t.after(a.cleanup);
-  assert.equal(a.hub.snapshot().discordGuildId, null);
-  const b = makeHub({ hub: { guildId: '555' } });
-  t.after(b.cleanup);
-  assert.equal(b.hub.snapshot().discordGuildId, '555');
 });
 
 test('the snapshot carries the last user message, truncated, for the board hover preview', async (t) => {

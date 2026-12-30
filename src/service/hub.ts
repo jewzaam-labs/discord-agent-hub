@@ -1,5 +1,5 @@
 // The state and command service: owns threads, schedules, to-dos and the board model; drives the runner and the chat port.
-// Everything else (Discord adapter, web server, main) is a client of this class. See docs/architecture/design.md sections 2, 6, 7, 8, 12, 13.
+// Everything else (web server, main) is a client of this class. See docs/architecture/design.md sections 2, 6, 7, 8, 12, 13.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,9 +20,10 @@ import {
   newAuthState,
   warnMessage,
 } from './auth-alert.ts';
-import { gzipFile, issueDropToken, putToDrop } from '../drop/client.ts';
-import { MAX_REQUEST_BYTES, chatFilesDir, denyList, hubGzDir, validate } from '../discord/files.ts';
+import { issueDropToken, putToDrop } from '../drop/client.ts';
+import { MAX_REQUEST_BYTES, chatFilesDir, denyList, hubGzDir, validate } from '../util/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
+import { randomThreadId } from '../util/ids.ts';
 import { plain } from '../util/plain.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
 import { nullLogger } from '../util/logger.ts';
@@ -58,7 +59,6 @@ import type {
   BoardState,
   Prefs,
   ChatMessage,
-  ChatPort,
   CommandResult,
   HubApi,
   HubEvent,
@@ -77,7 +77,7 @@ import type {
 /** `30 min` or, for the short test override, `7 s`. */
 const fmtSpan = (ms: number): string => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
-// The runner reports stopped for both an idle live process and no process; the board and Discord show them apart.
+// The runner reports stopped for both an idle live process and no process; the board shows them apart.
 const threadState = (s: RunnerSession | undefined): ThreadState =>
   !s ? 'stopped' : s.state === 'stopped' && s.live ? 'idle' : s.state;
 
@@ -97,7 +97,7 @@ function withImageSize<T extends { name: string; path: string; w?: number; h?: n
     return f; // unreadable now: the board falls back to anchoring the scroll
   }
 }
-export const DISCORD_FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (docs/architecture/design.md section 13)
+export const FILE_LIMIT = 20 * 1024 * 1024; // per attachment; larger files go to the drop (docs/architecture/design.md section 13)
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // composer files through the hub; larger ones use the drop directly
 export const DEFAULT_MODEL = 'sonnet';
 export const MAIN_HINT = 'Start a thread with !new <title> (or !new <title> in <folder>). !help lists the commands.';
@@ -228,7 +228,6 @@ const fileHint = (roots: string[]): string =>
 
 export interface HubOptions {
   runner: RunnerPort;
-  chat: ChatPort;
   settings: HubSettings;
   prFeed?: PrFeed | null;
   quota?: () => Quota | null;
@@ -237,9 +236,7 @@ export interface HubOptions {
   log?: Logger;
   dropSecret?: Buffer;
   configDir?: string; // the resolved config dir (its secrets.env is never attached)
-  botName?: string; // Discord's display name of the bot account (default 'claude')
   version?: HubVersion; // what this process runs; the board shows a reload chip when it changes under an open page
-  guildId?: string; // the Discord server: the board links threads with it
   deps?: {
     transcribe?: (file: string) => Promise<string>;
     ffmpeg?: string; // path of ffmpeg for the voice download (tests)
@@ -252,6 +249,7 @@ export interface HubOptions {
     stopWaitMs?: number; // bound on waiting for background jobs at shutdown (default 8000)
     dropHealth?: () => Promise<boolean>;
     reviewScriptsDir?: string; // where pack-findings.ps1 lives (the review delivery message points the session at it)
+    threadId?: () => string; // new thread ids (tests; default: randomThreadId)
   };
 }
 
@@ -317,11 +315,8 @@ const partName = (n: number): string => String(n).padStart(4, '0');
 
 export class Hub implements HubApi {
   private runner: RunnerPort;
-  private chat: ChatPort;
   private settings: HubSettings;
   private configDir: string | undefined;
-  private botName: string;
-  private guildId: string | null;
   private version: HubVersion | undefined;
   private prFeed: PrFeed | null;
   private quotaFn: () => Quota | null;
@@ -339,7 +334,6 @@ export class Hub implements HubApi {
   private mirror = new Map<string, RunnerSession>();
   private procs = new ProcSampler();
   private subs = new Set<(e: HubEvent) => void>();
-  private shown = new Map<string, string>();
   private chains = new Map<string, Promise<void>>();
   private bg = new Set<Promise<unknown>>();
   private limitHit = new Set<string>(); // threads whose turn a usage limit stopped: the limit notice covers the error that follows
@@ -353,7 +347,6 @@ export class Hub implements HubApi {
   private inflight = new Set<number>(); // event seqs whose handler has not finished
   private maxSeq = -1;
   private turnFiles = new Map<string, string[]>();
-  private ackPending = new Set<string>();
   // !compact sequence per thread (dump -> compact -> resume). shortcut: in memory only, a hub restart abandons it; upgrade if restarts mid-compact matter.
   private compacts = new Map<
     string,
@@ -397,11 +390,8 @@ export class Hub implements HubApi {
 
   constructor(o: HubOptions) {
     this.runner = o.runner;
-    this.chat = o.chat;
     this.settings = o.settings;
     this.configDir = o.configDir;
-    this.botName = o.botName || 'claude';
-    this.guildId = o.guildId ?? null;
     this.version = o.version;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
@@ -442,10 +432,7 @@ export class Hub implements HubApi {
       ready: () => this.runnerUp,
       onGiveUp: (it) => this.scheduleFailed(it),
       log: this.log,
-      onChange: (tid) => {
-        this.publish();
-        this.syncStatus(tid); // the ⏰ marker on the Discord title
-      },
+      onChange: () => this.publish(),
       save: (d) => {
         st.schedules = d;
         this.store.save();
@@ -482,13 +469,11 @@ export class Hub implements HubApi {
           },
           post: async (id, text) => {
             this.addChat({ threadId: id, role: 'inject', text, quiet: true });
-            await this.chat.say(id, { text, silent: true }); // a failure propagates: Alerts logs it with the names and retries
           },
           wake: async (id, text) => {
             const meta = this.live(id);
             if (!meta) throw new Error('alert triage thread is gone');
             this.addChat({ threadId: id, role: 'inject', text, quiet: true });
-            await this.chat.say(id, { text, silent: true });
             if (meta.paused || this.quotaHeld(meta)) {
               (meta.held ??= []).push({ t: this.clock.now(), text });
               this.store.save();
@@ -525,7 +510,7 @@ export class Hub implements HubApi {
   }
 
   /**
-   * hub-* directories (uploads, review checkouts, Discord attachments) directly under quarantineRoot: one untouched for
+   * hub-* directories (uploads, review checkouts, uploads) directly under quarantineRoot: one untouched for
    * UPLOAD_MAX_AGE_MS is removed; in a newer one (an upload folder in use) the entries older than that are removed. A directory
    * that is the working folder of an open thread (a review checkout) is never touched.
    */
@@ -751,9 +736,7 @@ export class Hub implements HubApi {
       }
       const body = text.slice(0, 8000);
       try {
-        if (forUser === true || unread === true)
-          await this.chat.say(threadId, { text: body, mention: forUser === true, silent: true });
-        else
+        if (forUser !== true && unread !== true)
           await this.toSession(meta!, `[automated, ${from.trim().slice(0, 60)}] ${body}`, {
             raw: true,
             typing: true,
@@ -795,7 +778,6 @@ export class Hub implements HubApi {
     if (this.todos.openAgent(threadId) >= AGENT_TODO_MAX_OPEN)
       return refuse(`this thread already has ${AGENT_TODO_MAX_OPEN} open agent to-dos; finish or drop one first`);
     const note = `[agent] todo: ${t}`;
-    await this.chat.say(threadId, { text: note, mention: true });
     this.todos.addAgent(threadId, t);
     this.addChat({ threadId, role: 'system', text: note, quiet: true }); // the owner's to-do list is the unread signal
   }
@@ -883,7 +865,7 @@ export class Hub implements HubApi {
   }
 
   // {op:'thread-msg', from, to, text, hop, spokesperson} from scripts/thread-send.mjs. Every refusal is told to the sender's SESSION (the
-  // sender must react); nothing is shown on the board or in Discord. A delivery error throws (the file stays for the next poll).
+  // sender must react); nothing is shown on the board. A delivery error throws (the file stays for the next poll).
   private async threadMsg(j: Record<string, unknown>): Promise<void> {
     const { from, to, text, hop, spokesperson } = j;
     const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
@@ -917,11 +899,10 @@ export class Hub implements HubApi {
     const n = hop as number;
     const pair = [from, to].sort().join('>');
     if ((this.store.state.threadPairs?.[pair] ?? 0) >= THREAD_MSG_MAX_MESSAGES) {
-      // never stop silently: the owner sees it in the spokesperson's thread (unread, board and Discord), the sender's session is told too
+      // never stop silently: the owner sees it in the spokesperson's thread (unread), the sender's session is told too
       const [spk, other] = spokesperson === to ? [target, sender] : [sender, target];
       const note = `Thread conversation with ${other.name} stopped at the ${THREAD_MSG_MAX_MESSAGES}-message limit (likely not converging). Last message from ${sender.name} was not delivered.`;
       this.addChat({ threadId: spk.id, role: 'system', text: note });
-      await this.safe('thread-msg limit', () => this.chat.say(spk.id, { text: note, mention: true }));
       return tell(
         `not delivered: this conversation reached its limit of ${THREAD_MSG_MAX_MESSAGES} messages; the owner was told. Do not retry`,
       );
@@ -933,7 +914,7 @@ export class Hub implements HubApi {
     const role =
       spokesperson === to
         ? 'You are the spokesperson: when the exchange concludes, post ONE outcome summary to the owner (not one per message).'
-        : `"${sender.name}" (${from}) is the spokesperson; you do not report to the owner. End every turn that a thread message triggered with exactly [[quiet]] as your whole reply (it posts nothing to Discord).`;
+        : `"${sender.name}" (${from}) is the spokesperson; you do not report to the owner. End every turn that a thread message triggered with exactly [[quiet]] as your whole reply.`;
     const msg =
       `[thread message from "${sender.name}" (${from}), hop ${n}, spokesperson ${spokesperson === to ? 'you' : `"${speaker.name}" (${spokesperson})`}] ${body}
 
@@ -1068,7 +1049,6 @@ export class Hub implements HubApi {
     if (!list) return;
     this.mirror = new Map(list.map((s) => [s.key, s]));
     for (const id of this.mirror.keys()) this.watchQuestion(id); // re-arm (or expire at once) what the runner still holds open
-    for (const id of Object.keys(this.store.state.threads)) this.syncStatus(id);
     this.publish();
   }
 
@@ -1134,7 +1114,6 @@ export class Hub implements HubApi {
         this.mirror.set(e.key, e.session);
         this.alerts?.sessionChanged(e.key);
         this.watchQuestion(e.key);
-        this.syncStatus(e.key);
         this.publish();
         return;
       }
@@ -1191,7 +1170,7 @@ export class Hub implements HubApi {
         return;
       }
       case 'file.refused':
-        await this.notify(id, `(file not sent: ${safeText(e.reason, 200)})`, false);
+        this.notify(id, `(file not sent: ${safeText(e.reason, 200)})`);
         return;
       case 'question.asked': {
         const s = this.mirror.get(id);
@@ -1203,9 +1182,7 @@ export class Hub implements HubApi {
           text: e.question.questions[0]?.question ?? 'Question',
           question,
         });
-        this.syncStatus(id);
         this.publish();
-        await this.safe('ask', () => this.chat.ask(id, question));
         return;
       }
       case 'question.cleared': {
@@ -1213,9 +1190,7 @@ export class Hub implements HubApi {
         this.markQuestion(id, e.requestId, { closed: true });
         const s = this.mirror.get(id);
         if (s?.question?.requestId === e.requestId) this.mirror.set(id, { ...s, question: null });
-        this.syncStatus(id);
         this.publish();
-        await this.safe('cancelAsk', () => this.chat.cancelAsk(id));
         return;
       }
       case 'turn.finished':
@@ -1225,13 +1200,12 @@ export class Hub implements HubApi {
         const limited = this.limitHit.delete(id);
         this.setTyping(id, false);
         this.turnFiles.delete(id);
-        this.ackPending.delete(id);
         this.peerTurn.delete(id);
         meta.lastTurnEndedAt = this.clock.now();
         if (this.dumping.delete(id) && e.result === 'success') meta.lastDumpAt = meta.lastTurnEndedAt; // shortcut: a turn queued before the dump may end first
         this.store.save();
         if (e.result === 'error' && !limited && !this.compacts.get(id)?.prep)
-          await this.notify(id, '⚠ The turn ended with an error. Send a message to try again.', true);
+          this.notify(id, '⚠ The turn ended with an error. Send a message to try again.');
         if (this.compacts.has(id)) await this.compactStep(meta, e.result);
         else if (e.result === 'success') await this.autoCompact(meta, e.contextPercent);
         return;
@@ -1264,24 +1238,17 @@ export class Hub implements HubApi {
         if (key !== this.limitNotice.key || now - this.limitNotice.at > LIMIT_NOTICE_MS) {
           const when = Number.isNaN(at) ? 'unknown' : fmtDue(at);
           const more = Number.isNaN(at) ? 'No automatic continue is scheduled.' : 'Threads continue automatically.';
-          const prev = this.limitNotice;
-          this.limitNotice = { key, at: now }; // claimed before the await: a concurrent thread's event must not post a second one
-          try {
-            await this.chat.say('main', { text: `⚠ usage limit reached, resets ${when}. ${more}`, mention: true });
-          } catch (err) {
-            this.limitNotice = prev; // a failed say is retried by the next thread's event
-            this.log.warn(`limit notice not sent: ${full(err)}`);
-          }
+          this.limitNotice = { key, at: now };
+          this.addChat({ threadId: 'main', role: 'system', text: `⚠ usage limit reached, resets ${when}. ${more}` });
         }
         this.addChat({ threadId: id, role: 'system', text, quiet: true });
-        await this.safe('say', () => this.chat.say(id, { text, silent: true }));
         return;
       }
       case 'session.error':
         if (isAuthError(e.code)) this.authSignal({ reactive: true });
         this.setTyping(id, false);
         this.compacts.delete(id);
-        await this.notify(id, `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})`, true);
+        this.notify(id, `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})`);
         return;
       default:
         return;
@@ -1297,7 +1264,7 @@ export class Hub implements HubApi {
       this.authDelay = AUTH_CHECK_FAST_MS;
       this.log.warn(`login check failed: ${(e as Error).message}`); // fixed text from checkClaudeAuth, never output of the command
       if (++this.checkFails === CHECK_FAIL_LIMIT)
-        await this.safe('say', () => this.chat.say('main', { text: CHECK_FAILING_MESSAGE }));
+        this.addChat({ threadId: 'main', role: 'system', text: CHECK_FAILING_MESSAGE, quiet: true });
       return;
     }
     this.checkFails = 0;
@@ -1308,7 +1275,7 @@ export class Hub implements HubApi {
     if (level === null || st.loginExpiresAt === null) return;
     this.store.state.loginWarned = { expiresAt: st.loginExpiresAt, level };
     this.store.save();
-    await this.safe('say', () => this.chat.say('main', { text: warnMessage(st.loginExpiresAt!), mention: true }));
+    this.addChat({ threadId: 'main', role: 'system', text: warnMessage(st.loginExpiresAt!) });
   }
 
   /** Feeds the auth-expiry detector and posts its message to the main thread. */
@@ -1316,41 +1283,19 @@ export class Hub implements HubApi {
     Object.assign(this.loginState, p);
     const a = authStep(this.loginState, this.clock.now());
     if (a)
-      this.track(
-        this.safe('say', () =>
-          this.chat.say('main', { text: authMessage(a, this.loginState), mention: a !== 'recover' }),
-        ),
-      );
+      this.addChat({
+        threadId: 'main',
+        role: 'system',
+        text: authMessage(a, this.loginState),
+        ...(a === 'recover' ? { quiet: true } : {}),
+      });
   }
 
-  private async notify(threadId: string, t: string, mention: boolean): Promise<void> {
+  private notify(threadId: string, t: string): void {
     this.addChat({ threadId, role: 'system', text: t });
-    await this.safe('say', () => this.chat.say(threadId, { text: t, mention }));
-  }
-
-  private syncStatus(id: string): void {
-    const m = this.live(id);
-    if (!m) return;
-    const s = this.mirror.get(id);
-    const asking = s?.question != null;
-    const scheduled = this.schedules.open(id).some((i) => !i.origin); // agent and limit items are hidden from the owner
-    const name = (m.paused ? '⏸ ' : '') + m.name;
-    const k = `${asking}|${scheduled}|${name}`;
-    if (this.shown.get(id) === k) return;
-    this.track(
-      this.safe('status', async () => {
-        await this.chat.setThreadStatus(id, { name, asking, scheduled });
-        this.shown.set(id, k); // only after success, so a failure retries on the next sync
-      }),
-    );
   }
 
   private setTyping(id: string, on: boolean): void {
-    try {
-      this.chat.typing(id, on);
-    } catch (e) {
-      this.logOnce('typing', full(e));
-    }
     this.emit({ type: 'typing', threadId: id, on });
   }
 
@@ -1383,34 +1328,27 @@ export class Hub implements HubApi {
     const { text: body, requested } = extractFiles(raw);
     this.recordPrOrigin(meta, raw);
     const v = validate([...new Set([...requested, ...extra])], this.fileOpts());
-    const attach: { path: string; name: string; size: number }[] = [];
     const chatFiles: NonNullable<ChatMessage['files']> = [];
     const lines = v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`);
     const tmpDirs: string[] = [];
     let total = 0;
     for (const f of v.ok) {
-      if (f.size <= DISCORD_FILE_LIMIT) {
+      if (f.size <= FILE_LIMIT) {
         if (total + f.size > MAX_REQUEST_BYTES) {
           lines.push(`(not attached: ${f.name}: the message already holds 25 MiB of files)`); // not a big file: no drop, no gzip
           continue;
         }
         total += f.size;
         const s = this.snapshotFile(id, f);
-        attach.push(s); // Discord and the board get the same bytes: the hub's copy
         chatFiles.push({ name: f.name, path: s.path, size: s.size });
         continue;
       }
-      const b = await this.bigFile(meta, f, total, tmpDirs);
+      const b = await this.bigFile(meta, f, tmpDirs);
       lines.push(b.line);
-      if (b.attach) {
-        total += b.attach.size;
-        attach.push(b.attach);
-      }
       if (b.chat) chatFiles.push(b.chat);
     }
-    const quiet = this.ackPending.has(id) && /^\s*Rules updated/i.test(body); // the one-line acknowledgement of a rules notice does not need a ping
-    const silent = this.autoReply(id); // the latest input was automatic: shown and posted, but unread-free and without a ping
-    const out = [body, ...lines].filter(Boolean).join('\n') || (attach.length ? '📎' : '(empty reply)');
+    const silent = this.autoReply(id); // the latest input was automatic: unread-free
+    const out = [body, ...lines].filter(Boolean).join('\n') || (chatFiles.length ? '📎' : '(empty reply)');
     this.addChat({
       threadId: id,
       role: 'assistant',
@@ -1418,29 +1356,11 @@ export class Hub implements HubApi {
       ...(chatFiles.length ? { files: chatFiles } : {}),
       ...(silent ? { quiet: true } : {}),
     });
-    const say = (m: { text: string; files?: string[] }): Promise<void> =>
-      this.chat.say(id, { ...m, mention: !quiet, ...(silent ? { silent } : {}) });
-    try {
-      try {
-        await say({ text: out, files: attach.map((f) => f.path) });
-      } catch (e) {
-        if (!attach.length) throw e;
-        this.log.warn('attach failed', { detail: full(e) }); // the upload was refused: still deliver the text
-        await say({
-          text: `${out}
-(files could not be uploaded)`,
-        });
-      }
-    } catch (e) {
-      this.log.error('say final', { id, detail: full(e) }); // the board has the reply: no retry
-    } finally {
-      for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
-    }
+    for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
   }
 
-  // A file above Discord's limit: the drop first, then a gzip copy that fits, else a note.
   // The board shows a message's file long after the session may have overwritten or deleted the original: copy it once, now.
-  // One folder per file keeps its name (Discord and the download use it). A failed copy keeps the original path (the message is never lost).
+  // One folder per file keeps its name (the download uses it). A failed copy keeps the original path (the message is never lost).
   private snapshotFile(
     threadId: string,
     f: { path: string; name: string; size: number },
@@ -1453,7 +1373,7 @@ export class Hub implements HubApi {
       const dest = path.join(dir, f.name);
       fs.copyFileSync(f.path, dest);
       const size = fs.statSync(dest).size;
-      if (size === 0 || size > DISCORD_FILE_LIMIT) {
+      if (size === 0 || size > FILE_LIMIT) {
         fs.rmSync(dir, { recursive: true, force: true });
         throw new Error('size changed');
       }
@@ -1467,23 +1387,20 @@ export class Hub implements HubApi {
   private async bigFile(
     meta: ThreadMeta,
     f: { path: string; name: string; size: number },
-    total: number,
     tmpDirs: string[],
   ): Promise<{
     line: string;
-    attach?: { path: string; name: string; size: number };
     chat?: NonNullable<ChatMessage['files']>[number];
   }> {
     // Earlier awaits (other uploads) separate this from postFinal's check: check again and copy the bytes in the same
-    // synchronous step, then read only the hub-owned copy (no check/use race, as in the Discord adapter).
+    // synchronous step, then read only the hub-owned copy (no check/use race).
     let snap: string;
-    let dir: string;
     try {
       const again = validate([f.path], this.fileOpts()).ok[0];
       if (!again) return { line: `(not attached: ${f.name}: it changed after the check)` };
-      const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the adapter can attach the copy
+      const base = hubGzDir(this.settings.stateDir); // an allowed file root, so the validated copy is the one the drop reads
       ensureOwnerOnlyDir(base);
-      dir = fs.mkdtempSync(path.join(base, 'g-'));
+      const dir = fs.mkdtempSync(path.join(base, 'g-'));
       tmpDirs.push(dir);
       snap = path.join(dir, f.name);
       fs.copyFileSync(again.path, snap);
@@ -1510,19 +1427,6 @@ export class Hub implements HubApi {
         this.log.error('drop put failed', { detail: full(e) });
       }
     }
-    try {
-      const dest = path.join(dir, `${f.name}.gz`);
-      await gzipFile(snap, dest);
-      const size = fs.statSync(dest).size;
-      if (size <= DISCORD_FILE_LIMIT && total + size <= MAX_REQUEST_BYTES)
-        return {
-          line: `(${f.name} is over 20 MiB: attached compressed)`,
-          attach: { path: dest, name: `${f.name}.gz`, size },
-          chat: { name: `${f.name}.gz`, path: dest, size },
-        };
-    } catch (e) {
-      this.log.error('gzip failed', { detail: full(e) });
-    }
     return { line: `(not attached: ${f.name}: file too large and no drop reachable)` };
   }
 
@@ -1530,7 +1434,7 @@ export class Hub implements HubApi {
   private async relayPrs(meta: ThreadMeta, text: string): Promise<void> {
     const urls = this.recordPrOrigin(meta, text);
     if (!urls.length) return;
-    await this.notify(meta.id, ['PRs from the compact sequence:', ...urls.map((u) => `- ${u}`)].join('\n'), false);
+    this.notify(meta.id, ['PRs from the compact sequence:', ...urls.map((u) => `- ${u}`)].join('\n'));
   }
 
   /** Owns the PR-ownership rule (review guard, key, first thread wins); returns the URLs newly recorded. */
@@ -1598,7 +1502,7 @@ export class Hub implements HubApi {
     if (result !== 'success') {
       this.compacts.delete(id);
       if (c.prep) this.quietLine(id, 'Idle prep abandoned: the turn did not finish.');
-      else await this.notify(id, 'Compaction abandoned: the turn did not finish.', false);
+      else this.notify(id, 'Compaction abandoned: the turn did not finish.');
       return;
     }
     try {
@@ -1638,18 +1542,18 @@ export class Hub implements HubApi {
           : c.path
             ? `Handoff note: ${c.path}`
             : 'No handoff note was written (the dump reply had no HANDOFF line).';
-        await this.notify(id, `${c.auto ? `Auto-compacted at ${c.pct}% context. ` : 'Compacted. '}${note}`, !c.auto);
+        this.notify(id, `${c.auto ? `Auto-compacted at ${c.pct}% context. ` : 'Compacted. '}${note}`);
       }
     } catch (e) {
       this.compacts.delete(id);
       const why = `abandoned: ${safeText(e instanceof Error ? e.message : String(e), 120)}`;
       if (c.prep) this.quietLine(id, `Idle prep ${why}`);
-      else await this.notify(id, `Compaction ${why}`, false);
+      else this.notify(id, `Compaction ${why}`);
     }
   }
 
   private quietLine(threadId: string, text: string): void {
-    this.addChat({ threadId, role: 'system', text, quiet: true }); // board only: not unread, not Discord, not the session
+    this.addChat({ threadId, role: 'system', text, quiet: true }); // board only: not unread, not the session
   }
 
   // Idle prep: the prompt cache of a session lives about an hour after its last turn, and a turn after that re-writes the whole context. A big,
@@ -1701,11 +1605,7 @@ export class Hub implements HubApi {
     try {
       await this.startCompact(meta, '', true, Math.round(p));
     } catch (e) {
-      await this.notify(
-        meta.id,
-        `Auto-compact failed: ${safeText(e instanceof Error ? e.message : String(e), 120)}`,
-        false,
-      );
+      this.notify(meta.id, `Auto-compact failed: ${safeText(e instanceof Error ? e.message : String(e), 120)}`);
     }
   }
 
@@ -1773,10 +1673,8 @@ export class Hub implements HubApi {
         .filter((m) => m.closed && m.sessionId)
         .map((m) => ({ id: m.id, name: m.name, closedAt: m.closedAt ?? 0 })),
       health: { runner: this.runnerUp, drop: this.settings.drop ? !!this.dropUp : null },
-      botName: this.botName,
       order: this.order(),
       groups: this.groups(),
-      discordGuildId: this.guildId,
       interThread: this.interThreadOn(),
       idlePrep: this.store.state.idlePrep !== false,
       ...(this.version ? { version: this.version } : {}),
@@ -1844,7 +1742,6 @@ export class Hub implements HubApi {
     this.store.state.folders = this.folders.toJSON();
     this.store.save();
     this.publish();
-    this.syncStatus(threadId); // the Discord thread follows (the adapter may defer: Discord limits renames)
     return { ok: true, text: 'renamed' };
   }
 
@@ -2036,12 +1933,6 @@ export class Hub implements HubApi {
   async reopen(threadId: string): Promise<{ ok: boolean; text: string }> {
     const m = this.store.state.threads[threadId];
     if (!m?.closed || !m.sessionId) return { ok: false, text: 'This thread cannot be reopened.' };
-    try {
-      await this.chat.unarchiveThread(threadId);
-    } catch (e) {
-      this.log.error('unarchive', { id: threadId, detail: full(e) });
-      return { ok: false, text: `Reopen failed: the thread could not be unarchived (${short(e).slice(0, 100)}).` };
-    }
     m.closed = false;
     delete m.closedAt;
     m.folder = this.folders.assign(threadId, m.name);
@@ -2122,7 +2013,7 @@ export class Hub implements HubApi {
     const f = msg.files?.[n];
     if (!f) return { error: `the message has no file number ${n}` };
     // The stored path is re-checked, never trusted: a file the agent sent must still be inside the attachable roots and off the
-    // deny list (the same check as the Discord send); a file the owner uploaded must still be inside the hub's upload folders.
+    // deny list (the same check as the send); a file the owner uploaded must still be inside the hub's upload folders.
     let real: string;
     try {
       real = fs.realpathSync(f.path);
@@ -2229,6 +2120,21 @@ export class Hub implements HubApi {
         e instanceof RunnerError ? `⚠ the session service answered ${e.status}` : '⚠ internal error, see the hub log',
       );
     }
+  }
+
+  /** A new thread id, unique among all thread records (closed ones included). */
+  private newThreadId(): string {
+    const gen = this.deps.threadId ?? randomThreadId;
+    for (;;) {
+      const id = gen();
+      if (!this.store.state.threads[id]) return id;
+    }
+  }
+
+  /** How a thread is named in command replies: its name and id. */
+  private ref(id: string): string {
+    const m = this.store.state.threads[id];
+    return m ? `${m.name} (${id})` : id;
   }
 
   private register(id: string, name: string, o: { cwd?: string; review?: string } = {}): ThreadMeta | null {
@@ -2353,7 +2259,6 @@ export class Hub implements HubApi {
     this.mirror.set(meta.id, s);
     this.needPut.delete(meta.id);
     if (!had) meta.rulesHash = this.curRules().hash; // the fresh system prompt carries today's rules
-    this.syncStatus(meta.id);
     this.publish();
   }
 
@@ -2383,7 +2288,7 @@ export class Hub implements HubApi {
         handoff = true;
       }
     }
-    let afterSend: (() => Promise<void>) | undefined;
+    let afterSend: (() => void) | undefined;
     if (!o.raw) {
       const snap = this.curRules();
       if (meta.rulesHash !== snap.hash) {
@@ -2391,14 +2296,12 @@ export class Hub implements HubApi {
         newHash = snap.hash;
         if (ch) {
           out = rules.bundle(ch, { ack: false }) + out;
-          const note = '📜 Global rules changed while this session was stopped (sent with your message).';
-          afterSend = async () => {
+          afterSend = () => {
             this.addChat({
               threadId: meta.id,
               role: 'inject',
               text: `Rules updated: ${ch.length > 300 ? ch.slice(0, 300) + '…' : ch}`,
             });
-            await this.safe('rules note', () => this.chat.say(meta.id, { text: note }));
           };
         }
       }
@@ -2413,7 +2316,7 @@ export class Hub implements HubApi {
       }
       if (newHash) meta.rulesHash = newHash;
       if (newHash || handoff) this.store.save();
-      await afterSend?.();
+      afterSend?.();
       // a /compact the owner typed (or the session ran) gets the same resume message, with no dump or handoff
       if (!o.raw && /^\s*\/compact\b/.test(t) && !this.compacts.has(meta.id))
         this.compacts.set(meta.id, { stage: 'compact', focus: '', path: '', auto: false, pct: 0, native: true });
@@ -2465,13 +2368,7 @@ export class Hub implements HubApi {
           meta.rulesHash = snap.hash;
           continue;
         }
-        this.ackPending.add(meta.id); // before the send: the session's acknowledgement may arrive at once
-        try {
-          await this.runner.send(meta.id, rules.bundle(ch, { ack: true }));
-        } catch (e) {
-          this.ackPending.delete(meta.id);
-          throw e; // nothing is posted until delivery succeeds, so a failing send does not repeat the notice every tick
-        }
+        await this.runner.send(meta.id, rules.bundle(ch, { ack: true })); // nothing is posted until delivery succeeds, so a failing send does not repeat the notice every tick
         meta.rulesHash = snap.hash;
         this.setOrigin(meta, 'auto', threadState(this.mirror.get(meta.id)) === 'running');
         this.addChat({
@@ -2479,9 +2376,6 @@ export class Hub implements HubApi {
           role: 'inject',
           text: `Rules updated: ${ch.length > 300 ? ch.slice(0, 300) + '…' : ch}`,
         });
-        await this.safe('rules note', () =>
-          this.chat.say(meta.id, { text: '📜 Global rules changed (sent to the session).', silent: true }),
-        );
       } catch (e) {
         this.logOnce('rules delivery', full(e), meta.id);
       }
@@ -2647,16 +2541,9 @@ export class Hub implements HubApi {
         .replace(/[\x00-\x1f]/g, '')
         .slice(0, 100)
         .trim() || 'new session';
-    let id: string;
-    try {
-      id = await this.chat.createThread(title);
-    } catch (e) {
-      this.log.error('new thread', { detail: full(e) });
-      return `!new failed: the thread could not be created (${short(e).slice(0, 100)}).`;
-    }
-    const m = this.register(id, title, cwd ? { cwd } : {});
-    if (!m) return '!new failed: the chat service returned an unusable thread id.';
-    // board only (not posted to Discord): makes the new thread unread until it is opened
+    const id = this.newThreadId();
+    const m = this.register(id, title, cwd ? { cwd } : {})!;
+    // makes the new thread unread until it is opened
     this.addChat({
       threadId: id,
       role: 'system',
@@ -2667,10 +2554,10 @@ export class Hub implements HubApi {
         await this.toSession(m, startText, { typing: true });
       } catch (e) {
         this.log.error('rule start', { detail: full(e) });
-        return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
+        return `${this.ref(id)} was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
       }
     }
-    return `<#${id}> is ready${cwd ? ` (working folder ${cwd})` : ''}. Your first message there starts the session.${note}`;
+    return `${this.ref(id)} is ready${cwd ? ` (working folder ${cwd})` : ''}. Your first message there starts the session.${note}`;
   }
 
   private reviewScriptsDir(): string {
@@ -2705,65 +2592,46 @@ export class Hub implements HubApi {
     const checkout = this.deps.checkout ?? review.checkout;
     const old = Object.values(this.store.state.threads).find((t) => t.review === key && !t.closed);
     if (old) {
-      let gone = false;
+      this.addChat({ threadId: old.id, role: 'system', text: `🔁 New review run for ${key}.`, quiet: true });
+      const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
+      if (!co.ok) {
+        this.log.warn('review checkout', { id: r.url, detail: co.error });
+        return `${this.ref(old.id)} exists, but the checkout failed: ${co.error}`;
+      }
+      const prev = old.cwd;
+      const hadPut = this.needPut.has(old.id);
+      old.cwd = co.path;
+      this.needPut.add(old.id);
+      this.store.save();
       try {
-        await this.chat.say(old.id, { text: `🔁 New review run for ${key}.` });
+        await this.startRun(old, r);
       } catch (e) {
-        if (!goneError(e)) {
-          this.log.error('review say', { id: old.id, detail: full(e) });
-          return `!review failed: ${short(e)}`;
-        }
-        gone = true;
-      }
-      if (!gone) {
-        const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
-        if (!co.ok) {
-          this.log.warn('review checkout', { id: r.url, detail: co.error });
-          return `<#${old.id}> exists, but the checkout failed: ${co.error}`;
-        }
-        const prev = old.cwd;
-        const hadPut = this.needPut.has(old.id);
-        old.cwd = co.path;
-        this.needPut.add(old.id);
+        this.log.error('review rerun', { detail: full(e) });
+        old.cwd = prev; // the new run never started: the thread keeps its previous checkout
+        // a put may have landed on the new cwd: when the cwd changed, the runner must be re-pointed at prev
+        if (prev !== co.path) this.needPut.add(old.id);
+        else if (!hadPut) this.needPut.delete(old.id);
         this.store.save();
-        try {
-          await this.startRun(old, r);
-        } catch (e) {
-          this.log.error('review rerun', { detail: full(e) });
-          old.cwd = prev; // the new run never started: the thread keeps its previous checkout
-          // a put may have landed on the new cwd: when the cwd changed, the runner must be re-pointed at prev
-          if (prev !== co.path) this.needPut.add(old.id);
-          else if (!hadPut) this.needPut.delete(old.id);
-          this.store.save();
-          if (prev !== co.path) this.rmReviewCheckout(co.path);
-          return `<#${old.id}> exists, but the new review run could not be started (${short(e).slice(0, 100)}). The earlier checkout is kept; try !review again.`;
-        }
-        if (prev !== co.path) this.rmReviewCheckout(prev);
-        return `<#${old.id}> is the review thread for ${key}; a new review run started there (head ${co.sha.slice(0, 7)}). Earlier findings zips stay in the thread. To verify fixes or ask questions, type in the thread.`;
+        if (prev !== co.path) this.rmReviewCheckout(co.path);
+        return `${this.ref(old.id)} exists, but the new review run could not be started (${short(e).slice(0, 100)}). The earlier checkout is kept; try !review again.`;
       }
-      this.forget(old);
+      if (prev !== co.path) this.rmReviewCheckout(prev);
+      return `${this.ref(old.id)} is the review thread for ${key}; a new review run started there (head ${co.sha.slice(0, 7)}). Earlier findings zips stay in the thread. To verify fixes or ask questions, type in the thread.`;
     }
     const co = await checkout(r.url, { quarantineRoot: this.settings.quarantineRoot });
     if (!co.ok) {
       this.log.warn('review checkout', { id: r.url, detail: co.error });
       return `!review failed: ${co.error}`;
     }
-    let id: string;
-    try {
-      id = await this.chat.createThread(review.threadTitle(r));
-    } catch (e) {
-      this.log.error('review thread', { detail: full(e) });
-      return `!review failed: the thread could not be created (${short(e).slice(0, 100)}).`;
-    }
-    const m = this.register(id, review.threadTitle(r), { cwd: co.path, review: key });
-    if (!m) return '!review failed: the chat service returned an unusable thread id.';
+    const id = this.newThreadId();
+    const m = this.register(id, review.threadTitle(r), { cwd: co.path, review: key })!;
     try {
       await this.startRun(m, r);
     } catch (e) {
       this.log.error('review start', { detail: full(e) });
-      return `<#${id}> was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
+      return `${this.ref(id)} was created, but the session could not be started (${short(e).slice(0, 100)}). Type in the thread to retry.`;
     }
-    return `<#${id}> started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). Findings are reported in the thread when the review ends. Ask in the thread to verify fixes later.`;
+    return `${this.ref(id)} started (checkout ${co.path}, head ${co.sha.slice(0, 7)}). Findings are reported in the thread when the review ends. Ask in the thread to verify fixes later.`;
   }
 
   // Ends a thread's bookkeeping (not the chat thread): used by !close and when a thread turns out to be deleted.
@@ -2778,9 +2646,7 @@ export class Hub implements HubApi {
     this.folders.release(meta.id);
     this.store.state.folders = this.folders.toJSON();
     this.mirror.delete(meta.id);
-    this.shown.delete(meta.id);
     this.turnFiles.delete(meta.id);
-    this.ackPending.delete(meta.id);
     this.needPut.delete(meta.id);
     if (!keepHistory) {
       this.store.dropChat(meta.id);
@@ -2811,9 +2677,6 @@ export class Hub implements HubApi {
     this.forget(meta, !!sessionId);
     if (sessionId) meta.sessionId = sessionId;
     this.store.save();
-    const t = 'Session ended; archiving this thread.';
-    await this.safe('say', () => this.chat.say(id, { text: t })); // reply first: an archived thread takes no bot message
-    await this.safe('archive', () => this.chat.archiveThread(id));
     return NONE;
   }
 
@@ -2888,7 +2751,7 @@ export class Hub implements HubApi {
     const held = meta.held ?? [];
     const n = held.length;
     if (n) {
-      // Take the batch before the await: a second !resume (Discord and board at once) then finds nothing to send twice.
+      // Take the batch before the await: a second !resume (two clients at once) then finds nothing to send twice.
       meta.held = [];
       try {
         const busy = threadState(this.mirror.get(meta.id)) === 'running';
@@ -2908,7 +2771,6 @@ export class Hub implements HubApi {
     const left = (meta.held ?? []).length;
     if (!left) meta.paused = false;
     this.store.save();
-    this.syncStatus(meta.id);
     this.publish();
     if (left)
       return `▶ Sent ${plural(n, 'message')}; ${plural(left, 'message')} arrived meanwhile, still paused (!resume again).`;
@@ -2929,7 +2791,6 @@ export class Hub implements HubApi {
         meta.paused = true;
         meta.held = [];
         this.store.save();
-        this.syncStatus(meta.id);
         this.publish();
         return `⏸ Paused. Messages are held until !resume.${this.mirror.get(meta.id)?.state === 'running' ? ' The current turn will finish.' : ''}`;
       case 'resume': {
@@ -3016,7 +2877,7 @@ export class Hub implements HubApi {
       const t = m.lastUserMessageAt ?? 0;
       groups[g]!.push({
         t,
-        line: `\`${(m.model || '?').padEnd(6)} ${(t ? fmtAgo(now - t) : 'never').padStart(3)}\` <#${m.id}>${s?.background ? ` (+${s.background} bg)` : ''}`,
+        line: `\`${(m.model || '?').padEnd(6)} ${(t ? fmtAgo(now - t) : 'never').padStart(3)}\` ${m.name} (${m.id})${s?.background ? ` (+${s.background} bg)` : ''}`,
       });
     }
     const out: string[] = [];
@@ -3063,7 +2924,7 @@ export class Hub implements HubApi {
     this.store.save();
     this.publish();
     const name = (id: string | undefined) =>
-      !id || id === 'main' ? 'the hub (main)' : this.live(id) ? `<#${id}>` : `a closed thread (${id})`;
+      !id || id === 'main' ? 'the hub (main)' : this.live(id) ? this.ref(id) : `a closed thread (${id})`;
     return `${key} now belongs to ${name(to)}${was && was !== to ? ` (was ${name(was)})` : ''}${end ? `; merge and close notices: ${end}` : ''}.`;
   }
 
@@ -3081,7 +2942,7 @@ export class Hub implements HubApi {
     const out: string[] = [];
     let len = 0;
     let more = 0;
-    // Discord cuts a message at 2000 characters: stop under it and say how many are left
+    // keep the reply short: stop under 2000 characters and say how many are left
     const LIMIT = 1700;
     for (const st of Object.keys(titles) as PrCard['state'][]) {
       const g = cards.filter((c) => c.state === st);
@@ -3117,7 +2978,6 @@ export class Hub implements HubApi {
     const tag = late ? ' (late)' : '';
     try {
       if (it.kind === 'remind') {
-        await this.chat.say(tid, { text: `⏰${tag} ${it.text}`, mention: true });
         this.addChat({ threadId: tid, role: 'system', text: `⏰${tag} ${it.text}` });
         this.addAlarm(tid, it);
         return;
@@ -3135,13 +2995,11 @@ export class Hub implements HubApi {
         } else await this.toSession(meta!, msg, { raw: true, typing: true, auto: true });
         const n = `[agent schedule] ⏰ #${it.id}${tag} (${it.origin === 'limit' ? 'limit continue' : 'thread-scheduled'}${meta!.paused || this.quotaHeld(meta!) ? ', held' : ''}): ${it.text}`;
         this.addChat({ threadId: tid, role: 'inject', text: n, quiet: true });
-        await this.safe('schedule note', () => this.chat.say(tid, { text: n, silent: true }));
         return;
       }
       await this.toSession(meta!, it.text, { typing: true, auto: true }); // a failure retries with nothing posted yet
       const note = `⏰ #${it.id}${tag}: ${it.text}`;
       this.addChat({ threadId: tid, role: 'inject', text: note, quiet: true });
-      await this.safe('schedule note', () => this.chat.say(tid, { text: note, silent: true })); // context for the user; the session got the bare text
     } catch (e) {
       if (!(e instanceof RunnerError) && goneError(e)) return 'drop'; // a runner 404 is not a deleted thread: retry
       this.log.error('scheduled delivery failed', { id: it.id, detail: full(e) });
@@ -3150,12 +3008,11 @@ export class Hub implements HubApi {
   }
 
   private async scheduleFailed(it: ScheduleItem): Promise<void> {
-    await this.safe('schedule notice', () =>
-      this.chat.say(it.threadId, {
-        text: `⚠ could not deliver scheduled #${it.id} (${safeText(it.text, 100)})`,
-        mention: true,
-      }),
-    );
+    this.addChat({
+      threadId: it.threadId,
+      role: 'system',
+      text: `⚠ could not deliver scheduled #${it.id} (${safeText(it.text, 100)})`,
+    });
   }
 
   // ---------- PR feed ----------
@@ -3193,7 +3050,7 @@ fix critical and important findings. If the PR is not a draft: gh pr ready --und
       );
   }
 
-  /** The reason (external status text) goes to the owner's Discord post only, sanitised and quoted; the session gets hub text alone. */
+  /** The reason (external status text) goes to the owner's notice only, sanitised and quoted; the session gets hub text alone. */
   private async reviewNotices(
     field: 'findingsNotified' | 'errorNotified',
     list: { key: string; url: string; sha: string; mine: boolean; why?: string; review?: string }[],
@@ -3216,12 +3073,6 @@ fix critical and important findings. If the PR is not a draft: gh pr ready --und
       const text = reason ? `${base} Reason: \`${reason}\`` : base;
       const owner = this.live(st.prOrigin[f.key] ?? '');
       const target = owner ? owner.id : 'main';
-      try {
-        await this.chat.say(target, { text, mention: true, ...(owner ? { silent: true } : {}) }); // Main (no owning thread) keeps the ping
-      } catch (e) {
-        this.logOnce('findings notice', full(e), f.key);
-        continue; // not recorded: the next poll retries
-      }
       this.addChat({ threadId: target, role: 'system', text, ...(owner ? { quiet: true } : {}) });
       record([f]);
       if (owner && f.mine)
@@ -3261,12 +3112,6 @@ fix critical and important findings. If the PR is not a draft: gh pr ready --und
       const owner = this.live(st.prOrigin[n.pr] ?? '');
       if (n.user) {
         const target = owner ? owner.id : 'main';
-        try {
-          await this.chat.say(target, { text: n.user, mention: true, ...(owner ? { silent: true } : {}) });
-        } catch (e) {
-          this.logOnce('health notice', full(e), n.key);
-          continue;
-        }
         this.addChat({ threadId: target, role: 'system', text: n.user, ...(owner ? { quiet: true } : {}) });
       } else if (!owner) continue; // nobody to tell yet
       if (owner) {
@@ -3474,10 +3319,8 @@ fix critical and important findings. If the PR is not a draft: gh pr ready --und
     if (!q || this.questionCard(threadId, requestId)?.closed) return;
     this.markQuestion(threadId, requestId, { closed: true, expired: true });
     if (s?.question?.requestId === requestId) this.mirror.set(threadId, { ...s, question: null });
-    this.syncStatus(threadId);
     this.publish();
-    await this.safe('cancelAsk', () => this.chat.cancelAsk(threadId));
-    await this.notify(threadId, `(question expired: no answer in ${fmtSpan(this.questionMs())})`, false);
+    this.notify(threadId, `(question expired: no answer in ${fmtSpan(this.questionMs())})`);
     await this.releaseSession(threadId, q);
   }
 
