@@ -1,21 +1,18 @@
 # discord-agent-hub: relation to the router, dependencies, and rebuilding the laptop
 
-> Update 2026-12-29: Discord is removed from the hub (owner decision). Mentions of the Discord bot below are historical.
-
 Date: 2026-12-12. Companion to `design.md`.
 
 ## 1. Does the hub consume the router, or is it separate?
 
-Separate, with a clean split of responsibilities. Today the current router does two jobs in one process: it is the Discord bot (the single gateway connection, commands, threads, polls, voice) and it is the session runtime (one Claude Code process per thread, detached hosts, idle exit, at most 3 live). The future design (section 7 of the architecture doc) separates them:
+Separate, with a clean split of responsibilities. Today the current router does two jobs in one process: it is the chat bot (the single gateway connection, commands, threads, polls, voice) and it is the session runtime (one Claude Code process per thread, detached hosts, idle exit, at most 3 live). The future design (section 7 of the architecture doc) separates them:
 
-| Component       | Repository                                                                                                  | Owns                                                                                                                                                               | Runs where                                                                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Hub             | `jewzaam-labs/discord-agent-hub`                                                                            | State and command service, browser board, Discord adapter (the bot's one gateway connection), PR/review feed, schedules and to-dos, the large-file upload endpoint | Anywhere reachable on the home network (laptop now; the Pi or hosted later)     |
-| Session runtime | `jewzaam-labs/discord-agent-runner` (name decided 2026-12-12; source is today's router reduced to this job) | Starting, stopping and talking to Claude Code processes; streaming their events; nothing about Discord                                                             | Must run on the machine where Claude Code and the source tree live (the laptop) |
+| Component       | Repository                                                                                                  | Owns                                                                                                           | Runs where                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Hub             | `jewzaam-labs/discord-agent-hub`                                                                            | State and command service, browser board, PR/review feed, schedules and to-dos, the large-file upload endpoint | Anywhere reachable on the home network (laptop now; the Pi or hosted later)     |
+| Session runtime | `jewzaam-labs/discord-agent-runner` (name decided 2026-12-12; source is today's router reduced to this job) | Starting, stopping and talking to Claude Code processes; streaming their events; nothing about chat            | Must run on the machine where Claude Code and the source tree live (the laptop) |
 
 Why two projects:
 
-- The Discord bot may hold only one gateway connection in this setup (the router's notes record that a second connection, from the Discord plugin, caused trouble), so exactly one component may be the Discord adapter. That is the hub.
 - The runtime is tied to the laptop (Claude Code, credentials, source folders, hooks); the hub is not, and may move to the Pi or to hosting later. Keeping them apart makes that move possible.
 - The runtime has a narrow API (start, stop, send message, answer question, interrupt, event stream), so it can be tested and replaced on its own.
 

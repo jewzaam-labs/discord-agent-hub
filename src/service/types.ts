@@ -94,7 +94,7 @@ export interface RunnerPort {
 
 // ---------- board model (what the service publishes to the browser) ----------
 export interface BoardSession {
-  id: string; // hub-generated thread id (= runner key); old threads keep their Discord snowflake id
+  id: string; // hub-generated thread id (= runner key); old threads keep their numeric id
   name: string; // thread name without status icons
   state: ThreadState;
   asking: boolean; // an AskUserQuestion is open
@@ -229,7 +229,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system' | 'inject' | 'voice' | 'question';
   text: string;
   t: number; // ms epoch
-  origin?: 'web'; // old stored messages may carry 'discord': they load and render
+  origin?: 'web'; // older stored messages may carry another origin string: they load and render
   quiet?: boolean; // shown in the history but never counted as unread (quota setting replies and notes)
   pending?: boolean; // voice bubble waiting for its transcript
   rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download

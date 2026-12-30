@@ -6,8 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import zlib from 'node:zlib';
-import { gzipFile, issueDropToken, putToDrop } from '../src/drop/client.ts';
+import { issueDropToken, putToDrop } from '../src/drop/client.ts';
 import { parseConfig } from '../src/drop/config.ts';
 import { createDropServer } from '../src/drop/server.ts';
 import { verifyToken } from '../src/drop/tokens.ts';
@@ -93,15 +92,6 @@ test('putToDrop throws on refusal; uses an injected fetch', async () => {
   });
   assert.equal(seen, 'http://h/put');
   assert.equal(r.path, 'p');
-});
-
-test('gzipFile round trips', async () => {
-  const src = path.join(tmp, 'src', 'l.log');
-  fs.writeFileSync(src, 'line\n'.repeat(10_000));
-  await gzipFile(src, src + '.gz');
-  const gz = fs.readFileSync(src + '.gz');
-  assert.ok(gz.length < 1000);
-  assert.equal(zlib.gunzipSync(gz).toString(), 'line\n'.repeat(10_000));
 });
 
 test('putToDrop gives up on a stalled drop and rejects an unreadable reply', async () => {

@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $src = 'C:\Users\thele\source'
 $node = 'C:\Program Files\nodejs\node.exe'
-# Hub-hosted sessions must not fire the old system's Stop-hook pings to its Discord channel: ORCH_WORKER exempts them (hooks read it).
+# ORCH_WORKER exempts hub-hosted sessions from the old system's Stop-hook pings (hooks read it).
 $env:ORCH_WORKER = '1'
 $log = Join-Path $env:LOCALAPPDATA 'discord-agent-hub\hub.log'
 

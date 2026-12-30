@@ -127,7 +127,7 @@ test('parseArgs: logging and dry-run flags', () => {
   assert.throws(() => parseArgs(['--log-file']), /needs a value/);
 });
 
-test('--dryrun validates the configuration (the old Discord keys are ignored, no secrets.env needed) and creates nothing', () => {
+test('--dryrun validates the configuration (the old bot keys are ignored, no secrets.env needed) and creates nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-dry-'));
   try {
     const ids = {
@@ -147,11 +147,11 @@ test('--dryrun validates the configuration (the old Discord keys are ignored, no
   }
 });
 
-// The old Discord keys in config.json are ignored; secrets.env is never read.
+// The old bot keys in config.json are ignored; secrets.env is never read.
 for (const [label, extra] of [
-  ['no Discord keys', {}],
+  ['no old keys', {}],
   [
-    'the old Discord keys',
+    'the old bot keys',
     {
       applicationId: '100000000000000001',
       guildId: '100000000000000002',
