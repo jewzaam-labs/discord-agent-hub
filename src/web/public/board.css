@@ -592,6 +592,9 @@ button:disabled {
   line-height: 1.25;
   color: #c9ced8;
   overflow: hidden;
+  /* overflow:hidden clips descenders (g p y) at the line box; the padding keeps them, the negative margin keeps the row height */
+  padding-bottom: 2px;
+  margin-bottom: -2px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
