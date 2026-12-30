@@ -90,7 +90,7 @@ test('health: runner reachability after start, drop flag from its probe', async 
   assert.equal(h.hub.snapshot().health.runner, true);
 });
 
-test('health transitions are logged once per edge: runner, drop, discord', async (t) => {
+test('health transitions are logged once per edge: runner, drop', async (t) => {
   let dropUp = true;
   const h = makeHub({
     settings: { drop: { url: 'http://127.0.0.1:9', secretFile: 'x' } },

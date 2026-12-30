@@ -2,7 +2,7 @@
 
 ## Install
 
-Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Config lives in `%APPDATA%\discord-agent-hub\config.json`. Keys of the removed Discord bot (`applicationId`, `guildId`, `mainChannelId`, `userId`, `alerts.channelId`, `alerts.webhookId`) are ignored if present, and `secrets.env` is never read.
+Node 26 (`.nvmrc`). `make install` (`npm ci --ignore-scripts`). Config lives in `%APPDATA%\discord-agent-hub\config.json`. Keys of the removed chat bot (`applicationId`, `guildId`, `mainChannelId`, `userId`, `alerts.channelId`, `alerts.webhookId`) are ignored if present, and `secrets.env` is never read.
 
 ## Configuration
 
@@ -480,4 +480,4 @@ Not read by `classifyPr`: author, title, pushedAt for any rule except the check 
 
 ## Fired alarms
 
-A fired owner reminder (`!remind`, board reminders; not session wake-ups from `!in`/`!at`) is recorded in the thread and kept as an alarm in `prefs.alarms` of `hub.json` until the owner clears it on the board (`POST /api/alarm/clear`). A reminder, like every schedule item, fires only while the session service (runner) is up; A board message carries origin `web`; chat history written earlier with origin `discord` still loads and shows as before. See docs/ui-standards.md, Fired alarms.
+A fired owner reminder (a board reminder; not a session wake-up from `schedule.mjs`) is recorded in the thread and kept as an alarm in `prefs.alarms` of `hub.json` until the owner clears it on the board (`POST /api/alarm/clear`). A reminder, like every schedule item, fires only while the session service (runner) is up. A board message carries origin `web`; chat history written earlier with another origin value still loads and shows as before. See docs/ui-standards.md, Fired alarms.

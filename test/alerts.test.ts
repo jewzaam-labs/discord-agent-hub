@@ -51,7 +51,7 @@ function rig(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alerts-')), t0 = 1_000
     create: async (name) => (log.push(`create:${name}`), live.add(`T${++n}`), `T${n}`),
     post: async (id, text) => void log.push(`post:${id}:${text}`),
     wake: async (id, text) => {
-      if (state.wakeFails) throw new Error('discord down');
+      if (state.wakeFails) throw new Error('wake down');
       log.push(`wake:${id}:${text}`);
     },
   };
@@ -297,7 +297,7 @@ test('a failed wake is logged once and dropped: no requeue, no retry', async () 
   assert.equal(e.length, 1);
   assert.equal(e[0]![1], 1);
   assert.deepEqual(e[0]![2], ['new critical Z/ns1']);
-  assert.match(String(e[0]![3]), /discord down/);
+  assert.match(String(e[0]![3]), /wake down/);
   r.state.wakeFails = false;
   await r.set(prom('Z'));
   await r.advance(COALESCE_MS * 5);

@@ -238,7 +238,7 @@ test('questions: the card keeps the answers given on the board, and reads closed
   assert.equal(await h.hub.answer(id, 'r1', { 'Which?': 'A, other text' }), true);
   const qm = h.hub.history(id).find((m) => m.role === 'question')!;
   assert.deepEqual([qm.answers, qm.closed], [{ 'Which?': 'A, other text' }, true]);
-  // a question withdrawn or answered in Discord: closed, no answers to show
+  // a question withdrawn or answered elsewhere: closed, no answers to show
   h.runner.emit({ type: 'question.asked', key: id, question: { ...Q, requestId: 'r2' } });
   await h.settle();
   h.runner.emit({ type: 'question.cleared', key: id, requestId: 'r2', answered: true });

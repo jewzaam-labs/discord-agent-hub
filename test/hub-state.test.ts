@@ -77,7 +77,7 @@ test('HubStore: debounced save writes owner-only state once; flush and stop writ
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'hub.json')).mode & 0o077, 0);
 });
 
-test('HubStore: an old chat entry with origin discord still loads unchanged', (t) => {
+test('HubStore: an old chat entry with an old origin value still loads unchanged', (t) => {
   const dir = tmp(t);
   fs.mkdirSync(path.join(dir, 'chat'));
   fs.writeFileSync(

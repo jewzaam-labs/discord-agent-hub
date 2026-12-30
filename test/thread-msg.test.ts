@@ -96,7 +96,7 @@ const setup = async (t: { after(f: () => unknown): void }) => {
   return { h, a, b, put, poll, to, sys, dir };
 };
 
-test('delivery: framed message with spokesperson and quiet rule; no board lines, no Discord posts', async (t) => {
+test('delivery: framed message with spokesperson and quiet rule; no board lines', async (t) => {
   const { h, a, b, put, poll, to, sys, dir } = await setup(t);
   const said = h.chat.all.length;
   const lines = h.hub.history(a).length + h.hub.history(b).length;
@@ -154,7 +154,7 @@ test('the spokesperson is told to post one summary; a non-spokesperson final is 
   assert.ok(h.chat.replies.some((m) => m.target === a && /later/.test(m.text)));
 });
 
-test('refusals go to the sender session, not the board or Discord', async (t) => {
+test('refusals go to the sender session, not the board', async (t) => {
   const { h, a, b, put, poll, to, dir } = await setup(t);
   const gone = await h.thread('gone');
   await h.hub.incoming({ threadId: gone, text: '!close', origin: 'web' });
@@ -193,7 +193,7 @@ test('12 deliveries per pair, counted by the hub (a forged hop does not help), t
   );
   assert.ok(
     h.chat.said.some((m) => m.target === a && m.text === note && m.mention === true && !m.silent),
-    'and in Discord',
+    'and in the chat',
   );
   assert.equal(h.hub.history(b).filter((m) => m.text === note).length, 0);
   // other pairs are separate

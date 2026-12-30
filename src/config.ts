@@ -1,4 +1,4 @@
-// Hub configuration: config.json in one per-user folder. Keys from the removed Discord bot (applicationId, guildId, ...) are ignored.
+// Hub configuration: config.json in one per-user folder. Unknown keys (for example applicationId or guildId from older versions) are ignored.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
