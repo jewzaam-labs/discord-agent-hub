@@ -14,17 +14,9 @@ export const VOICE_RID = /^[A-Za-z0-9_-]{4,40}$/;
 export const VOICE_MAX_PARTS = 3000;
 export const VOICE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
-// Default transcriber: this repo's scripts/transcribe.ps1 (wraps the owner's local-transcribe; takes a file or a folder of parts).
+// Default transcriber: this repo's scripts/transcribe.sh (wraps the owner's local-transcribe; takes a file or a folder of parts).
 const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-export const DEFAULT_TRANSCRIBE: string[] = [
-  'powershell',
-  '-NoProfile',
-  '-NonInteractive',
-  '-File',
-  path.join(HUB_DIR, 'scripts', 'transcribe.ps1'),
-  '-Path',
-  '{file}',
-];
+export const DEFAULT_TRANSCRIBE: string[] = ['sh', path.join(HUB_DIR, 'scripts', 'transcribe.sh'), '--path', '{file}'];
 export const transcribeDefault = (_sourceRoot?: string): string[] => [...DEFAULT_TRANSCRIBE];
 
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -51,7 +43,7 @@ const startsWith = (b: Uint8Array, at: number, sig: number[]) => sig.every((v, i
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
 
 // By magic bytes, never by the declared mime.
-/** The part-file extensions a voice recording folder can hold: exactly what sniffAudio returns. scripts/transcribe.ps1 must accept every one of them (a test checks). */
+/** The part-file extensions a voice recording folder can hold: exactly what sniffAudio returns. scripts/transcribe.sh must accept every one of them (a test checks). */
 export const VOICE_PART_EXTS = ['webm', 'ogg', 'mp4', 'wav', 'mp3'] as const;
 export function sniffAudio(b: Uint8Array): (typeof VOICE_PART_EXTS)[number] | null {
   if (startsWith(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) return 'webm';
@@ -233,7 +225,7 @@ export type VoiceJoin =
   { path: string; name: string; type: string } | { error: string; status: number; detail?: string };
 
 let ffmpegCache: Promise<string> | null = null;
-/** ffmpeg.exe from the winget package (as scripts/transcribe.ps1 finds it), else `ffmpeg` on PATH. */
+/** ffmpeg.exe from the winget package (as the old transcribe.ps1 found it), else `ffmpeg` on PATH. */
 export function findFfmpeg(): Promise<string> {
   ffmpegCache ??= (async () => {
     const base = path.join(process.env['LOCALAPPDATA'] ?? '', 'Microsoft', 'WinGet', 'Packages');

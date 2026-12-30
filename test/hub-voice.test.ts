@@ -185,11 +185,10 @@ test('voice parts: drop deletes the recording; stale recordings are swept; limit
   await assert.rejects(h.hub.voiceFinish(id, RID, 0), /invalid parts/);
 });
 
-test('scripts/transcribe.ps1 accepts every part extension the hub can store', () => {
-  const ps = fs.readFileSync(new URL('../scripts/transcribe.ps1', import.meta.url), 'utf8');
-  const line = ps.split('\n').find((l) => l.includes('Get-ChildItem -LiteralPath $Path -File')) ?? '';
+test('scripts/transcribe.sh accepts every part extension the hub can store', () => {
+  const sh = fs.readFileSync(new URL('../scripts/transcribe.sh', import.meta.url), 'utf8');
   for (const ext of VOICE_PART_EXTS)
-    assert.match(line, new RegExp(`[(|]${ext}[|)]`), `the script ignores .${ext} parts`);
+    assert.ok(sh.includes(`[0-9][0-9][0-9][0-9].${ext}`), `the script ignores .${ext} parts`);
 });
 
 // ---------- the owner's download of a pending or failed recording ----------
