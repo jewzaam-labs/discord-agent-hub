@@ -131,6 +131,13 @@ export function loadSettings(
     dropOut = { url, secretFile, ...(folderRoot ? { folderRoot } : {}) };
   }
 
+  // Discord settings of an old config.json: ignored; say so once instead of failing silently.
+  const legacy = ['applicationId', 'guildId', 'mainChannelId', 'userId'].filter((k) => k in root);
+  const alertsRaw = root['alerts'] as Obj | undefined;
+  if (alertsRaw && typeof alertsRaw === 'object')
+    for (const k of ['channelId', 'webhookId']) if (k in alertsRaw) legacy.push(`alerts.${k}`);
+  if (legacy.length)
+    warn(`config.json: ${legacy.join(', ')} ignored (Discord was removed; Alertmanager must post to POST /api/alert)`);
   const alertsSec = section(root, 'alerts');
   let alerts: HubSettings['alerts'];
   if (alertsSec) {
