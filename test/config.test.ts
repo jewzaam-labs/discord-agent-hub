@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { configDir, defaultReviewScriptsDir, loadSettings, stateDirDefault } from '../src/config.ts';
 import { transcribeDefault } from '../src/service/media.ts';
 
-// the keys of the removed Discord bot: still allowed in config.json, ignored
+// the keys of the removed bot: still allowed in config.json, ignored
 const ids = {
   applicationId: '1'.repeat(18),
   guildId: '2'.repeat(18),

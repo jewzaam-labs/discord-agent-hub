@@ -64,7 +64,7 @@ test('error: once per (PR, head), owner thread, reason, session told; first poll
   assert.equal(notices(h)[1]!.text, `[o/r#5](${URL5}): automated review failed at ccccccc.`);
 });
 
-test('error: hostile reason is sanitised and quoted in Discord, absent from the session message', async (t) => {
+test('error: hostile reason is sanitised and quoted in the notice, absent from the session message', async (t) => {
   const { h, poll } = await setup(t, []);
   const id = await h.thread('author');
   await h.hub.incoming({ threadId: id, text: 'go', origin: 'web' });

@@ -50,7 +50,6 @@ export interface FileOptions {
   maxBytes: number; // per file
   maxTotalBytes?: number; // per message
   deny?: string[]; // paths (files or folders) never attached; an entry '!<folder>' exempts that folder from the deny entries that contain it
-  gzDir?: string; // the one folder where a hub-generated .gz may be attached
 }
 // The hub's gzip copies of oversize files live here: inside the default file root, so they pass the root check.
 export const hubGzDir = (stateDir: string): string => path.join(stateDir, 'out', 'gz');
@@ -90,7 +89,6 @@ export function validate(requested: string[], o: FileOptions): Validated {
       return r;
     }
   });
-  const realGz = o.gzDir ? realDeny(o.gzDir) : '';
   const denied = (real: string): boolean => {
     const entries = (o.deny ?? []).filter(Boolean);
     const except = entries.filter((d) => d.startsWith('!')).map((d) => path.resolve(d.slice(1)));
@@ -123,8 +121,7 @@ export function validate(requested: string[], o: FileOptions): Validated {
     }
     const ext = path.extname(real).toLowerCase();
     if (!st.isFile()) no('not a file');
-    else if (!EXT.has(ext) && !(ext === '.gz' && realGz && inside(realGz, real)))
-      no(`type ${ext || '(none)'} not allowed`);
+    else if (!EXT.has(ext)) no(`type ${ext || '(none)'} not allowed`);
     else if (!realRoots.some((r) => inside(r, real))) no('outside the allowed folders');
     else if (DENY_DIR.test(real) || secretSegment(real, realRoots) || denied(real))
       no('looks like a secret or system file');

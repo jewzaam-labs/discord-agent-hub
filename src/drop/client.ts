@@ -2,8 +2,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import zlib from 'node:zlib';
 import { newJti, signToken } from './tokens.ts';
 import type { DropOp } from './tokens.ts';
 
@@ -68,8 +66,4 @@ export async function putToDrop(o: {
   } catch {
     throw new Error('drop put returned an unreadable reply'); // never the body: a parse error can quote it
   }
-}
-
-export async function gzipFile(src: string, dest: string): Promise<void> {
-  await pipeline(fs.createReadStream(src), zlib.createGzip(), fs.createWriteStream(dest));
 }

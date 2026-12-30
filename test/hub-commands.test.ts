@@ -328,7 +328,7 @@ test('reopen: a closed thread comes back with its history and resumes the same C
   assert.equal(h.runner.puts[0]!.body.sessionId, claude);
 });
 
-test('reopen: a message in a closed thread (Discord unarchives it) reopens it; a never-started thread stays closed', async (t) => {
+test('reopen: a message in a closed thread reopens it; a never-started thread stays closed', async (t) => {
   const h = makeHub();
   t.after(h.cleanup);
   const id = await h.thread('back');

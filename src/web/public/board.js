@@ -2025,7 +2025,7 @@ function bodyEl(m) {
   if (m.role === 'question') return qCard(m);
   const user = m.role === 'user' || m.role === 'voice';
   const el = h('div', 'msg ' + (user ? 'u' : 'a'));
-  const who = (user ? 'you' : 'claude') + ' · ' + when(m) + (m.origin === 'discord' ? ' · discord' : '');
+  const who = (user ? 'you' : 'claude') + ' · ' + when(m);
   el.append(h('div', 'w', who));
   const body = h('div', 'body');
   if (m.role === 'voice') {
