@@ -249,7 +249,7 @@ test('loadSettings: bumpSourceOwners is read when set and left absent otherwise'
   withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpSourceOwners, undefined));
 });
 
-test('loadSettings: alerts needs channelId; webhookId is optional but must be digits', () => {
+test('loadSettings: alerts channelId and webhookId are optional but must be digits', () => {
   const at = (alerts: unknown) => {
     let out: ReturnType<typeof loadSettings> | undefined;
     withDir({ ...ids, alerts }, (dir) => void (out = loadSettings(dir, {})));
@@ -264,7 +264,16 @@ test('loadSettings: alerts needs channelId; webhookId is optional but must be di
     at({ channelId: '123456789012345678', webhookId: '223456789012345678' }).alerts?.webhookId,
     '223456789012345678',
   );
-  assert.throws(() => at({}), /needs "channelId"/);
+  // channelId is optional: any alerts section enables alerts (the webhook route needs no Discord channel)
+  assert.deepEqual(at({}).alerts, {
+    threadName: 'k3s alert triage',
+    prometheusUrl: 'http://prometheus.tail64dfcc.ts.net:9090',
+  });
+  assert.deepEqual(at({ prometheusUrl: 'http://127.0.0.1:9/', threadName: 'x' }).alerts, {
+    threadName: 'x',
+    prometheusUrl: 'http://127.0.0.1:9/',
+  });
+  assert.throws(() => at({ channelId: 'abc' }), /alerts.channelId/);
   assert.throws(() => at({ channelId: '123456789012345678', webhookId: 'abc' }), /alerts.webhookId/);
 });
 
