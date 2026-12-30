@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { chatFilesDir } from '../src/discord/files.ts';
+import { chatFilesDir } from '../src/util/files.ts';
 import { CHAT_RING, HubStore } from '../src/service/state.ts';
 import { FakeClock, makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
@@ -34,7 +34,6 @@ test('a sent file is a snapshot: overwriting or deleting the original changes no
   assert.notEqual(snap, fs.realpathSync(orig));
   assert.ok(snap.startsWith(chatFilesDir(h.settings.stateDir)));
   assert.equal(m.files![0]!.name, 'shot.png');
-  assert.equal(h.chat.said[0]!.files![0], snap); // Discord is sent the same copy
   fs.writeFileSync(orig, 'v2 longer');
   assert.equal(fs.readFileSync(served(h, id, m).path, 'utf8'), 'v1');
   fs.rmSync(orig);
@@ -138,5 +137,5 @@ test('a failed copy falls back to the original path and the message is still rec
   fs.writeFileSync(orig, 'v1');
   const m = await send(h, id, orig);
   assert.equal(m.files![0]!.path, fs.realpathSync(orig));
-  assert.equal(h.chat.said[0]!.files![0], fs.realpathSync(orig));
+  assert.equal(h.chat.replies[0]!.files![0], fs.realpathSync(orig));
 });

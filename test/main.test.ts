@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import { dryRun, parseArgs, start } from '../src/main.ts';
 import { FakeRunner } from '../testkit/fake-runner.ts';
 import { startDev } from '../testkit/dev-main.ts';
-import { NullChat } from '../testkit/null-chat.ts';
 
 test('parseArgs: flags, values, defaults', () => {
   assert.deepEqual(parseArgs([]), { devInsecureLoopback: false });
@@ -28,14 +27,6 @@ test('parseArgs rejects unknown flags, missing and bad values', () => {
   assert.throws(() => parseArgs(['--config-dir']), /needs a value/);
 });
 
-test('NullChat numbers threads and never throws', async () => {
-  const c = new NullChat();
-  assert.equal(await c.createThread('a'), 'dev-1');
-  assert.equal(await c.createThread('b'), 'dev-2');
-  await c.say('main', { text: 'x' });
-  c.typing();
-});
-
 const get = (port: number, p: string) =>
   new Promise<{ status: number; body: string }>((resolve, reject) => {
     http
@@ -51,10 +42,7 @@ test('without TLS and without the dev flag start() refuses', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
   try {
     await assert.rejects(
-      start(
-        { devInsecureLoopback: false, configDir: dir, port: 0 },
-        { runner: new FakeRunner(), chat: new NullChat() },
-      ),
+      start({ devInsecureLoopback: false, configDir: dir, port: 0 }, { runner: new FakeRunner() }),
       /HTTPS is required/,
     );
   } finally {
@@ -121,10 +109,7 @@ test('start() cleans up the hub when a later step fails', async () => {
     return orig(since, onEvent, signal, onOpen);
   };
   try {
-    await assert.rejects(
-      start({ devInsecureLoopback: true, configDir: dir, port }, { runner, chat: new NullChat() }),
-      /EADDRINUSE/,
-    );
+    await assert.rejects(start({ devInsecureLoopback: true, configDir: dir, port }, { runner }), /EADDRINUSE/);
     assert.ok(sig, 'hub stream was opened');
     assert.equal(sig.aborted, true, 'hub was stopped');
   } finally {
@@ -142,7 +127,7 @@ test('parseArgs: logging and dry-run flags', () => {
   assert.throws(() => parseArgs(['--log-file']), /needs a value/);
 });
 
-test('--dryrun validates the configuration and creates nothing', () => {
+test('--dryrun validates the configuration (the old Discord keys are ignored, no secrets.env needed) and creates nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-dry-'));
   try {
     const ids = {
@@ -153,8 +138,6 @@ test('--dryrun validates the configuration and creates nothing', () => {
     };
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ...ids, stateDir: path.join(dir, 'state') }));
     assert.throws(() => dryRun({ devInsecureLoopback: false, configDir: dir }), /HTTPS is required/);
-    assert.throws(() => dryRun({ devInsecureLoopback: true, configDir: dir }), /no secrets.env/);
-    fs.writeFileSync(path.join(dir, 'secrets.env'), 'DISCORD_BOT_TOKEN=abc\n');
     const out: string[] = [];
     dryRun({ devInsecureLoopback: true, configDir: dir, port: 1234 }, (l) => out.push(l));
     assert.match(out[0]!, /^\[DRYRUN\] .*would listen on 127\.0\.0\.1:1234/);
@@ -163,3 +146,33 @@ test('--dryrun validates the configuration and creates nothing', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The old Discord keys in config.json are ignored; secrets.env is never read.
+for (const [label, extra] of [
+  ['no Discord keys', {}],
+  [
+    'the old Discord keys',
+    {
+      applicationId: '100000000000000001',
+      guildId: '100000000000000002',
+      mainChannelId: '100000000000000003',
+      userId: '100000000000000004',
+      alerts: { channelId: 'not-a-snowflake', webhookId: '1', prometheusUrl: 'http://127.0.0.1:9/' },
+    },
+  ],
+] as const) {
+  test(`start() boots with ${label} and no secrets.env`, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-boot-'));
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ...extra, stateDir: path.join(dir, 'state') }));
+    const svc = await start({ devInsecureLoopback: true, configDir: dir, port: 0 }, { runner: new FakeRunner() });
+    try {
+      assert.equal(svc.address.host, '127.0.0.1');
+      assert.equal((await get(svc.address.port, '/healthz')).status, 200);
+      assert.ok(!fs.existsSync(path.join(dir, 'secrets.env')));
+      assert.doesNotThrow(() => dryRun({ devInsecureLoopback: true, configDir: dir }, () => {}));
+    } finally {
+      await svc.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

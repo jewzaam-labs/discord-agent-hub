@@ -9,7 +9,6 @@
     "node": ">=26"
   },
   "scripts": {
-    "check:discord": "node src/tools/check-discord.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "lint": "oxlint --deny-warnings src test testkit",
     "typecheck": "tsc --noEmit",
@@ -21,8 +20,5 @@
     "oxlint": "1.95.0",
     "prettier": "3.10.1",
     "typescript": "7.0.2"
-  },
-  "dependencies": {
-    "discord.js": "14.28.1"
   }
 }

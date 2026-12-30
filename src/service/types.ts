@@ -1,12 +1,12 @@
 import type { HostProcs } from '../util/proc-stats.ts';
 import type { VoiceJoin } from './media.ts';
 import type { HubVersion } from '../util/version.ts';
-// Shared contracts between the hub's parts. The service owns state; the Discord adapter, the web server and the runner client
+// Shared contracts between the hub's parts. The service owns state; the web server and the runner client
 // are plug-ins around it. Every plug-in is replaceable by a fake in tests (see testkit/).
 
 // ---------- runner (contract: discord-agent-runner docs/architecture/api.md) ----------
 export type SessionState = 'running' | 'pending' | 'stopped';
-/** What the board and Discord show: the runner's 'stopped' splits into idle (process alive, no work) and stopped (no process). */
+/** What the board shows: the runner's 'stopped' splits into idle (process alive, no work) and stopped (no process). */
 export type ThreadState = SessionState | 'idle';
 
 /** Hard cap on how long a question to the owner may stay open (owner rule, 2026-12-23). */
@@ -94,10 +94,10 @@ export interface RunnerPort {
 
 // ---------- board model (what the service publishes to the browser) ----------
 export interface BoardSession {
-  id: string; // Discord thread id (= runner key)
+  id: string; // hub-generated thread id (= runner key); old threads keep their Discord snowflake id
   name: string; // thread name without status icons
   state: ThreadState;
-  asking: boolean; // an AskUserQuestion is open (the hourglass prefix in Discord)
+  asking: boolean; // an AskUserQuestion is open
   model: string;
   lastUserMessageAt: number | null; // ms; the only sort key inside a group
   lastUserText?: string; // the user's last message, truncated (hover preview)
@@ -186,10 +186,8 @@ export interface BoardState {
   health: { runner: boolean; drop: boolean | null };
   unread: Record<string, number>; // thread id or 'main' -> messages the owner has not read; absent = none
   closed: { id: string; name: string; closedAt: number }[]; // closed threads that can be reopened (board search)
-  botName: string; // the name Discord shows for the bot: the board labels its messages with it
   order: string[]; // open thread ids in the owner's list order (every open thread)
   groups: ThreadGroup[]; // owner's thread groups in display order; members are open threads, never 'main'
-  discordGuildId: string | null; // for 'Open in Discord' links; null in dev mode
   idlePrep: boolean; // global switch: idle prep may start (Owner menu, !idleprep)
   interThread: boolean; // global switch: threads may message each other (Owner menu, !threadmsg)
   version?: HubVersion; // the code this hub runs; a change after a restart makes the board offer a reload
@@ -231,7 +229,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system' | 'inject' | 'voice' | 'question';
   text: string;
   t: number; // ms epoch
-  origin?: 'web'; // old stored messages may carry 'discord': they load and render as before
+  origin?: 'web'; // old stored messages may carry 'discord': they load and render
   quiet?: boolean; // shown in the history but never counted as unread (quota setting replies and notes)
   pending?: boolean; // voice bubble waiting for its transcript
   rid?: string; // voice bubble whose audio is still on the hub (pending or failed): the board offers it as a download
@@ -251,35 +249,11 @@ export type HubEvent =
 // ---------- command results ----------
 export type CommandResult =
   | { kind: 'text'; text: string; failed?: boolean; quiet?: boolean } // failed: the message was not delivered (the board keeps the draft); quiet: logged but never unread
-  | { kind: 'schedules'; scope: string; items: ScheduleItem[]; byThread: boolean } // Discord renders Components V2 lists
+  | { kind: 'schedules'; scope: string; items: ScheduleItem[]; byThread: boolean }
   | { kind: 'todos'; scope: string; items: TodoItem[]; byThread: boolean; done: boolean }
   | { kind: 'none' };
 
-// ---------- ports the service drives (Discord adapter implements ChatPort) ----------
-export interface ChatPort {
-  /** Creates a thread under the main channel; returns its id. */
-  createThread(title: string): Promise<string>;
-  /** Applies the status prefix (running/pending/stopped icon, hourglass when asking) to the thread name, skipping no-op renames. */
-  /** Discord thread title: only slow-changing markers (paused, question, scheduled); live state is board-only (renames are rate limited). */
-  setThreadStatus(threadId: string, s: { name: string; asking: boolean; scheduled: boolean }): Promise<void>;
-  archiveThread(threadId: string): Promise<void>;
-  unarchiveThread(threadId: string): Promise<void>;
-  /** Posts to a thread or to 'main'. mention: ping the owner. files: absolute paths to attach. */
-  /** `skip`: leading chunks a failed attempt already delivered. A rejection may carry `sent`, the chunks delivered so far. */
-  /** silent: Discord SUPPRESS_NOTIFICATIONS (the message is posted but does not ping). */
-  say(
-    target: string,
-    msg: { text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number },
-  ): Promise<void>;
-  /** Shows an open question (poll or buttons). The user's answer arrives through service.answer(). */
-  ask(threadId: string, q: Question): Promise<void>;
-  cancelAsk(threadId: string): Promise<void>;
-  typing(threadId: string, on: boolean): void;
-  /** Posts a rendered command result (lists with buttons). */
-  sayResult(target: string, r: CommandResult): Promise<void>;
-}
-
-/** What the adapter hands the service for text typed (or transcribed) in Discord or the board. */
+/** What the web server hands the service for text typed (or transcribed) on the board. */
 export interface Incoming {
   threadId: string; // thread id or 'main'
   text: string; // already prepared: voice transcribed, attachments saved and described
@@ -287,9 +261,9 @@ export interface Incoming {
   attachments?: string[]; // absolute paths the session may read
 }
 
-/** The service API used by the Discord adapter, the web server and the main entry point. */
+/** The service API used by the web server and the main entry point. */
 export interface HubApi {
-  /** POST /api/alert, a webhook message in the alerts channel or a Discord reconnect: rings the doorbell; the alerts are read from Prometheus. Returns false when alerts are not configured. */
+  /** POST /api/alert rings the doorbell; the alerts are read from Prometheus. Returns false when alerts are not configured. */
   alertsDoorbell?(): boolean;
   /** Top CPU and memory consumers rolled up per thread: a shared point-in-time snapshot (a fresh read takes a few seconds). */
   hostProcs(): Promise<HostProcs>;
@@ -309,7 +283,7 @@ export interface HubApi {
   setOrder(ids: string[]): void;
   /** Replaces the thread groups. Closed or unknown threads and 'main' are dropped; a thread joins at most one group. */
   setGroups(groups: ThreadGroup[]): void;
-  /** Renames a thread (board, folder mapping and Discord). ok false: nothing usable in the name. */
+  /** Renames a thread (board and folder mapping). ok false: nothing usable in the name. */
   rename(threadId: string, name: string): Promise<{ ok: boolean; text: string }>;
   /** Moves the read marker of a thread to message `upTo` (null = nothing read). Without `force` it never moves back. False: unknown message. */
   markRead(threadId: string, upTo: string | null, force: boolean): boolean;
@@ -375,8 +349,6 @@ export interface HubSettings {
   runner: { url: string; tokenFile?: string };
   drop?: { url: string; secretFile: string; folderRoot?: string };
   alerts?: {
-    channelId?: string; // Discord adapter trigger only; removed with the adapter
-    webhookId?: string;
     threadName: string;
     prometheusUrl: string;
   };

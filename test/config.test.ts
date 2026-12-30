@@ -3,18 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import {
-  configDir,
-  defaultReviewScriptsDir,
-  loadConfig,
-  loadSettings,
-  loadToken,
-  parseConfig,
-  parseToken,
-  stateDirDefault,
-} from '../src/config.ts';
+import { configDir, defaultReviewScriptsDir, loadSettings, stateDirDefault } from '../src/config.ts';
 import { transcribeDefault } from '../src/service/media.ts';
 
+// the keys of the removed Discord bot: still allowed in config.json, ignored
 const ids = {
   applicationId: '1'.repeat(18),
   guildId: '2'.repeat(18),
@@ -30,35 +22,6 @@ test('configDir: APPDATA on Windows, XDG or ~/.config elsewhere', () => {
   assert.throws(() => configDir({}, 'win32', 'x'), /APPDATA/);
   assert.equal(configDir({ XDG_CONFIG_HOME: '/x/cfg' }, 'linux', '/home/u'), '/x/cfg/discord-agent-hub');
   assert.equal(configDir({}, 'linux', '/home/u'), '/home/u/.config/discord-agent-hub');
-});
-
-test('parseConfig accepts snowflake strings and strips a BOM', () => {
-  assert.deepEqual(parseConfig('\uFEFF' + JSON.stringify({ ...ids, extra: 1 })), ids);
-});
-
-test('parseConfig names every bad key', () => {
-  assert.throws(() => parseConfig(JSON.stringify({ ...ids, guildId: 123, userId: 'abc' })), /guildId, userId/);
-  assert.throws(() => parseConfig('null'), /JSON object/);
-});
-
-test('parseToken reads DISCORD_BOT_TOKEN only', () => {
-  assert.equal(parseToken('\uFEFFOTHER=1\nDISCORD_BOT_TOKEN= a.b.c \n'), 'a.b.c');
-  assert.equal(parseToken('OTHER=1\n'), undefined);
-});
-
-test('loadConfig and loadToken read the folder and report missing files', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-cfg-'));
-  try {
-    assert.throws(() => loadToken(dir), /no secrets.env/);
-    fs.writeFileSync(path.join(dir, 'secrets.env'), 'X=1\n');
-    assert.throws(() => loadToken(dir), /no DISCORD_BOT_TOKEN/);
-    fs.writeFileSync(path.join(dir, 'secrets.env'), 'DISCORD_BOT_TOKEN=t.o.k\n');
-    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(ids));
-    assert.equal(loadToken(dir), 't.o.k');
-    assert.deepEqual(loadConfig(dir), ids);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 const withDir = (cfg: unknown, fn: (dir: string) => void) => {
@@ -249,36 +212,23 @@ test('loadSettings: bumpSourceOwners is read when set and left absent otherwise'
   withDir({ ...ids }, (dir) => assert.equal(loadSettings(dir).bumpSourceOwners, undefined));
 });
 
-test('loadSettings: alerts channelId and webhookId are optional but must be digits', () => {
+test('loadSettings: alerts section; the old channelId and webhookId keys are ignored', () => {
   const at = (alerts: unknown) => {
     let out: ReturnType<typeof loadSettings> | undefined;
     withDir({ ...ids, alerts }, (dir) => void (out = loadSettings(dir, {})));
     return out!;
   };
-  assert.deepEqual(at({ channelId: '123456789012345678' }).alerts, {
-    channelId: '123456789012345678',
-    threadName: 'k3s alert triage',
-    prometheusUrl: 'http://prometheus.tail64dfcc.ts.net:9090',
-  });
-  assert.equal(
-    at({ channelId: '123456789012345678', webhookId: '223456789012345678' }).alerts?.webhookId,
-    '223456789012345678',
-  );
-  // channelId is optional: any alerts section enables alerts (the webhook route needs no Discord channel)
-  assert.deepEqual(at({}).alerts, {
-    threadName: 'k3s alert triage',
-    prometheusUrl: 'http://prometheus.tail64dfcc.ts.net:9090',
-  });
+  const dflt = { threadName: 'k3s alert triage', prometheusUrl: 'http://prometheus.tail64dfcc.ts.net:9090' };
+  assert.deepEqual(at({}).alerts, dflt);
+  assert.deepEqual(at({ channelId: '123456789012345678', webhookId: 'abc' }).alerts, dflt);
   assert.deepEqual(at({ prometheusUrl: 'http://127.0.0.1:9/', threadName: 'x' }).alerts, {
     threadName: 'x',
     prometheusUrl: 'http://127.0.0.1:9/',
   });
-  assert.throws(() => at({ channelId: 'abc' }), /alerts.channelId/);
-  assert.throws(() => at({ channelId: '123456789012345678', webhookId: 'abc' }), /alerts.webhookId/);
 });
 
 test('loadSettings: alerts.prometheusUrl must be an http(s) URL', () => {
   const at = (alerts: unknown) => withDir({ ...ids, alerts }, (dir) => void loadSettings(dir, {}));
-  assert.doesNotThrow(() => at({ channelId: '123456789012345678', prometheusUrl: 'http://p.example:9090' }));
-  assert.throws(() => at({ channelId: '123456789012345678', prometheusUrl: 'ftp://p' }), /alerts.prometheusUrl/);
+  assert.doesNotThrow(() => at({ prometheusUrl: 'http://p.example:9090' }));
+  assert.throws(() => at({ prometheusUrl: 'ftp://p' }), /alerts.prometheusUrl/);
 });

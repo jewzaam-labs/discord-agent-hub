@@ -4,9 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { recordingLogger } from '../testkit/recording-logger.ts';
-import { DiscordAdapter } from '../src/discord/adapter.ts';
-import type { DClient, DMessage } from '../src/discord/adapter.ts';
-import type { HubApi } from '../src/service/types.ts';
 import {
   Alerts,
   safeUrl,
@@ -340,61 +337,6 @@ test('alert text sits in one fence after a data-not-instructions line; backticks
   assert.equal((w.match(/```/g) ?? []).length, 2);
   assert.ok(w.endsWith('```'));
   assert.ok(!w.includes('y'.repeat(501)));
-});
-
-// ---------- the adapter side: the webhook is only a doorbell ----------
-function adapterRig(webhookId: string | null = 'WH') {
-  const handlers = new Map<string, (...a: any[]) => void>(); // eslint-disable-line @typescript-eslint/no-explicit-any
-  const logs: unknown[][] = [];
-  let rings = 0;
-  const msg = (id: string, o: Partial<DMessage>): DMessage =>
-    ({ id, channelId: 'ALERTS', content: '', channel: {} as never, author: { id: 'w', bot: true }, ...o }) as DMessage;
-  const client = {
-    on: (e: string, fn: (...a: unknown[]) => void) => handlers.set(e, fn),
-    channels: { fetch: async () => null },
-  };
-  const hub = { alertsDoorbell: () => void rings++ } as unknown as HubApi;
-  const a = new DiscordAdapter({
-    client: client as unknown as DClient,
-    config: {
-      mainChannelId: 'MAIN',
-      userId: 'U',
-      fileRoots: [],
-      deny: [],
-      quarantineRoot: os.tmpdir(),
-      transcribeCommand: ['t'],
-      alerts: { channelId: 'ALERTS', ...(webhookId ? { webhookId } : {}) },
-    },
-    deps: { log: recordingLogger(logs) },
-  });
-  a.attach(hub);
-  return { handlers, logs, msg, rings: () => rings };
-}
-
-test('adapter: a pinned webhookId rings the doorbell only for that webhook', () => {
-  const r = adapterRig('WH');
-  const live = r.handlers.get('messageCreate')!;
-  live(r.msg('10', { webhookId: 'WH', content: 'x' }));
-  live(r.msg('11', { webhookId: 'OTHER' }));
-  live(r.msg('12', { content: 'a human' }));
-  assert.equal(r.rings(), 1);
-  assert.deepEqual(
-    r.logs.filter((l) => l[0] === 'alerts channel: message from a different webhook, ignored'),
-    [['alerts channel: message from a different webhook, ignored', '11', 'OTHER']],
-  );
-  assert.ok(r.logs.some((l) => l[0] === 'alerts channel: message not from a webhook, ignored' && l[1] === '12'));
-});
-
-test('adapter: without a pinned webhookId any webhook message rings, users and bots do not; a reconnect rings', () => {
-  const r = adapterRig(null);
-  const live = r.handlers.get('messageCreate')!;
-  live(r.msg('10', { webhookId: 'ANY' }));
-  live(r.msg('11', { webhookId: 'OTHER' }));
-  live(r.msg('12', { content: 'a user or bot' }));
-  assert.equal(r.rings(), 2);
-  r.handlers.get('shardResume')!(0);
-  r.handlers.get('clientReady')!();
-  assert.equal(r.rings(), 4);
 });
 
 test('the Prometheus URL is logged and briefed without userinfo or query', async () => {

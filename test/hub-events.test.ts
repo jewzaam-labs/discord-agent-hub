@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { hubGzDir } from '../src/discord/files.ts';
-import { DISCORD_FILE_LIMIT, extractFiles } from '../src/service/hub.ts';
+import { hubGzDir } from '../src/util/files.ts';
+import { FILE_LIMIT, extractFiles } from '../src/service/hub.ts';
 import type { RawPr } from '../src/service/prs.ts';
 import { HubStore, MAX_ALARMS } from '../src/service/state.ts';
 import type { HubEvent, Question } from '../src/service/types.ts';
@@ -33,22 +33,18 @@ test('extractFiles removes marker lines and returns the paths', () => {
   assert.equal(r.text, 'before\n\nafter [[file:/not/alone]]');
 });
 
-test('session.updated: mirror and board follow; thread status only on change; asking prefix', async (t) => {
+test('session.updated: mirror and board follow; asking flag', async (t) => {
   const h = await started(t);
   const id = await h.thread('Topic');
   await say(h, id, 'go');
   await h.settle();
   assert.deepEqual(h.hub.snapshot().sessions[0]!.state, 'running');
   const s = h.runner.sessions.get(id)!;
-  const n = h.chat.statuses.length;
-  assert.deepEqual(h.chat.statuses.at(-1), { threadId: id, name: 'Topic', asking: false, scheduled: false });
   h.runner.emit({ type: 'session.updated', key: id, session: { ...s, background: 2 } });
   await h.settle();
-  assert.equal(h.chat.statuses.length, n, 'unchanged status is skipped');
   assert.equal(h.hub.snapshot().sessions[0]!.background, 2);
   h.runner.emit({ type: 'session.updated', key: id, session: { ...s, question: Q } });
   await h.settle();
-  assert.deepEqual(h.chat.statuses.at(-1), { threadId: id, name: 'Topic', asking: true, scheduled: false });
   assert.equal(h.hub.snapshot().sessions[0]!.asking, true);
   // the runner's 'stopped' with a live process is idle on the board; with no process it is stopped
   h.runner.emit({ type: 'session.updated', key: id, session: { ...s, state: 'stopped', live: true, question: null } });
@@ -57,10 +53,6 @@ test('session.updated: mirror and board follow; thread status only on change; as
   h.runner.emit({ type: 'session.updated', key: id, session: { ...s, state: 'stopped', live: false, question: null } });
   await h.settle();
   assert.equal(h.hub.snapshot().sessions[0]!.state, 'stopped');
-  // a schedule puts the ⏰ marker on the Discord title
-  await say(h, id, '!in 10m check');
-  await h.settle();
-  assert.deepEqual(h.chat.statuses.at(-1), { threadId: id, name: 'Topic', asking: false, scheduled: true });
 });
 
 test('unknown runner keys are mirrored but never reach chat or the board list', async (t) => {
@@ -73,24 +65,23 @@ test('unknown runner keys are mirrored but never reach chat or the board list', 
   await final(h, 'ghost', 'boo');
   h.runner.emit({ type: 'limit.reached', key: 'ghost' });
   await h.settle();
-  assert.equal(h.chat.said.length, 0);
-  assert.equal(h.chat.statuses.length, 0);
+  assert.equal(h.chat.said.length + h.chat.replies.length, 0);
   assert.equal(h.hub.snapshot().sessions.length, 0);
 });
 
-test('non-final text goes to the board chat only; the final reply is posted once with a mention', async (t) => {
+test('non-final text is a quiet-free board record too; the final reply is recorded once, unread', async (t) => {
   const h = await started(t);
   const id = await h.thread();
   await say(h, id, 'go');
   h.runner.emit({ type: 'assistant.text', key: id, text: 'thinking...', final: false });
   await h.settle();
-  assert.equal(h.chat.said.length, 0);
   assert.ok(h.hub.history(id).some((m) => m.role === 'assistant' && m.text === 'thinking...'));
   await final(h, id, 'All done.');
-  assert.deepEqual(h.chat.said, [{ target: id, text: 'All done.', files: [], mention: true }]);
+  assert.deepEqual(h.chat.replies.at(-1), { target: id, text: 'All done.', mention: true });
   assert.equal(h.hub.history(id).filter((m) => m.role === 'assistant' && m.text === 'All done.').length, 1);
+  const n = h.chat.replies.length;
   await final(h, id, '[[quiet]]');
-  assert.equal(h.chat.said.length, 1, '[[quiet]] posts nothing');
+  assert.equal(h.chat.replies.length, n, '[[quiet]] posts nothing');
 });
 
 test('[[file:]] markers and assistant.file paths of one turn are merged, validated and attached', async (t) => {
@@ -109,7 +100,7 @@ test('[[file:]] markers and assistant.file paths of one turn are merged, validat
     id,
     `Here.\n[[file:${a}]]\n[[file:${path.join(root, 'secret-token.txt')}]]\n[[file:/etc/passwd.txt]]\n[[file:${path.join(root, 'nope.png')}]]`,
   );
-  const m = h.chat.said[0]!;
+  const m = h.chat.replies[0]!;
   assert.deepEqual(m.files!.map((f) => path.basename(f)).sort(), ['notes.md', 'shot.png']);
   assert.match(m.text, /^Here\./);
   assert.match(m.text, /\(not attached: secret-token\.txt: looks like a secret or system file\)/);
@@ -119,49 +110,10 @@ test('[[file:]] markers and assistant.file paths of one turn are merged, validat
   assert.deepEqual(rec.files!.map((f) => f.name).sort(), ['notes.md', 'shot.png']);
   // the next turn starts with an empty file list
   await final(h, id, 'again');
-  assert.deepEqual(h.chat.said[1]!.files, []);
+  assert.equal(h.chat.replies[1]!.files, undefined);
 });
 
-test('a refused Discord upload still delivers the text', async (t) => {
-  const h = await started(t);
-  const id = await h.thread();
-  const f = path.join(h.settings.sourceRoot, 'a.txt');
-  fs.writeFileSync(f, 'x');
-  h.chat.failSayFiles = new Error('Request entity too large');
-  await final(h, id, `done\n[[file:${f}]]`);
-  assert.equal(h.chat.said.length, 1);
-  assert.match(h.chat.said[0]!.text, /done\n\(files could not be uploaded\)/);
-  assert.equal(h.chat.said[0]!.files, undefined);
-});
-
-// retries wait on the (fake) clock: keep moving it until the reply settles
-const final2 = async (h: Harness, key: string, text: string) => {
-  h.runner.emit({ type: 'assistant.text', key, text, final: true });
-  let done = false;
-  const settled = h.settle().then(() => void (done = true));
-  while (!done) {
-    await new Promise((r) => setImmediate(r));
-    h.clock.advance(5000);
-  }
-  await settled;
-};
-
-test('a failing final post is logged and does not break the next thread', async (t) => {
-  const h = await started(t);
-  const a = await h.thread('a');
-  const b = await h.thread('b');
-  h.chat.failSayAll = new Error('boom');
-  await final2(h, a, 'lost');
-  h.chat.failSayAll = null;
-  await final2(h, b, 'kept');
-  assert.deepEqual(
-    h.chat.said.map((s) => s.target),
-    [b],
-  );
-  assert.ok(h.logs.some((l) => l[0] === 'say final'));
-});
-
-test('a file over the Discord limit goes to the drop and the message says where', async (t) => {
+test('a file over the limit goes to the drop and the message says where', async (t) => {
   const calls: unknown[] = [];
   const paths: string[] = [];
   const h = await started(t, {
@@ -173,43 +125,35 @@ test('a file over the Discord limit goes to the drop and the message says where'
         putToDrop: async (o) => {
           calls.push([o.thread, o.folder, o.file.name]);
           paths.push(o.file.path);
-          return { path: 'out\\Big thread\\big.log', size: DISCORD_FILE_LIMIT + 10, sha256: 'ab12' };
+          return { path: 'out\\Big thread\\big.log', size: FILE_LIMIT + 10, sha256: 'ab12' };
         },
       },
     },
   });
   const id = await h.thread('Big thread');
   const f = path.join(h.settings.sourceRoot, 'big.log');
-  fs.writeFileSync(f, Buffer.alloc(DISCORD_FILE_LIMIT + 10));
+  fs.writeFileSync(f, Buffer.alloc(FILE_LIMIT + 10));
   await final(h, id, `log attached\n[[file:${f}]]`);
   assert.deepEqual(calls, [[id, 'Big thread', 'big.log']]);
   // the drop reads a hub-owned copy taken right after a fresh check, never the session's path
   assert.notEqual(paths[0], f);
   assert.ok(paths[0]!.startsWith(hubGzDir(h.settings.stateDir)), paths[0]);
-  const m = h.chat.said[0]!;
-  assert.deepEqual(m.files, []);
+  const m = h.chat.replies[0]!;
+  assert.deepEqual(m.files, ['out\\Big thread\\big.log']);
   assert.match(m.text, /\nfile in drop: out\\Big thread\\big.log \(\d+ bytes, sha256 ab12\)$/);
   const rec = h.hub.history(id).find((x) => x.role === 'assistant')!;
   assert.equal(rec.files![0]!.sha256, 'ab12');
 });
 
-test('over the limit with no drop: a gzip copy is attached when it fits, a note otherwise', async (t) => {
+test('over the limit with no drop: a note, no attachment', async (t) => {
   const h = await started(t);
   const id = await h.thread();
-  const log = path.join(h.settings.sourceRoot, 'big.log');
-  fs.writeFileSync(log, Buffer.alloc(DISCORD_FILE_LIMIT + 1)); // zeros compress to almost nothing
-  await final(h, id, `[[file:${log}]]`);
-  const m = h.chat.said[0]!;
-  assert.equal(m.files!.length, 1);
-  assert.match(m.files![0]!, /big\.log\.gz$/);
-  assert.match(m.text, /big\.log is over 20 MiB: attached compressed/);
-  assert.equal(fs.existsSync(m.files![0]!), false, 'temp copy removed after posting');
-
   const zip = path.join(h.settings.sourceRoot, 'noise.zip');
-  fs.writeFileSync(zip, crypto.randomBytes(DISCORD_FILE_LIMIT + 1));
+  fs.writeFileSync(zip, crypto.randomBytes(FILE_LIMIT + 1));
   await final(h, id, `[[file:${zip}]]`);
-  assert.deepEqual(h.chat.said[1]!.files, []);
-  assert.match(h.chat.said[1]!.text, /\(not attached: noise\.zip: file too large and no drop reachable\)/);
+  assert.equal(h.chat.replies[0]!.files, undefined);
+  assert.match(h.chat.replies[0]!.text, /\(not attached: noise\.zip: file too large and no drop reachable\)/);
+  assert.equal(h.hub.history(id).find((x) => x.role === 'assistant')!.files, undefined);
 });
 
 test('files that only overflow the 25 MiB message total are not sent to the drop or gzip', async (t) => {
@@ -231,14 +175,14 @@ test('files that only overflow the 25 MiB message total are not sent to the drop
     return p;
   };
   await final(h, id, ['a', 'b', 'c'].map((n) => `[[file:${mk(n + '.txt')}]]`).join('\n'));
-  const m = h.chat.said[0]!;
+  const m = h.chat.replies[0]!;
   assert.equal(m.files!.length, 2);
   assert.match(m.text, /(not attached: c.txt: the message already holds 25 MiB of files)/);
   assert.doesNotMatch(m.text, /over 20 MiB|file in drop/);
   assert.deepEqual(puts, []);
 });
 
-test('a drop that fails falls back to gzip', async (t) => {
+test('a drop that fails leaves a note and no attachment', async (t) => {
   const h = await started(t, {
     settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },
     hub: {
@@ -252,26 +196,26 @@ test('a drop that fails falls back to gzip', async (t) => {
   });
   const id = await h.thread();
   const log = path.join(h.settings.sourceRoot, 'big.log');
-  fs.writeFileSync(log, Buffer.alloc(DISCORD_FILE_LIMIT + 1));
+  fs.writeFileSync(log, Buffer.alloc(FILE_LIMIT + 1));
   await final(h, id, `[[file:${log}]]`);
-  assert.match(h.chat.said[0]!.files![0]!, /\.gz$/);
+  assert.equal(h.chat.replies[0]!.files, undefined);
+  assert.match(h.chat.replies[0]!.text, /\(not attached: big\.log: file too large and no drop reachable\)/);
 });
 
-test('file.refused becomes a note without a mention', async (t) => {
+test('file.refused becomes a board note', async (t) => {
   const h = await started(t);
   const id = await h.thread();
   h.runner.emit({ type: 'file.refused', key: id, reason: 'outside the allowed roots' });
   await h.settle();
-  assert.deepEqual(h.chat.said, [{ target: id, text: '(file not sent: outside the allowed roots)', mention: false }]);
+  assert.deepEqual(h.chat.said, [{ target: id, text: '(file not sent: outside the allowed roots)', mention: true }]);
 });
 
-test('questions: shown through the chat port and the board, cleared on answer or withdrawal', async (t) => {
+test('questions: shown on the board, cleared on answer or withdrawal', async (t) => {
   const h = await started(t);
   const id = await h.thread();
   await say(h, id, 'go');
   h.runner.emit({ type: 'question.asked', key: id, question: Q });
   await h.settle();
-  assert.deepEqual(h.chat.asks, [{ threadId: id, q: { ...Q, expiresAt: h.clock.now() + 30 * 60_000 } }]);
   assert.equal(h.hub.snapshot().sessions[0]!.asking, true);
   const qm = h.hub.history(id).find((m) => m.role === 'question')!;
   assert.deepEqual([qm.text, qm.question], ['Which?', { ...Q, expiresAt: h.clock.now() + 30 * 60_000 }]);
@@ -281,7 +225,7 @@ test('questions: shown through the chat port and the board, cleared on answer or
   h.runner.emit({ type: 'question.cleared', key: id, requestId: 'r1', answered: true });
   await h.settle();
   assert.equal(h.hub.snapshot().sessions[0]!.asking, false);
-  assert.equal(h.chat.cancelled.length, 2);
+  assert.equal(h.hub.history(id).find((m) => m.role === 'question')!.closed, true);
 });
 
 test('questions: the card keeps the answers given on the board, and reads closed when it ended elsewhere', async (t) => {
@@ -354,19 +298,6 @@ test('limit.reached: thread line quiet and silent, one main notice per window; s
   assert.match(main[0]!.text, /Threads continue automatically./);
 });
 
-test('a failed main limit notice is retried by the next limit event', async (t) => {
-  const h = await started(t);
-  const id = await h.thread();
-  const id2 = await h.thread();
-  h.chat.failSay = new Error('discord down');
-  h.runner.emit({ type: 'limit.reached', key: id, resetsAt: '2026-12-12T20:30:00Z' });
-  await h.settle();
-  assert.equal(h.chat.said.filter((s) => s.target === 'main').length, 0);
-  h.runner.emit({ type: 'limit.reached', key: id2, resetsAt: '2026-12-12T20:30:00Z' });
-  await h.settle();
-  assert.equal(h.chat.said.filter((s) => s.target === 'main').length, 1);
-});
-
 test('a turn error caused by the usage limit posts no turn-error notice; a later one does', async (t) => {
   const h = await started(t);
   const id = await h.thread();
@@ -403,7 +334,7 @@ test('PR urls in a final reply register the authoring thread; review threads do 
     text: '!review https://github.com/o/r/tree/b6',
     origin: 'web',
   });
-  const rid = /<#(\d+)>/.exec((rv as { text: string }).text)![1]!;
+  const rid = /\((\d+)\)/.exec((rv as { text: string }).text)![1]!;
   await final(h, rid, 'review of https://github.com/o/r/pull/6 done');
 
   h.hub.onMerged(approved);
@@ -471,7 +402,7 @@ test('stream: reconnects with the last seq after the stream ends; 410 relists an
   h.runner.emit({ type: 'assistant.text', key: id, text: 'while away', final: true });
   h.clock.advance(2000);
   await h.settle();
-  assert.equal(h.chat.said.at(-1)!.text, 'while away');
+  assert.equal(h.chat.replies.at(-1)!.text, 'while away');
 
   // a replay buffer that no longer reaches back: relist, then live only
   h.runner.sessions.get(id)!.background = 7;
@@ -511,7 +442,7 @@ test('stream errors back off (doubling) and retry; the runner shows as down mean
   assert.ok(h.logs.some((l) => l[0] === 'events stream'));
 });
 
-test('schedules: session items say the line, then reach the session; reminders mention', async (t) => {
+test('schedules: session items leave a quiet line, then reach the session; reminders are unread', async (t) => {
   const h = await started(t);
   const id = await h.thread();
   await say(h, id, '!in 1m check the build');
@@ -519,14 +450,15 @@ test('schedules: session items say the line, then reach the session; reminders m
   await say(h, 'main', '!remind 3m main reminder');
   h.clock.advance(61_000);
   await h.settle();
-  assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ #1: check the build', silent: true });
+  const fired = () => h.chat.said.filter((s) => s.text.startsWith('⏰'));
+  assert.deepEqual(fired()[0], { target: id, text: '⏰ #1: check the build', silent: true });
   assert.deepEqual(h.runner.sent.at(-1), { key: id, text: 'check the build' });
   h.clock.advance(60_000);
   await h.settle();
-  assert.deepEqual(h.chat.said[1], { target: id, text: '⏰ stand up', mention: true });
+  assert.deepEqual(fired()[1], { target: id, text: '⏰ stand up', mention: true });
   h.clock.advance(60_000);
   await h.settle();
-  assert.deepEqual(h.chat.said[2], { target: 'main', text: '⏰ main reminder', mention: true });
+  assert.deepEqual(fired()[2], { target: 'main', text: '⏰ main reminder', mention: true });
   assert.equal(h.hub.snapshot().schedules.filter((s) => s.status === 'fired').length, 3);
   assert.equal(h.runner.sent.length, 1, 'reminders never reach the session');
 });
@@ -547,23 +479,18 @@ test('schedules: an item overdue at start fires late', async (t) => {
   assert.deepEqual(h.chat.said[0], { target: id, text: '⏰ (late) overdue', mention: true });
 });
 
-test('schedules: a deleted thread drops the item; failures retry, then give up with a mention', async (t) => {
+test('schedules: a deleted thread drops the item; failures retry, then give up with a notice', async (t) => {
   const h = await started(t);
   const id = await h.thread();
-  await say(h, id, '!remind 1m gone');
-  h.chat.failSay = Object.assign(new Error('Unknown Channel'), { status: 404 });
+  const gone = await h.thread('gone');
+  await say(h, gone, '!remind 1m gone');
+  await say(h, gone, '!close');
   h.clock.advance(61_000);
   await h.settle();
   assert.equal(h.hub.snapshot().schedules.length, 0, 'dropped, not retried');
-  assert.equal(h.chat.said.length, 0);
 
-  await say(h, id, '!remind 1m flaky');
-  const orig = h.chat.say.bind(h.chat);
-  let n = 0;
-  h.chat.say = async (target, msg) => {
-    if (++n <= 3) throw new Error('network');
-    return orig(target, msg);
-  };
+  await say(h, id, '!in 1m flaky');
+  for (let i = 0; i < 3; i++) h.runner.failNext('send', 500);
   h.clock.advance(61_000);
   await h.settle();
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'open', 'retry pending');
@@ -572,15 +499,19 @@ test('schedules: a deleted thread drops the item; failures retry, then give up w
   h.clock.advance(60_000);
   await h.settle();
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'failed', 'kept visible, not deleted');
-  assert.ok(h.logs.some((l) => l[0] === 'scheduled delivery failed' && l[1] === 2 && /network/.test(String(l[2]))));
-  assert.deepEqual(h.chat.said.at(-1), { target: id, text: '⚠ could not deliver scheduled #2 (flaky)', mention: true });
+  assert.ok(h.logs.some((l) => l[0] === 'scheduled delivery failed' && /fake send failed/.test(String(l[2]))));
+  assert.deepEqual(h.chat.said.at(-1), { target: id, text: expectedFail(h), mention: true });
   const list = await say(h, id, '!schedules');
   assert.ok(list.kind === 'schedules' && list.items.length === 1);
-  assert.equal(h.hub.restoreSchedule(2), true, 'retry');
+  const failedId = h.hub.snapshot().schedules[0]!.id;
+  assert.equal(h.hub.restoreSchedule(failedId), true, 'retry');
   h.clock.advance(1000);
   await h.settle();
   assert.equal(h.hub.snapshot().schedules[0]!.status, 'fired');
 });
+
+const expectedFail = (h: Harness): string =>
+  `⚠ could not deliver scheduled #${h.hub.snapshot().schedules[0]!.id} (flaky)`;
 
 test('schedules: a reminder fires when the runner is up and waits without spending retries while it is down', async (t) => {
   const h = await started(t);
@@ -629,7 +560,6 @@ test('rules: live sessions get the changed lines (after the change held for two 
   assert.match(bundle[0]!.text, /Do NOT stop or abandon what you are doing/);
   const inj = h.hub.history(live).find((m) => m.role === 'inject')!;
   assert.match(inj.text, /^Rules updated: .*NEW RULE TWO/s);
-  assert.deepEqual(h.chat.texts(live).at(-1), '📜 Global rules changed (sent to the session).');
   assert.equal(h.chat.texts(idle).length, 0);
   assert.deepEqual(
     h.hub.snapshot().sessions.map((s) => s.lastUserMessageAt),
@@ -642,13 +572,13 @@ test('rules: live sessions get the changed lines (after the change held for two 
   assert.equal(m.key, idle);
   assert.match(m.text, /^\[Hub notice[\s\S]*\+ NEW RULE TWO[\s\S]*\]\nwake up$/);
   assert.match(m.text, /start your reply with one line "Rules updated/);
-  assert.match(h.chat.texts(idle).at(-1)!, /Global rules changed while this session was stopped/);
+  assert.match(h.chat.texts(idle).at(-1)!, /^Rules updated: .*NEW RULE TWO/s);
   await say(h, idle, 'again');
   assert.equal(h.runner.sent.at(-1)!.text, 'again', 'only once');
   assert.equal(h.chat.texts(idle).length, 1);
 });
 
-test('rules: a thread with no stored fingerprint gets the full rules; the acknowledgement does not ping', async (t) => {
+test('rules: a thread with no stored fingerprint gets the full rules', async (t) => {
   const h = await started(t);
   const id = await h.thread();
   await say(h, id, 'go');
@@ -658,10 +588,7 @@ test('rules: a thread with no stored fingerprint gets the full rules; the acknow
   assert.equal(await h.hub.checkRules(true), 1);
   assert.match(h.runner.sent.at(-1)!.text, /boot\.md \(complete\)\nBOOT RULE ONE/);
   await final(h, id, 'Rules updated: nothing changes for me.');
-  assert.equal(h.chat.said.at(-1)!.mention, false);
-  h.runner.emit({ type: 'turn.finished', key: id, result: 'success' });
-  await final(h, id, 'Rules updated: later reply');
-  assert.equal(h.chat.said.at(-1)!.mention, true, 'only the acknowledgement turn is quiet');
+  assert.equal(h.chat.replies.at(-1)!.text, 'Rules updated: nothing changes for me.');
 });
 
 test('rules: a failing send for one thread does not stop delivery to the others', async (t) => {
@@ -713,30 +640,6 @@ test('runner health stays down when the event stream never opens', async (t) => 
   await h.hub.start();
   await h.settle();
   assert.equal(h.hub.snapshot().health.runner, false);
-});
-
-test('a refused upload keeps the whole text for the adapter to chunk', async (t) => {
-  const h = await started(t);
-  const id = await h.thread();
-  const f = path.join(h.settings.sourceRoot, 'b.txt');
-  fs.writeFileSync(f, 'x');
-  h.chat.failSayFiles = new Error('Request entity too large');
-  const long = 'y'.repeat(3000);
-  await final(h, id, `${long}\n[[file:${f}]]`);
-  assert.ok(h.chat.said[0]!.text.startsWith(long));
-  assert.match(h.chat.said[0]!.text, /\(files could not be uploaded\)$/);
-});
-
-test('a failed thread-status update is retried on the next sync', async (t) => {
-  const h = await started(t);
-  const id = await h.thread('Topic');
-  h.chat.failStatus = new Error('rate limited');
-  await say(h, id, 'go');
-  await h.settle();
-  const s = h.runner.sessions.get(id)!;
-  h.runner.emit({ type: 'session.updated', key: id, session: { ...s, background: 1 } });
-  await h.settle();
-  assert.deepEqual(h.chat.statuses.at(-1), { threadId: id, name: 'Topic', asking: false, scheduled: false });
 });
 
 test('snapshot: contextPercent follows the runner mirror, null until reported', async (t) => {
@@ -798,14 +701,14 @@ test('!pr-owner moves a PR to a thread, back to the hub, and refuses what it can
     const r = await h.hub.incoming({ threadId: tid, text, origin: 'web' });
     return r.kind === 'text' ? r.text : '';
   };
-  assert.match(await run(b, '!pr-owner o/r#5'), /^o\/r#5 now belongs to <#\d+> \(was <#\d+>\)\.$/);
+  assert.match(await run(b, '!pr-owner o/r#5'), /^o\/r#5 now belongs to .* \(\d+\) \(was .* \(\d+\)\)\.$/);
   assert.equal(owner(), b, 'moved here');
   assert.match(await run('main', '!pr-owner r#5 main'), /^o\/r#5 now belongs to the hub \(main\)/);
   assert.equal(owner(), undefined, 'no thread: the PR counts on Main');
   await final(h, a, 'Still https://github.com/o/r/pull/5');
   assert.equal(owner(), undefined, 'a later mention does not take it back');
   assert.match(await run('main', '!pr-owner o/r#5'), /needs a target/);
-  assert.match(await run('main', `!pr-owner o/r#5 ${a}`), /now belongs to <#/);
+  assert.match(await run('main', `!pr-owner o/r#5 ${a}`), /now belongs to .* \(\d+\)/);
   assert.equal(owner(), a);
   assert.match(await run(b, '!pr-owner o/r#99'), /no PR o\/r#99 on the board/);
   assert.match(await run(b, '!pr-owner o/r#6 99999'), /is not here, main or an open thread id/);

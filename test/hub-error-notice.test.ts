@@ -54,7 +54,7 @@ test('error: once per (PR, head), owner thread, reason, session told; first poll
   const n = notices(h);
   assert.equal(n.length, 1);
   assert.equal(n[0]!.target, id);
-  assert.equal(n[0]!.mention, true);
+  assert.equal(n[0]!.silent, true, 'a thread line is quiet; Main is unread');
   assert.equal(n[0]!.text, `[o/r#5](${URL5}): automated review failed at bbbbbbb. Reason: \`clone failed\``);
   assert.equal(h.runner.sent.at(-1)!.text, `[automated, review] [o/r#5](${URL5}): automated review failed at bbbbbbb.`);
   await poll([e('b'.repeat(40))]);
@@ -81,13 +81,10 @@ test('error: hostile reason is sanitised and quoted in Discord, absent from the 
   assert.equal(sent, `[automated, review] [o/r#5](${URL5}): automated review failed at ddddddd.`);
 });
 
-test('error: no owner goes to main; failed send retried, recorded once', async (t) => {
+test('error: no owner goes to main; recorded once', async (t) => {
   const { h, poll } = await setup(t, []);
-  h.chat.failSay = new Error('discord down');
   await poll([e('9'.repeat(40), undefined, 9)]);
-  assert.equal(notices(h).length, 0);
-  await poll([e('9'.repeat(40), undefined, 9)]);
-  assert.equal(notices(h).length, 1, 'retried');
+  assert.equal(notices(h).length, 1);
   assert.equal(notices(h)[0]!.target, 'main');
   await poll([e('9'.repeat(40), undefined, 9)]);
   assert.equal(notices(h).length, 1);

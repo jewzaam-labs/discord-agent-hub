@@ -86,7 +86,7 @@ test('!compact runs dump -> /compact -> resume and posts only the closing note',
   assert.match(sentTexts(h)[3]!, /The context was compacted[^]*Read \/work\/handoff\/2026-12-15-x\.md and continue/);
   assert.equal(h.chat.said.length, said); // nothing posted yet
   await finish(h, id, 'Read it, continuing.');
-  const out = h.chat.texts(id).slice(-2);
+  const out = h.chat.allTexts(id).slice(-2);
   assert.equal(out[0], 'Read it, continuing.');
   assert.equal(out[1], `Compacted. Handoff note: ${HANDOFF}`);
   assert.equal(h.runner.sent.length, 4);

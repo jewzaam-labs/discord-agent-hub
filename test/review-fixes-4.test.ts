@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { FILE_LIMIT } from '../src/service/hub.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 
 const DAY = 24 * 3_600_000;
@@ -60,18 +61,21 @@ test('S38: start-up cleanup keeps a checkout an open thread uses and removes onl
 });
 
 test('S39: a handler finishing after a 410 reset does not move the replay cursor', async (t) => {
-  const h = await started(t);
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  const h = await started(t, {
+    settings: { drop: { url: 'https://drop.example', secretFile: 'x' } },
+    hub: {
+      dropSecret: Buffer.from('k'.repeat(32)),
+      deps: { putToDrop: async () => (await gate, { path: 'x', size: 1, sha256: 'ab' }) },
+    },
+  });
   const id = await h.thread();
   await say(h, id, 'go');
   await h.settle();
-  let open!: () => void;
-  const gate = new Promise<void>((r) => (open = r));
-  const real = h.chat.say.bind(h.chat);
-  h.chat.say = async (target, msg) => {
-    await gate;
-    return real(target, msg);
-  };
-  h.runner.emit({ type: 'assistant.text', key: id, text: 'slow', final: true });
+  const big = path.join(h.settings.sourceRoot, 'big.log');
+  fs.writeFileSync(big, Buffer.alloc(FILE_LIMIT + 1));
+  h.runner.emit({ type: 'assistant.text', key: id, text: `slow\n[[file:${big}]]`, final: true });
   await ticks();
   h.runner.failNext('events', 410);
   h.runner.closeStream();

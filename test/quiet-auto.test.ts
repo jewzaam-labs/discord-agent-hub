@@ -32,12 +32,12 @@ const st = (h: Harness) =>
   (h.hub as unknown as { store: { state: { threads: Record<string, { origin?: string }> } } }).store.state;
 const unread = (h: Harness, id: string) => h.hub.snapshot().unread[id] ?? 0;
 
-test('owner input: reply is unread and pings as before', async (t) => {
+test('owner input: reply is unread', async (t) => {
   const { h, id, base } = await setup(t);
   await owner(h, id, 'hello');
   await final(h, id, 'hi back');
   assert.equal(unread(h, id), base + 1);
-  const say = h.chat.said.find((m) => m.text === 'hi back')!;
+  const say = h.chat.replies.find((m) => m.text === 'hi back')!;
   assert.ok(!say.silent);
   assert.ok(!h.hub.history(id).find((m) => m.text === 'hi back')!.quiet);
   assert.equal(st(h).threads[id]!.origin, 'owner');
@@ -52,7 +52,7 @@ test('automatic input: replies (also self-started ones) are quiet and silent unt
   assert.equal(st(h).threads[id]!.origin, 'auto');
   await final(h, id, 'noted, cleaning up');
   await final(h, id, 'background task finished'); // a turn the session started itself
-  const say = (x: string) => h.chat.said.find((m) => m.text === x)!;
+  const say = (x: string) => h.chat.replies.find((m) => m.text === x)!;
   for (const x of ['noted, cleaning up', 'background task finished']) {
     assert.equal(say(x).silent, true, x);
     assert.equal(h.hub.history(id).find((m) => m.text === x)!.quiet, true, x);
@@ -90,7 +90,7 @@ test('notice lines for a thread are quiet and silent; the todo and Main notices 
   assert.equal(unread(h, id), base);
 });
 
-test('agent todo: add posts one notifying message, prefixed, listed on the board; done only its own', async (t) => {
+test('agent todo: add records one prefixed message, listed on the board; done only its own', async (t) => {
   const { h, id, put, poll, base } = await setup(t);
   const other = await h.thread('other');
   put('a.json', { op: 'todo-add', threadId: id, text: '  make the ghcr\n package public ' });
@@ -98,8 +98,8 @@ test('agent todo: add posts one notifying message, prefixed, listed on the board
   const posts = h.chat.said.filter((m) => /todo:/.test(m.text));
   assert.equal(posts.length, 1);
   assert.deepEqual(
-    [posts[0]!.text, posts[0]!.mention, !!posts[0]!.silent],
-    ['[agent] todo: make the ghcr package public', true, false],
+    [posts[0]!.text, !!posts[0]!.silent],
+    ['[agent] todo: make the ghcr package public', true], // the to-do list is the unread signal, not the chat line
   );
   assert.equal(unread(h, id), base); // the agent to-do is not unread
   const items = h.hub.snapshot().todos;

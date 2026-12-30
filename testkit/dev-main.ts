@@ -1,5 +1,5 @@
 // Dev entry: node testkit/dev-main.ts [--config-dir <dir>] [--port <n>]
-// Plain HTTP on 127.0.0.1, in-memory fake runner, no Discord. Never expose it. The real entry is src/main.ts.
+// Plain HTTP on 127.0.0.1, in-memory fake runner. Never expose it. The real entry is src/main.ts.
 // Without --config-dir it runs in a fresh temp folder (config and state), so it never touches the live hub's files.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, start } from '../src/main.ts';
 import { FakeRunner } from './fake-runner.ts';
-import { NullChat } from './null-chat.ts';
 
 export async function startDev(argv: string[]): ReturnType<typeof start> {
   const runner = new FakeRunner();
@@ -24,10 +23,7 @@ export async function startDev(argv: string[]): ReturnType<typeof start> {
   // HUB_DEV_VERSION=<id>|<subject> fakes the version (reload-chip-check restarts the dev hub with another one)
   const [vid, vsub = ''] = (process.env.HUB_DEV_VERSION ?? '').split('|');
   const version = vid ? { id: vid, short: vid.slice(0, 7), subject: vsub } : undefined;
-  const svc = await start(
-    { ...args, devInsecureLoopback: true },
-    { runner, chat: new NullChat(), ...(version ? { version } : {}) },
-  );
+  const svc = await start({ ...args, devInsecureLoopback: true }, { runner, ...(version ? { version } : {}) });
   for (const t of ['!new demo session', '!new second demo session'])
     await svc.hub.incoming({ threadId: 'main', text: t, origin: 'web' });
   return svc;

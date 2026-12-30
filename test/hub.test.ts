@@ -200,7 +200,7 @@ test('paused thread holds messages (and still moves the sort key); web text is n
   const up = await h.hub.saveUpload(id, 'y.txt', new Uint8Array(1));
   await h.hub.incoming({ threadId: id, text: 'one', origin: 'web', attachments: [up.handle] });
   assert.equal(h.runner.sent.length, 0);
-  assert.deepEqual(h.chat.texts(id), []);
+  assert.deepEqual(h.chat.texts(id), ['⏸ Paused. Messages are held until !resume.']); // the command reply only, not the held text
   const peek = await h.hub.incoming({ threadId: id, text: '!peek', origin: 'web' });
   assert.ok(peek.kind === 'text' && /1\. \[/.test(peek.text) && /attachment: .*y\.txt/.test(peek.text));
 });

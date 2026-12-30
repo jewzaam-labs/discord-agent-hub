@@ -48,12 +48,17 @@ const saved = (h: Harness) =>
 
 test('health: once per key to the owning session; first poll records without sending; a new key fires', async (t) => {
   const { h, poll } = await setup(t, [n('conflict:a')]); // there at start: recorded only
-  await owned(h);
+  const id = await owned(h);
   await poll([n('conflict:a')]);
   assert.equal(toSession(h, 'conflict:a').length, 0, 'old state is not announced');
   await poll([n('conflict:a'), n('conflict:b')]); // new base commit
   assert.equal(toSession(h, 'conflict:b').length, 1);
-  assert.equal(h.chat.said.filter((s) => /note conflict/.test(s.text)).length, 0, 'no Discord post for a session note');
+  const notes = h.hub.history(id).filter((m) => /note conflict/.test(m.text));
+  assert.deepEqual(
+    notes.map((m) => m.role),
+    ['inject'],
+    'a session note is an inject line, never a notice',
+  );
   await poll([n('conflict:b')]);
   assert.equal(toSession(h, 'conflict:b').length, 1, 'same key: not again');
   assert.equal(toSession(h, 'conflict:a').length, 0);
@@ -83,13 +88,10 @@ test('health: a note with a user part posts in the owning thread (Main when unkn
   assert.equal(h.chat.said.filter((s) => s.text === 'user post 2').length, 1, 'once');
 });
 
-test('health: a failed send is not recorded; the next poll retries and records once', async (t) => {
+test('health: the notice is recorded once', async (t) => {
   const { h, poll } = await setup(t, []);
-  h.chat.failSay = new Error('discord down');
   await poll([n('draft3h:x', { user: 'user post x' })]);
-  assert.equal(h.chat.said.filter((s) => s.text === 'user post x').length, 0);
-  await poll([n('draft3h:x', { user: 'user post x' })]);
-  assert.equal(h.chat.said.filter((s) => s.text === 'user post x').length, 1, 'retried');
+  assert.equal(h.chat.said.filter((s) => s.text === 'user post x').length, 1);
   await poll([n('draft3h:x', { user: 'user post x' })]);
   assert.equal(h.chat.said.filter((s) => s.text === 'user post x').length, 1);
   await h.hub.stop();

@@ -43,7 +43,7 @@ const DENY_NAME = new RegExp(
   'i',
 );
 export const MAX_FILES = 10;
-export const MAX_REQUEST_BYTES = 25 * 1024 * 1024; // Discord's request cap for bots
+export const MAX_REQUEST_BYTES = 25 * 1024 * 1024; // per message
 
 export interface FileOptions {
   roots: string[];

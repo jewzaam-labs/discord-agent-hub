@@ -6,15 +6,7 @@ import path from 'node:path';
 import { Hub } from '../src/service/hub.ts';
 import type { HubOptions } from '../src/service/hub.ts';
 import { RunnerError } from '../src/service/types.ts';
-import type {
-  ChatPort,
-  CommandResult,
-  HubSettings,
-  Question,
-  RunnerEvent,
-  RunnerPort,
-  RunnerSession,
-} from '../src/service/types.ts';
+import type { HubSettings, Question, RunnerEvent, RunnerPort, RunnerSession } from '../src/service/types.ts';
 
 export type FakeOp =
   'health' | 'listSessions' | 'putSession' | 'send' | 'answer' | 'expire' | 'interrupt' | 'stop' | 'remove' | 'events';
@@ -269,79 +261,52 @@ export class FakeClock {
   }
 }
 
-/** Records everything the hub does to Discord. */
-export class FakeChat implements ChatPort {
-  threads: { id: string; title: string }[] = [];
-  said: { target: string; text: string; files?: string[]; mention?: boolean; silent?: boolean; skip?: number }[] = [];
-  statuses: { threadId: string; name: string; asking: boolean; scheduled: boolean }[] = [];
-  archived: string[] = [];
-  asks: { threadId: string; q: Question }[] = [];
-  cancelled: string[] = [];
+type Posted = { target: string; text: string; files?: string[]; mention?: boolean; silent?: boolean };
+
+/**
+ * What the board gets from the hub, taken from its chat events. `said`: system and inject records (notices; mention = it counts as
+ * unread, silent = quiet). `replies`: the assistant records. The "Thread created" record is not a notice and is left out.
+ */
+export class BoardLog {
+  said: Posted[] = [];
+  replies: Posted[] = [];
+  all: Posted[] = []; // both, in order
   typings: { threadId: string; on: boolean }[] = [];
-  results: { target: string; r: CommandResult }[] = [];
-  /** The next say() rejects with this (once); failSayFiles: every say() that carries files rejects. */
-  failSay: Error | null = null;
-  failSayFiles: Error | null = null;
-  /** Every say() rejects with this until cleared. */
-  failSayAll: Error | null = null;
-  /** The next say() delivers this many chunks, then rejects with `sent` set (once). */
-  failSayAfter: number | null = null;
-  failCreate: Error | null = null;
-  /** The next setThreadStatus() rejects with this (once). */
-  failStatus: Error | null = null;
-  private n = 100;
-  async createThread(title: string): Promise<string> {
-    if (this.failCreate) throw this.failCreate;
-    const id = String(++this.n);
-    this.threads.push({ id, title });
-    return id;
+  private hub: Hub;
+  constructor(hub: Hub) {
+    this.hub = hub;
+    const seen = new Set<string>();
+    hub.subscribe((e) => {
+      if (e.type === 'typing') this.typings.push({ threadId: e.threadId, on: e.on });
+      if (e.type !== 'chat' || seen.has(e.message.id)) return;
+      const m = e.message;
+      if (m.role !== 'system' && m.role !== 'inject' && m.role !== 'assistant') return;
+      if (m.role === 'system' && m.text.startsWith('Thread created')) return;
+      seen.add(m.id);
+      const p: Posted = {
+        target: m.threadId,
+        text: m.text,
+        ...(m.files?.length ? { files: m.files.map((f) => f.path) } : {}),
+        ...(m.quiet ? { silent: true } : { mention: true }),
+      };
+      (m.role === 'assistant' ? this.replies : this.said).push(p);
+      this.all.push(p);
+    });
   }
-  async setThreadStatus(threadId: string, s: { name: string; asking: boolean; scheduled: boolean }): Promise<void> {
-    if (this.failStatus) {
-      const e = this.failStatus;
-      this.failStatus = null;
-      throw e;
-    }
-    this.statuses.push({ threadId, ...s });
+  /** Open threads in creation order (the dev ids count up). */
+  get threads(): { id: string; title: string }[] {
+    return this.hub
+      .snapshot()
+      .sessions.map((s) => ({ id: s.id, title: s.name }))
+      .sort((a, b) => Number(a.id) - Number(b.id));
   }
-  async archiveThread(threadId: string): Promise<void> {
-    this.archived.push(threadId);
-  }
-  unarchived: string[] = [];
-  failUnarchive: Error | null = null;
-  async unarchiveThread(threadId: string): Promise<void> {
-    if (this.failUnarchive) throw this.failUnarchive;
-    this.unarchived.push(threadId);
-  }
-  async say(target: string, msg: { text: string; files?: string[]; mention?: boolean; skip?: number }): Promise<void> {
-    if (this.failSayAll) throw this.failSayAll;
-    if (this.failSayAfter !== null) {
-      const sent = this.failSayAfter;
-      this.failSayAfter = null;
-      throw Object.assign(new Error('partial'), { sent });
-    }
-    if (this.failSay) {
-      const e = this.failSay;
-      this.failSay = null;
-      throw e;
-    }
-    if (this.failSayFiles && msg.files?.length) throw this.failSayFiles;
-    this.said.push({ target, ...msg });
-  }
-  async ask(threadId: string, q: Question): Promise<void> {
-    this.asks.push({ threadId, q });
-  }
-  async cancelAsk(threadId: string): Promise<void> {
-    this.cancelled.push(threadId);
-  }
-  typing(threadId: string, on: boolean): void {
-    this.typings.push({ threadId, on });
-  }
-  async sayResult(target: string, r: CommandResult): Promise<void> {
-    this.results.push({ target, r });
-  }
+  /** Texts of the notices (not the assistant replies). */
   texts(target?: string): string[] {
     return this.said.filter((s) => target === undefined || s.target === target).map((s) => s.text);
+  }
+  /** Texts of notices and replies, in order. */
+  allTexts(target?: string): string[] {
+    return this.all.filter((s) => target === undefined || s.target === target).map((s) => s.text);
   }
 }
 
@@ -349,7 +314,7 @@ export class FakeChat implements ChatPort {
 export interface Harness {
   hub: Hub;
   runner: FakeRunner;
-  chat: FakeChat;
+  chat: BoardLog;
   clock: FakeClock;
   settings: HubSettings;
   dir: string;
@@ -386,18 +351,18 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     ...o.settings,
   };
   const runner = new FakeRunner();
-  const chat = new FakeChat();
   const clock = new FakeClock();
   const logs: unknown[][] = [];
+  let n = 100;
   const hub = new Hub({
     runner,
-    chat,
     settings,
     clock,
     log: recordingLogger(logs),
     ...o.hub,
-    deps: { homeDir: path.join(dir, 'home'), ...o.hub?.deps },
+    deps: { homeDir: path.join(dir, 'home'), threadId: () => String(++n), ...o.hub?.deps }, // ids 101, 102, ...
   });
+  const chat = new BoardLog(hub);
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     await hub.idle();
@@ -412,10 +377,9 @@ export function makeHub(o: { settings?: Partial<HubSettings>; hub?: Partial<HubO
     logs,
     settle,
     async thread(title = 'work') {
-      const r = await hub.incoming({ threadId: 'main', text: `!new ${title}`, origin: 'web' });
-      const m = /<#(\d+)>/.exec(r.kind === 'text' ? r.text : '');
-      if (!m) throw new Error(`no thread created: ${JSON.stringify(r)}`);
-      return m[1]!;
+      const r = await hub.newThreadFromBoard(title);
+      if (!r.threadId) throw new Error(`no thread created: ${r.text}`);
+      return r.threadId;
     },
     async cleanup() {
       await hub.stop();

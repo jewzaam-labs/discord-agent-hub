@@ -98,7 +98,7 @@ const setup = async (t: { after(f: () => unknown): void }) => {
 
 test('delivery: framed message with spokesperson and quiet rule; no board lines, no Discord posts', async (t) => {
   const { h, a, b, put, poll, to, sys, dir } = await setup(t);
-  const said = h.chat.said.length;
+  const said = h.chat.all.length;
   const lines = h.hub.history(a).length + h.hub.history(b).length;
   put({ from: a, to: b, text: 'please check X', hop: 1 }); // alpha is the spokesperson
   await poll();
@@ -114,7 +114,7 @@ test('delivery: framed message with spokesperson and quiet rule; no board lines,
   assert.match(m[0]!, new RegExp(`thread-send\\.mjs.* --to ${a} --reply-to-hop 2 --spokesperson ${a} -- `));
   assert.match(m[0]!, /you may do the requested work/);
   assert.doesNotMatch(m[0]!, /own scope|own repo|owns/);
-  assert.equal(h.chat.said.length, said, 'nothing posted to Discord');
+  assert.equal(h.chat.all.length, said, 'nothing recorded');
   assert.equal(h.hub.history(a).length + h.hub.history(b).length, lines, 'nothing on the board');
   assert.deepEqual(
     sys(a)
@@ -139,19 +139,19 @@ test('the spokesperson is told to post one summary; a non-spokesperson final is 
   // beta speaks: its final goes out
   h.runner.emit({ type: 'assistant.text', key: b, text: 'summary for the owner', final: true });
   await h.settle();
-  assert.ok(h.chat.said.some((m) => m.target === b && /summary for the owner/.test(m.text)));
+  assert.ok(h.chat.replies.some((m) => m.target === b && /summary for the owner/.test(m.text)));
   // alpha is not the spokesperson: a thread message starts a turn whose final is suppressed
   put({ from: b, to: a, spokesperson: b, hop: 1 });
   await poll();
   h.runner.emit({ type: 'assistant.text', key: a, text: 'chatter', final: true });
   h.runner.emit({ type: 'turn.finished', key: a, result: 'success' } as never);
   await h.settle();
-  assert.ok(!h.chat.said.some((m) => m.target === a && /chatter/.test(m.text)));
+  assert.ok(!h.chat.replies.some((m) => m.target === a && /chatter/.test(m.text)));
   assert.ok(!h.hub.history(a).some((m) => /chatter/.test(m.text)));
   // after the turn, alpha speaks again
   h.runner.emit({ type: 'assistant.text', key: a, text: 'later', final: true });
   await h.settle();
-  assert.ok(h.chat.said.some((m) => m.target === a && /later/.test(m.text)));
+  assert.ok(h.chat.replies.some((m) => m.target === a && /later/.test(m.text)));
 });
 
 test('refusals go to the sender session, not the board or Discord', async (t) => {
@@ -164,10 +164,10 @@ test('refusals go to the sender session, not the board or Discord', async (t) =>
   put({ from: '999999', to: a }); // unknown sender: dropped
   put({ from: a, to: b, text: '' });
   put({ from: a, to: b, spokesperson: '555' }); // neither thread
-  const said = h.chat.said.length;
+  const said = h.chat.all.length;
   await poll();
   assert.equal(to(b).length, 0);
-  assert.equal(h.chat.said.length, said);
+  assert.equal(h.chat.all.length, said);
   const told = to(a);
   assert.equal(told.length, 3);
   assert.ok(told.some((x) => /to alpha not delivered: a thread cannot message itself/.test(x)));
@@ -326,11 +326,11 @@ test('held peer message for a non-spokesperson: its reply is suppressed after re
   await poll();
   await h.hub.incoming({ threadId: b, text: '!resume', origin: 'web' });
   await turnEnds(h, b, 'chatter after release');
-  assert.ok(!h.chat.said.some((m) => m.target === b && /chatter/.test(m.text)));
+  assert.ok(!h.chat.replies.some((m) => m.target === b && /chatter/.test(m.text)));
   h.runner.emit({ type: 'turn.finished', key: b, result: 'success' } as never);
   await h.settle();
   await turnEnds(h, b, 'owner turn');
-  assert.ok(h.chat.said.some((m) => m.target === b && /owner turn/.test(m.text)));
+  assert.ok(h.chat.replies.some((m) => m.target === b && /owner turn/.test(m.text)));
 });
 
 test('held batch with owner text, or for the spokesperson, is not suppressed', async (t) => {
@@ -341,12 +341,12 @@ test('held batch with owner text, or for the spokesperson, is not suppressed', a
   await h.hub.incoming({ threadId: b, text: 'owner says hi', origin: 'web' }); // held with it
   await h.hub.incoming({ threadId: b, text: '!resume', origin: 'web' });
   await turnEnds(h, b, 'mixed reply');
-  assert.ok(h.chat.said.some((m) => m.target === b && /mixed reply/.test(m.text)));
+  assert.ok(h.chat.replies.some((m) => m.target === b && /mixed reply/.test(m.text)));
   // spokesperson target
   await h.hub.incoming({ threadId: a, text: '!pause', origin: 'web' });
   put({ from: b, to: a, spokesperson: a });
   await poll();
   await h.hub.incoming({ threadId: a, text: '!resume', origin: 'web' });
   await turnEnds(h, a, 'summary');
-  assert.ok(h.chat.said.some((m) => m.target === a && /summary/.test(m.text)));
+  assert.ok(h.chat.replies.some((m) => m.target === a && /summary/.test(m.text)));
 });
