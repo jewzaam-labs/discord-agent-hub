@@ -114,6 +114,7 @@ export function createServer(o: ServerOptions) {
   ].join('; ');
 
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
+  const alertLimit = new RateLimit(30, 60_000, now); // Alertmanager groups and repeats; 30 a minute per source is far above its rate
   const pingLimit = new RateLimit(120, 60_000, now); // recording start/stop/heartbeat pings: one heartbeat per 30 s is the norm
   const decodeSegment = (s: string): string => {
     try {
@@ -321,7 +322,9 @@ data: ${JSON.stringify(e.prefs)}
       return send(res, ready ? 200 : 503, { ready, ...h });
     }
 
-    if (method === 'POST') {
+    // POST /api/alert is exempt from the Origin check: Alertmanager sends no Origin. It is only a doorbell that
+    // triggers a Prometheus read; the request body is never used. Tailnet-only and rate limited.
+    if (method === 'POST' && p !== '/api/alert') {
       const origin = req.headers.origin;
       if (typeof origin !== 'string' || !allowedOrigins().includes(origin)) throw new HttpError(403, 'bad origin');
     }
@@ -357,6 +360,23 @@ data: ${JSON.stringify(e.prefs)}
       throw new HttpError(404, 'not found');
     }
     if (method !== 'POST') throw new HttpError(404, 'not found');
+
+    if (p === '/api/alert') {
+      if (!hub.alertsDoorbell) throw new HttpError(404, 'alerts are not configured');
+      if (!alertLimit.take(source)) throw new HttpError(429, 'rate limit');
+      const ct = req.headers['content-type'];
+      if (ct && !/json/i.test(ct)) throw new HttpError(415, 'json expected');
+      const body = await readBody(req, 1024 * 1024);
+      if (body.length) {
+        try {
+          JSON.parse(body.toString('utf8'));
+        } catch {
+          throw new HttpError(400, 'invalid json');
+        }
+      }
+      if (!hub.alertsDoorbell()) throw new HttpError(404, 'alerts are not configured');
+      return send(res, 200, { ok: true });
+    }
 
     if (
       p === '/api/voice/part' ||

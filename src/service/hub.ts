@@ -533,9 +533,10 @@ export class Hub implements HubApi {
       });
   }
 
-  /** A message of the alerts channel (HubApi); a no-op when alerts are not configured. */
-  alertsDoorbell(): void {
+  /** The alert doorbell (HubApi); false (nothing done) when alerts are not configured. */
+  alertsDoorbell(): boolean {
     this.alerts?.doorbell();
+    return !!this.alerts;
   }
 
   setDiscordUp(up: boolean): void {
