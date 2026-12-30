@@ -4,19 +4,29 @@ import assert from 'node:assert/strict';
 import { Schedules } from '../src/service/schedules.ts';
 import { normalizeState } from '../src/service/state.ts';
 
-test('normalizeState warns about malformed threads, folders, groups and pending finals', () => {
+test('normalizeState warns about malformed threads, folders and groups', () => {
   const warns: string[] = [];
   normalizeState(
     {
       threads: { a: 5, b: { name: 'ok' } },
       folders: { x: 1 },
       groups: [{ id: 'g' }, null],
-      pendingFinals: { t: 'x', u: [{ text: 1 }] },
     },
     (m) => warns.push(m),
   );
-  assert.equal(warns.length, 4, JSON.stringify(warns));
+  assert.equal(warns.length, 3, JSON.stringify(warns));
   assert.ok(warns.every((w) => /dropped \d+ malformed/.test(w)));
+});
+
+test('an old hub.json with pendingFinals still loads and the key is ignored', () => {
+  const warns: string[] = [];
+  const s = normalizeState(
+    { threads: { a: { name: 'A' } }, pendingFinals: { a: [{ text: 'x', mention: true }], b: 'junk' } },
+    (m) => warns.push(m),
+  );
+  assert.equal(s.threads['a']?.name, 'A');
+  assert.ok(!('pendingFinals' in s));
+  assert.deepEqual(warns, []);
 });
 
 test('a dropped schedule item is logged', async () => {

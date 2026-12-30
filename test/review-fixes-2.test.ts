@@ -49,7 +49,7 @@ test('I0: the gzip copy of an oversize file passes the real validate (hub + adap
 test('I2: an absurd duration is refused by !in and schedules nothing', async (t) => {
   const h = await started(t);
   const id = await h.thread();
-  const r = await h.hub.incoming({ threadId: id, text: '!in 99999999h x', origin: 'discord' });
+  const r = await h.hub.incoming({ threadId: id, text: '!in 99999999h x', origin: 'web' });
   assert.match((r as { text: string }).text, /at most 366 days/);
   assert.equal(h.hub.snapshot().schedules.length, 0);
 });

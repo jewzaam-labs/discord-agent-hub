@@ -208,7 +208,6 @@ export async function start(
     if (adapter) {
       adapter.attach(hub);
       if (bootClient) detachBootLog(bootClient);
-      hub.setDiscordUp(true);
     }
 
     const web = createServer({

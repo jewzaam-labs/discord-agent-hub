@@ -14,7 +14,7 @@ The hub for Claude Code agent sessions: a browser board, a state and command ser
 
 ## Overview
 
-v1: Discord adapter (threads, polls, voice, files), command and state service (sessions, schedules, to-dos, PR chips, rules delivery), browser board served over HTTPS on the tailnet (no sign-in), and a separate drop endpoint for large files.
+v1: Discord adapter (threads, polls, voice, files), command and state service (sessions, schedules, to-dos, PR chips, rules delivery), browser board served over HTTPS on the tailnet (no sign-in), and a separate drop endpoint for large files. The board is the record: messages typed there are not copied to Discord, reminders and final replies do not wait for Discord, and readiness (`/readyz`) reports only the session service and the drop.
 
 File attachments are limited to `fileRoots`, which defaults to `<stateDir>/out`. `sourceRoot` and the temp folder must be listed in `fileRoots` explicitly to be attachable.
 

@@ -353,7 +353,7 @@ function adapterRig(webhookId: string | null = 'WH') {
     on: (e: string, fn: (...a: unknown[]) => void) => handlers.set(e, fn),
     channels: { fetch: async () => null },
   };
-  const hub = { setDiscordUp: () => {}, alertsDoorbell: () => void rings++ } as unknown as HubApi;
+  const hub = { alertsDoorbell: () => void rings++ } as unknown as HubApi;
   const a = new DiscordAdapter({
     client: client as unknown as DClient,
     config: {

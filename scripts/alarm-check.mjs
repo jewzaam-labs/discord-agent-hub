@@ -40,7 +40,6 @@ const settle = async () => {
     await new Promise((r) => setTimeout(r, 300));
   }
 };
-hub.setDiscordUp(true); // reminders wait for Discord
 const due = now - 1000;
 for (const [tid, text] of [
   [P, 'Check the Pi backup finished and the restore drill ran.'],
