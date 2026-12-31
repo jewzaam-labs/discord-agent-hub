@@ -350,7 +350,7 @@ export interface HubSettings {
   };
   runner: { url: string; tokenFile?: string };
   /** Bearer token file for /hub-api/* (scripts in cluster sandboxes). Absent = the endpoints are off. */
-  hubTools?: { tokenFile: string };
+  hubTools?: { tokenFile: string; port: number };
   drop?: { url: string; secretFile: string; folderRoot?: string };
   alerts?: {
     threadName: string;

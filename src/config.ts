@@ -211,7 +211,9 @@ export function loadSettings(
       url: optUrl(runner, 'url', 'runner.url', true) ?? DEFAULT_RUNNER_URL,
       ...(tokenFile ? { tokenFile } : {}),
     },
-    ...(hubToolsFile ? { hubTools: { tokenFile: hubToolsFile } } : {}),
+    ...(hubToolsFile
+      ? { hubTools: { tokenFile: hubToolsFile, port: optInt(hubTools, 'port', 'hubTools.port', 1, 65535) ?? 8444 } }
+      : {}),
     ...(dropOut ? { drop: dropOut } : {}),
     ...(alerts ? { alerts } : {}),
     transcribeCommand: (tc as string[] | undefined) ?? transcribeDefault(sourceRoot),

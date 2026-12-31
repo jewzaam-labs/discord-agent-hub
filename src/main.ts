@@ -170,7 +170,7 @@ export async function start(
     };
     const web = createServer({
       hub,
-      settings: settings.board,
+      settings: { ...settings.board, hubToolsPort: settings.hubTools?.port },
       log: log.child('hub.web'),
       devInsecureLoopback: dev,
       hubTools: hubTools(),

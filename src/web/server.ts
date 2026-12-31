@@ -24,6 +24,8 @@ export interface ServerSettings {
   tlsCert?: string;
   tlsKey?: string;
   origin?: string;
+  /** Port of the /hub-api listener; absent = no listener. */
+  hubToolsPort?: number;
 }
 
 export interface ServerOptions {
@@ -101,6 +103,7 @@ export function createServer(o: ServerOptions) {
   const host = dev ? '127.0.0.1' : o.settings.host;
   const publicDir = o.publicDir ?? path.resolve(import.meta.dirname, 'public');
   let port = o.settings.port;
+  let hubPort: number | undefined;
 
   const connect = ["'self'", o.dropOrigin].filter(Boolean).join(' ');
   // style-src allows inline styles because the board sets style attributes; scripts stay external-only.
@@ -324,20 +327,6 @@ data: ${JSON.stringify(e.prefs)}
       const ready = h.runner && h.drop !== false;
       if (p === '/healthz') return send(res, 200, { ok: true, ...h });
       return send(res, ready ? 200 : 503, { ready, ...h });
-    }
-
-    if (p.startsWith('/hub-api/') && o.hubTools) {
-      // no browser here, so no Origin check: the bearer token is the only credential
-      if (!o.hubTools.authorized(req)) {
-        if (!hubToolsLimit.take(source)) throw new HttpError(429, 'too many requests');
-        throw new HttpError(401, 'bad token');
-      }
-      if (method === 'POST' && p === '/hub-api/inject') {
-        await o.hubTools.inject(req);
-        return send(res, 202, { ok: true });
-      }
-      if (method === 'GET') return send(res, 200, o.hubTools.read(p.slice('/hub-api/'.length), url.searchParams));
-      throw new HttpError(404, 'not found');
     }
 
     // POST /api/alert is exempt from the Origin check: Alertmanager sends no Origin. It is only a doorbell that
@@ -677,19 +666,64 @@ data: ${JSON.stringify(e.prefs)}
 
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
 
+  // /hub-api lives on its own port (hubToolsPort) and nothing else does: sandboxes are admitted to that port only, never to the board's.
+  // No browser here, so no Origin check: the bearer token is the only credential. A source over the limit is refused before its token is looked at.
+  async function hubRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const p = url.pathname;
+    const source = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (!p.startsWith('/hub-api/')) throw new HttpError(404, 'not found');
+    if (!hubToolsLimit.canTake(source)) throw new HttpError(429, 'too many requests');
+    if (!o.hubTools!.authorized(req)) {
+      hubToolsLimit.take(source);
+      throw new HttpError(401, 'bad token');
+    }
+    if (req.method === 'POST' && p === '/hub-api/inject') {
+      await o.hubTools!.inject(req);
+      return send(res, 202, { ok: true });
+    }
+    if (req.method === 'GET') return send(res, 200, o.hubTools!.read(p.slice('/hub-api/'.length), url.searchParams));
+    throw new HttpError(404, 'not found');
+  }
+  const hubHandler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    res.setHeader('Cache-Control', 'no-store');
+    hubRoute(req, res).catch((e: unknown) => {
+      if (res.headersSent) return res.destroy();
+      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+      o.log?.error('hub-api request failed', { method: req.method, detail: full(e) });
+      send(res, 500, { error: 'internal error' });
+    });
+  };
+  const hubServer =
+    o.hubTools && o.settings.hubToolsPort !== undefined
+      ? tls
+        ? https.createServer(tls, hubHandler)
+        : http.createServer(hubHandler)
+      : undefined;
+
   return {
+    /** The /hub-api port actually bound (0 asks for any free port); undefined when it is off. */
+    hubToolsPort: () => hubPort,
     listen(): Promise<{ host: string; port: number }> {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, host, () => {
           const a = server.address();
           if (a && typeof a === 'object') port = a.port;
-          resolve({ host, port });
+          if (!hubServer) return resolve({ host, port });
+          hubServer.once('error', reject);
+          hubServer.listen(o.settings.hubToolsPort, host, () => {
+            const h = hubServer.address();
+            if (h && typeof h === 'object') hubPort = h.port;
+            resolve({ host, port });
+          });
         });
       });
     },
     close(): Promise<void> {
       return new Promise((resolve) => {
+        hubServer?.close();
+        hubServer?.closeAllConnections();
         server.close(() => resolve());
         server.closeAllConnections();
       });
