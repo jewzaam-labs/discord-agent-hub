@@ -349,6 +349,8 @@ export interface HubSettings {
     origin?: string; // public https origin for Origin checks, e.g. https://hub.home:8443
   };
   runner: { url: string; tokenFile?: string };
+  /** Bearer token file for /hub-api/* (scripts in cluster sandboxes). Absent = the endpoints are off. */
+  hubTools?: { tokenFile: string };
   drop?: { url: string; secretFile: string; folderRoot?: string };
   alerts?: {
     threadName: string;
