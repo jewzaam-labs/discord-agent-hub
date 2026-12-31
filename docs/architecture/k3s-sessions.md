@@ -2,7 +2,7 @@
 
 # Claude sessions on k3s (phase 3 design)
 
-Status: proposed 2026-12-31. Nothing here is built. Phase 2 (the hub as the Argo app `gitops/apps/discord-agent-hub` in `jewzaam-labs/setup-k3s`) is live; its `runner.url` still points at the laptop runner, so the board shows the runner offline. This document decides what can be decided from the code and the OpenShell v0.1.13 docs and lists what cannot. Nothing was run on the cluster; every claim is marked **verified** (read in code or docs, source given) or **unverified**.
+Status: decided 2026-12-31 (credential model by the owner); only the document and the build slices exist. Nothing was run on the cluster; every claim is marked **verified** (read in code or docs) or **unverified**.
 
 ## Goal
 
@@ -24,73 +24,53 @@ The hub talks to a runner that executes Claude Code sessions inside the cluster:
 | `sandbox exec` stdin: the 0.1.13 docs say the CLI waits at most 200 ms for stdin EOF and then streams the rest. The knowledgebase measured buffering until EOF with the 0.1.9 CLI. A long-lived stream-json session over exec is therefore not shown to work.                                                                                                                                                    | conflicting, unmeasured on 0.1.13 CLI                                              |
 | Sandboxes in `openshell-sandboxes` use `longhorn-1x` storage and are "throwaway"; whether `/sandbox` survives a sandbox restart is a driver setting (`workspace_storage` PVC default, `persist_workspace` for Docker).                                                                                                                                                                                           | verified (values.yaml, configuration docs) / unverified for our driver             |
 
-## Placement options
+Also verified (OpenShell v0.1.13 `how-it-works/gateways/configuration`, "External Resource Admission"): the typed Kubernetes driver config does **not** support caller-selected Secret or ConfigMap volumes or environment references. A cluster Secret therefore cannot be mounted into a sandbox pod. Only providers (placeholder plus proxy swap) carry a credential in.
+
+## Decided model (owner, 2026-12-31)
 
 ```text
-A  runner pod            hub --NetworkPolicy--> runner Deployment (pod boundary)
-                                                 `-- claude children, credentials in pod env
-B  runner in a sandbox   hub --gateway service URL--> sandbox (main process = runner)
-                                                 `-- claude children, provider placeholders
-C  sandbox per session   hub --> runner pod --openshell exec (stdin stream)--> sandbox per session
-                                                 `-- claude, provider placeholders
+hub pod --(gateway service URL, runner bearer token)--> sandbox "runner" (main process = runner)
+                                                           |-- claude children (runner has no token)
+setup-k3s bootstrap Job (holds the sealed tokens, once)    |-- providers: claude-runner, github-runner (placeholders only)
+   `-- openshell: providers, sandbox create, rules upload  `-- /sandbox/source/.claude/rules (read-only clone of thelenorith/claude-rules)
 ```
 
-- **A. Runner Deployment, Claude as child processes (no runner change).** One pod in a new namespace `discord-agent-runner`, Argo-managed like the hub. Smallest and fully GitOps. Weakness: the Claude token and the GitHub token are environment variables of a pod whose sessions can run any tool, so any session (and any prompt injection it reads) can print them. The review-orchestrator design ranks exactly this "token in the sandbox environment" as the weakest option and allows it only with the owner's explicit sign-off (`automated-review-agent` `docs/design-k3s-orchestrator.md`, "Claude credential"). It does not mirror what the review agent does.
-- **B. The whole runner is the main process of one long-lived OpenShell sandbox.** Keeps the stream local and the provider model (Claude token never in the sandbox). Needs: the gateway service routing switched on, wildcard DNS and a certificate for the base domain that the hub trusts, someone to create the sandbox (Argo cannot; a bootstrap Job like `automated-review-bootstrap` could), persistence of the runner state and transcripts across a sandbox restart, and a GitHub credential path (a second provider; whether `gh` and `git` work through the placeholder is unverified). Every one of these is unverified.
-- **C. One sandbox per session.** Best isolation (a session cannot see another's files, one provider-held token). Needs a runner change (a remote host adapter that drives `claude` over `sandbox exec` and reconnects), depends on exec stdin streaming (conflicting evidence above), and puts an operator-level gateway certificate in the runner pod (the review design lists that as a gate). Largest change.
+1. **Claude auth: gateway provider, exactly as `automated-review-bootstrap`.** The Job holds the `claude setup-token` OAuth token (SealedSecret), creates provider `claude-runner`, attaches it to the sandbox. The sandbox sees `openshell:resolve:env:...`; the proxy swaps the value on egress to `api.anthropic.com`. The runner, the Job's pod after it exits, and every session never hold the token as a file or a usable value.
+2. **GitHub token: the agents' bot account token, also a provider (`github-runner`).** The owner's wish to mount it from a cluster Secret into the sandbox pod is **not possible**: see the correction above. The provider path is the same mechanism and keeps the value out of the pod too; endpoints `api.github.com` and `github.com` on 443. Whether `gh` and `git` over https work through the placeholder (header injection for `gh`, basic auth for `git`) is unverified. Accepted residual risk: destructive actions in private repos by the bot account.
+3. **The runner pod holds neither token.** There is no runner Deployment: the runner is the main process of the sandbox, which has only placeholders. Only the hub holds a GitHub token (own SealedSecret, hub app, to read PR status for the board).
+4. **Rules.** The Job (the only holder of the read-only deploy key for `thelenorith/claude-rules`, SealedSecret) clones `main` and uploads it to `/sandbox/source/.claude/rules` in the sandbox. A CronJob repeats it every 5 minutes (the curator pushes each change). `openssh-client` is in the Job image because `sandbox upload` shells out to `ssh`. The hub keeps its own clone (own key Secret, init container) for `rulesFiles`.
+5. **Hub to runner.** The runner listens on loopback in the sandbox (no TLS needed) and is published with `openshell service expose <sandbox> 8420 --authorization-mode bearer-passthrough` (create-time `--expose 8420`). The hub calls the gateway service URL with the runner bearer token. The token is a SealedSecret shared by the Job (writes it into the sandbox over `sandbox exec` stdin, mode 600) and the hub (`runner.tokenFile`).
+6. **Session cap and storage.** `cap: 2`; the sandbox gets `--cpu 2 --memory 4Gi` (request equals limit on Kubernetes; unmeasured, resize from `kubectl top`). The state, transcripts and workspace live on the sandbox's `/sandbox` volume; whether it survives a sandbox restart is unverified, so the first slice treats a restart as losing session history (the Claude session resumes only when the transcript survived).
 
-## Recommendation
+## Blockers, stated precisely (not testable without the cluster)
 
-Decide A versus B or C first (open decision 1); everything else in this document holds for all three and is written for A, the only option that needs no unverified OpenShell behaviour. If the owner accepts the weaker credential model for a first slice, A is built and B or C replaces it later without touching the hub: the hub only knows `runner.url`.
-
-## What holds for every option
-
-**Hub to runner.** `runner.url` becomes `https://discord-agent-runner.discord-agent-runner.svc.cluster.local:8420` (Service of the runner namespace; with B, the gateway service URL). The runner serves TLS from a cert-manager certificate (the cluster already has a CA issuer pattern in `gitops/apps/openshell`); the hub trusts that CA. NetworkPolicy: the runner namespace is default-deny both ways; ingress only from pods labelled `app: discord-agent-hub` in namespace `discord-agent-hub` on 8420; the hub namespace gains one egress rule to the runner pod on 8420 (its current policy blocks all private ranges). The hub's `/readyz` stays out of the readiness probe so a down runner does not pull the board.
-
-**Runner token.** One shared bearer token, 43 characters `[A-Za-z0-9_-]`, generated by a seal script and never printed: a SealedSecret in each of the two namespaces (a Secret cannot cross namespaces), mounted read-only into the runner config folder and referenced by the hub's `runner.tokenFile`. Whether the runner's owner-only check accepts a Secret volume under `fsGroup` is unverified; if it does not, the mount uses mode `0400` and the runner's uid as owner, or the check gets an explicit allowance (a runner change).
-
-**Claude auth.** A subscription OAuth token from `claude setup-token`, headless (`CLAUDE_CODE_OAUTH_TOKEN`), sealed as a SealedSecret by `make seal-claude-token` (same shape as `scripts/seal-openshell-kek.sh`: hidden prompt, straight into `kubeseal`, never on disk, never printed). Option A: the Secret is an env var of the runner container. Options B and C: only the bootstrap Job reads it and creates the OpenShell provider, as `automated-review-bootstrap` does for `claude-review`.
-
-**GitHub token.** Sessions open PRs (`gh pr create`, `pr-create.mjs`), so they need a GitHub credential: a fine-grained token or the GitHub App installation already used by the review agent, sealed by `make seal-github-token`. Same placement rule as the Claude token. Scope is an open decision (2).
-
-**Global rules (`thelenorith/claude-rules`, private, branch `main`, files at the repo root).** Sessions load rules from `<sourceRoot>/.claude/rules`, so that folder is a read-only clone of this repo inside the session workspace:
-
-- Access: a read-only deploy key on `thelenorith/claude-rules`, sealed by `make seal-claude-rules-key` (owner adds the public half as a deploy key; the agent never sees the private half). The Secret is mounted into the clone container only, never into the runner container.
-- Clone and refresh: an init container clones at pod start; a small sidecar (git-sync style, `git fetch` plus `reset --hard origin/main` on a timer, default 5 minutes) keeps it current, because the curator commits and pushes each change. The clone lives on the workspace volume at `<sourceRoot>/.claude/rules`, mounted read-only for the runner container. Refresh at session start (instead of a timer) would need a runner hook and is not assumed.
-- The hub reads rules too (it inlines `rulesFiles` into `appendSystemPrompt`). Its state volume is a different pod's ReadWriteOnce claim, so the hub namespace gets its own clone container and its own sealed key; the hub's `rulesFiles` then point at that clone.
-- Rules are data to the session, not a place it can write: the mount is read-only and the remote has no write access.
-
-**Workspace storage.** One PVC (`longhorn`, ReadWriteOnce, backed up like the hub's) mounted at `/work` in the runner pod: `<sourceRoot>=/work/source` (allowedRoots), `/work/source/.claude/rules` (the clone above), one folder per session thread, and the runner state folder (events, host secrets). Claude's `~/.claude` (transcripts for `--resume`) lives on the same volume via `HOME=/work/home`. Pod restart ends live sessions; the next message resumes by id. One pod and `Recreate`, as for the hub.
-
-**Image (`discord-agent-runner`, published to GHCR by CI, pinned by digest through the image-bump bot).** `node:26-bookworm-slim` as the hub image, plus `git`, `gh`, `openssh-client` (deploy key clone), `ca-certificates`, `jq`, and `@anthropic-ai/claude-code` installed with `npm --ignore-scripts` at a pinned version (the review sandbox uses 2.1.352; the version to use is open). Non-root uid 1000, read-only root filesystem where the tools allow it, no service account token (`automountServiceAccountToken: false`). Hub scripts (`pr-create.mjs`, `thread-send.mjs`, `todo.mjs`) are not in this image: they assume the hub's state folder (open decision 3).
-
-**Session cap.** The runner's `cap` (default 2) is the cap; pod memory is its bound: requests and a memory limit sized per `docs/standards/kubernetes-resources.md` in setup-k3s (no CPU limit). One Claude process is assumed to need on the order of 1 GiB; this is **unmeasured**, so the first slice runs `cap: 2` with a 4 GiB limit and is resized from `kubectl top`. The hub's `maxLiveSessions` must not exceed the runner's `cap`.
-
-**Egress of the runner pod (option A).** DNS, `api.anthropic.com` and GitHub on 443 (NetworkPolicy has no host names: the public-443 rule of the hub's `allow-public-https-egress`, private, link-local, CGNAT and kube-apiserver ranges excluded), nothing else. Options B and C get the per-binary host allow-list of an OpenShell policy instead.
+- **B1. Inbound reach.** The Helm chart defaults `enable_gateway_service_routing` to `false`; `gitops/apps/openshell/values.yaml` does not set it. Enabling it needs a base domain with wildcard DNS resolvable from the hub pod and a certificate the hub trusts (changing `server_sans` reissues the gateway certificate that the review orchestrator uses). The slice does not touch the shared gateway: the hub's `runner.url` change stays in a PR that is not merged until the owner enables routing (open decision 1).
+- **B2. Long stream-json session in a sandbox.** The runner, not exec, runs `claude` inside the sandbox, so exec stdin streaming is not needed. What is unverified: that `claude -p --input-format stream-json` works with a provider placeholder token (`claude -p` through `sandbox exec` did; a `claude -p` started from Claude's own Bash tool did not inherit the variable, which is irrelevant here because the runner starts Claude with the sandbox environment).
+- **B3. GitHub through a provider** (item 2).
+- **Fallback if B2 or B3 fails:** the token becomes a sandbox environment variable (`sandbox create --env`, the review design's "weakest option"); this is the owner's accepted fallback and never a runner-held token.
 
 ## What the owner does by hand
 
-Each is a todo; the agent writes the target or runbook line and never handles the value.
+All in `setup-k3s` unless noted; the agent writes the targets and never handles a value.
 
-1. `claude setup-token` on the laptop (login), then `make seal-claude-token` in `setup-k3s` (WSL controller, hidden prompt); commit the sealed file.
-2. Create the GitHub credential (fine-grained token or App installation), then `make seal-github-token`.
-3. Generate the runner/hub bearer token by `make seal-runner-token` (one run writes both namespaces' SealedSecrets).
-4. Add the public half of the deploy key to `thelenorith/claude-rules` (read-only), `make seal-claude-rules-key` (two SealedSecrets).
-5. Make the runner image's GHCR package public (the cluster pulls anonymously).
-6. Sign off the credential model (open decision 1).
+1. `claude setup-token` on the laptop, then `make seal-runner-claude-token`.
+2. `make seal-runner-github-token` (bot account token) and `make seal-hub-github-token` (hub, PR status).
+3. `make seal-runner-token` (one run writes the Job's and the hub's SealedSecrets of the shared bearer token).
+4. `make seal-claude-rules-key` (generates the deploy key pair; prints only the public half) and add that public key as a read-only deploy key on `thelenorith/claude-rules`; seals the hub's clone key too.
+5. Make the GHCR package `discord-agent-runner` public.
+6. Decide open decision 1 (enable gateway service routing).
 
 ## Open decisions
 
-1. **Credential model and placement.** A (token in pod env, owner sign-off, buildable now), B (runner inside one sandbox; needs service routing, wildcard DNS and certificate, a sandbox bootstrap and storage persistence, all unverified) or C (sandbox per session; needs a runner change and exec stdin streaming proven on a 0.1.13 CLI). B and C are blocked on tests that need the cluster: a long-lived `claude -p --input-format stream-json` over `sandbox exec` with the 0.1.13 CLI, and a `service expose` reached from a pod in another namespace.
-2. GitHub credential: fine-grained PAT of the bot, or the existing GitHub App; which repositories.
-3. Hub scripts inside sessions (`pr-create.mjs`, thread messages, to-dos) write to the hub's state folder. In-cluster they need an HTTP endpoint on the hub or a shared volume; neither exists. Until then those scripts do not work in a cluster session.
-4. Whether the runner accepts a Secret-volume token file (owner-only check) or needs a change.
-5. Claude Code version pin and how it is bumped.
-6. `assistant.file` attachments and drop paths: the runner emits absolute paths on its own host; the hub reads them locally today. A shared volume or an upload endpoint is needed.
+1. Enable gateway service routing and the base domain (B1).
+2. Claude Code version pin and bump path.
+3. Hub scripts inside sessions (`pr-create.mjs`, `thread-send.mjs`, `todo.mjs`) write to the hub's state folder; in-cluster they need an HTTP endpoint on the hub. None exists, so those scripts do not work in a cluster session yet.
+4. `assistant.file` paths and the drop: the runner emits absolute paths on its own host.
+5. `gh` is not in the hub image; the board's PR feed needs it (and `githubUser`/`agentUser` in the hub config).
 
 ## Slices
 
 1. This document.
-2. Runner image and CI publish (`discord-agent-runner`).
-3. `setup-k3s`: namespace, NetworkPolicies, PVC, Deployment, certificate, `make seal-*` targets and runbook; this PR carries the pre-merge sealing tooling, so it is merged before the Deployment PR.
-4. Hub: `runner.url`, `runner.tokenFile`, CA trust, egress rule and rules clone in its own gitops app.
+2. `discord-agent-runner`: Containerfile, entrypoint, image workflow.
+3. `setup-k3s`: `discord-agent-runner` app: namespace, NetworkPolicy, bootstrap Job (providers, sandbox, rules upload), CronJob, seal targets.
+4. Hub: config (`runner.url`, `tokenFile`), egress rule, token Secret.
