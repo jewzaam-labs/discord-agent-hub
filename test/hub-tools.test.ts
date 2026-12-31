@@ -13,6 +13,7 @@ const run = promisify(execFile);
 const TOKEN = 't'.repeat(40);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hubtools-'));
 let base = '';
+let boardBase = '';
 let close = async () => {};
 const hubEnv = () => ({
   PATH: process.env.PATH,
@@ -53,12 +54,13 @@ before(async () => {
   );
   const web = createServer({
     hub: {} as HubApi,
-    settings: { host: '127.0.0.1', port: 0 },
+    settings: { host: '127.0.0.1', port: 0, hubToolsPort: 0 },
     devInsecureLoopback: true,
     hubTools: makeHubTools({ stateDir: dir, token: TOKEN }),
   });
   const a = await web.listen();
-  base = `http://127.0.0.1:${a.port}`;
+  boardBase = `http://127.0.0.1:${a.port}`;
+  base = `http://127.0.0.1:${web.hubToolsPort()}`;
   close = web.close;
 });
 after(async () => {
@@ -112,4 +114,16 @@ test('inject needs the hub to be taking files', async () => {
   const r = await script('todo.mjs', ['add', '--', 'x']);
   assert.match(String(r.stderr), /503/);
   fs.writeFileSync(path.join(dir, 'inject-ready'), 'x');
+});
+
+test('the board port does not serve /hub-api', async () => {
+  const r = await fetch(`${boardBase}/hub-api/threads`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  assert.equal(r.status, 404);
+});
+
+test('a source over the refusal limit is refused before its token is checked', async () => {
+  // runs last: it uses up the limiter of 127.0.0.1
+  for (let i = 0; i < 30; i++) await fetch(`${base}/hub-api/threads`, { headers: { authorization: 'Bearer x' } });
+  const r = await fetch(`${base}/hub-api/threads`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  assert.equal(r.status, 429);
 });
