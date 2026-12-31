@@ -131,6 +131,9 @@ test('inject refuses ops and fields the scripts never send, and a full queue', a
   assert.equal((await post({ threadId: 't1', text: 'x', from: 'me', forUser: true })).status, 400); // plain system notice
   assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x', forUser: true })).status, 400);
   assert.equal((await post({ op: 'nope' })).status, 400);
+  for (const op of ['constructor', '__proto__', 'toString', 'hasOwnProperty'])
+    assert.equal((await post({ op })).status, 400, op);
+  assert.equal((await post({ op: 5 })).status, 400);
   assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x' })).status, 202);
   for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(dir, 'inject', `net-fill${i}.json`), '{}');
   assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x' })).status, 429);

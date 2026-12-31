@@ -56,7 +56,8 @@ export function makeHubTools(o: HubToolsOptions) {
     /** POST /hub-api/inject: the body is the inject file; the hub's inject poll validates and applies it (<= 30 s). */
     async inject(req: http.IncomingMessage): Promise<void> {
       const body = await readJson(req, MAX_BODY);
-      const allowed = OPS[String(body['op'])];
+      const op = body['op'];
+      const allowed = typeof op === 'string' && Object.hasOwn(OPS, op) ? OPS[op] : undefined; // own keys only: 'constructor' is not an op
       if (!allowed) throw new HttpError(400, 'unknown op');
       const extra = Object.keys(body).filter((k) => k !== 'op' && !allowed.includes(k));
       if (extra.length) throw new HttpError(400, 'unknown field');
