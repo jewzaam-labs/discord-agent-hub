@@ -50,6 +50,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/discord-agent-hub
     steps:
@@ -72,3 +74,16 @@ jobs:
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Digest
         run: echo "Deploy ${IMAGE}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+  # Opens or updates the setup-k3s PR that pins this digest. Skipped until the repo has the IMAGE_BUMP_CLIENT_ID variable and the IMAGE_BUMP_PRIVATE_KEY secret.
+  bump:
+    needs: publish
+    if: vars.IMAGE_BUMP_CLIENT_ID != ''
+    uses: jewzaam-labs/standards/.github/workflows/gitops-image-bump.yml@7a09e6ed5491e2d0e5277dea5c203b7582d14ade
+    with:
+      image: ghcr.io/jewzaam-labs/discord-agent-hub
+      digest: ${{ needs.publish.outputs.digest }}
+      files: gitops/apps/discord-agent-hub/deployment.yaml
+      scope: discord-agent-hub
+      client-id: ${{ vars.IMAGE_BUMP_CLIENT_ID }}
+    secrets:
+      private-key: ${{ secrets.IMAGE_BUMP_PRIVATE_KEY }}

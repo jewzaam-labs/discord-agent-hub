@@ -1,6 +1,6 @@
 # Hub image: runs `node src/main.ts` (Node type stripping, no build step).
 # Built by .github/workflows/image.yml (context = repo root); the cluster pulls it by digest.
-# Needed at run time: config.json and secrets.env (still Discord today) in /config/discord-agent-hub, a TLS cert and key,
+# Needed at run time: config.json in /config/discord-agent-hub, a TLS cert and key (the k3s pod makes a self-signed pair with openssl in an init container),
 # a state volume at /state (also holds the whisper model cache, HF_HOME). See docs/operations.md, "Container image".
 
 # node 26 bookworm-slim, index digest checked 2026-12-29 (a Containerfile FROM line takes no trailing comment); matches .nvmrc and engines
@@ -8,9 +8,9 @@ FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77
 
 LABEL org.opencontainers.image.source="https://github.com/jewzaam-labs/discord-agent-hub"
 
-# git: the review checkouts shell out to it (and pip installs local-transcribe from git). ffmpeg + python3: voice transcripts.
+# git: the review checkouts shell out to it (and pip installs local-transcribe from git). openssl: the k3s init container makes the board certificate. ffmpeg + python3: voice transcripts.
 # No gh or claude yet: the PR feed stays off.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg python3 python3-venv     && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssl ffmpeg python3 python3-venv     && rm -rf /var/lib/apt/lists/*
 
 # local-transcribe (the owner's transcriber; faster-whisper on CPU, no torch, no GPU) pinned to a release tag, in a venv on PATH.
 # scripts/transcribe.sh calls it. Debian's python is externally managed, hence the venv.
