@@ -2,7 +2,7 @@
 
 # Claude sessions on k3s (phase 3 design)
 
-Status: decided 2026-12-31 (owner confirmed this architecture); build slices are PRs; `setup-k3s` 415 (runner app), 416 (hub config) and `discord-agent-hub` 190 (hub image) are merged. Nothing was run on the cluster. Every claim is marked **verified** (read in code or docs) or **unverified**.
+Status: decided 2026-12-31 (owner confirmed this architecture); build slices are PRs; `setup-k3s` 415 (runner app), 416 (hub config) and `discord-agent-hub` 190 (hub image) are merged. Nothing was run on the cluster. Anything not listed under "Unverified" was read in code or docs; each Unverified item is design intent, not tested behaviour.
 
 ## Goal
 
