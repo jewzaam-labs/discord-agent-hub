@@ -195,6 +195,8 @@ A drop session cookie is a signed, stateless token and the drop holds no hub sta
 
 `Containerfile` builds a Linux image that runs `node src/main.ts` as the non-root `node` user (uid 1000) on `node:26-bookworm-slim` (pinned by digest, matches `.nvmrc`), with production dependencies only (`npm ci --omit=dev --ignore-scripts`) `git`, `ffmpeg` and `local-transcribe`. `make image` builds it (`CONTAINER_TOOL=podman` by default, `docker` works).
 
+The image also carries `openssh-client` (the k3s `rules` sidecar clones the rules repo over SSH) and `gh` 2.108.0 (pinned release, sha256 checked; the PR feed reads `GH_TOKEN` from the environment, in the cluster the sealed `hub-github` Secret). It has no `claude`: sessions run in the runner (design: `docs/architecture/k3s-sessions.md`, PR 187).
+
 CI (`.github/workflows/image.yml`): a pull request only builds (skipped while the PR is a draft); a push to `main` that changes an image input also pushes `ghcr.io/jewzaam-labs/discord-agent-hub:<sha>` and prints `Deploy ghcr.io/...@sha256:...` in the job summary. The `bump` job then calls the shared `gitops-image-bump.yml` workflow in `jewzaam-labs/standards`, which opens or updates one `jewzaam-labs/setup-k3s` PR (branch `bot/bump-discord-agent-hub`) that rewrites the digest pinned in `gitops/apps/discord-agent-hub/deployment.yaml`; Argo CD rolls it out when that PR is merged. The job is skipped until the repo has the Actions variable `IMAGE_BUMP_CLIENT_ID` and the secret `IMAGE_BUMP_PRIVATE_KEY` (repository level, same App as the other image repos); `pin-digest.sh` fails when the pinned file does not exist, so merge the `setup-k3s` app first. The package is public.
 
 What the container needs:
