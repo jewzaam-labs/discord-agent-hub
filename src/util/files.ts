@@ -153,9 +153,16 @@ export function denyList(s: {
   stateDir: string;
   tokenFile?: string;
   secretFile?: string;
+  hubToolsFile?: string;
   configDir?: string;
 }): string[] {
-  return [s.tokenFile ?? '', s.secretFile ?? '', s.configDir ? path.join(s.configDir, 'secrets.env') : '', s.stateDir]
+  return [
+    s.tokenFile ?? '',
+    s.secretFile ?? '',
+    s.hubToolsFile ?? '',
+    s.configDir ? path.join(s.configDir, 'secrets.env') : '',
+    s.stateDir,
+  ]
     .filter(Boolean)
     .map(realDeny)
     .concat('!' + realDeny(path.join(s.stateDir, 'out')));

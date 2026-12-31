@@ -1,6 +1,8 @@
 // Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
 import { checkClaudeAuth } from './service/auth-alert.ts';
+import fs from 'node:fs';
 import path from 'node:path';
+import { makeHubTools } from './web/hubtools.ts';
 import { pathToFileURL } from 'node:url';
 import { configDir, loadSettings } from './config.ts';
 import { loadSecret } from './drop/config.ts';
@@ -158,6 +160,12 @@ export async function start(
       settings: settings.board,
       log: log.child('hub.web'),
       devInsecureLoopback: dev,
+      hubTools: settings.hubTools
+        ? makeHubTools({
+            stateDir: settings.stateDir,
+            token: fs.readFileSync(settings.hubTools.tokenFile, 'utf8').trim(),
+          })
+        : undefined,
       dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
     });
     undo.push(() => web.close());

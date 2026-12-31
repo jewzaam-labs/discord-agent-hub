@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deliver } from './hub-client.mjs';
 
 export function parseArgs(argv, env = process.env) {
   const i = argv.indexOf('--');
@@ -78,7 +79,7 @@ export function labelPr(url, repo, run) {
   return warns;
 }
 
-function main() {
+async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(
@@ -107,7 +108,9 @@ function main() {
     console.error(`pr-create: warning: no PR url in gh output; ownership not registered. Fallback: ${manual}`);
   else
     try {
-      register(stateDir(), key, a.thread, a.end);
+      await deliver({ op: 'pr-register', key, threadId: a.thread, end: a.end }, () =>
+        register(stateDir(), key, a.thread, a.end),
+      );
     } catch (e) {
       console.error(`pr-create: registration failed: ${e.message}. Fallback: !pr-owner ${url} ${a.thread} ${a.end}`);
     }
@@ -118,4 +121,5 @@ function main() {
   return plan.exit;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main();

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deliver, hubCall, hubUrl } from './hub-client.mjs';
 import { prKey, register, stateDir } from './pr-create.mjs';
 
 export function parseArgs(argv) {
@@ -56,7 +57,7 @@ export function render(rows) {
     .join('\n');
 }
 
-function main() {
+async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(
@@ -64,10 +65,18 @@ function main() {
     );
     return 2;
   }
-  const dir = stateDir();
+  const dir = hubUrl() ? undefined : stateDir(); // no dir = talk to the hub over HTTPS (HUB_URL)
   let state = {};
   try {
-    state = JSON.parse(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8'));
+    if (dir) state = JSON.parse(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8'));
+    else
+      for (const u of a.urls) {
+        const key = prKey(u);
+        if (!key) continue;
+        const r = await hubCall('GET', `pr?key=${encodeURIComponent(key)}`);
+        (state.prOrigin ??= {})[key] = r.origin;
+        (state.prEnd ??= {})[key] = r.end;
+      }
   } catch {
     /* no state: every PR counts as unregistered */
   }
@@ -76,7 +85,9 @@ function main() {
   for (const r of rows) {
     if (!r.skip)
       try {
-        register(dir, r.key, a.thread, a.end);
+        await deliver({ op: 'pr-register', key: r.key, threadId: a.thread, end: a.end }, () =>
+          register(dir, r.key, a.thread, a.end),
+        );
         continue;
       } catch (e) {
         r.skip = e.message;
@@ -87,4 +98,5 @@ function main() {
   return bad ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main();

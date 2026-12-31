@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deliver, hubCall, hubUrl } from './hub-client.mjs';
 import { stateDir } from './pr-create.mjs';
 
 export const MAX_TEXT = 8000;
@@ -82,7 +83,7 @@ export function send(dir, { from, to, text, hop, spokesperson }) {
   fs.renameSync(`${f}.tmp`, f);
 }
 
-function main() {
+async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(
@@ -91,8 +92,8 @@ function main() {
     return 2;
   }
   try {
-    const dir = stateDir();
-    const threads = readThreads(dir);
+    const dir = hubUrl() ? undefined : stateDir(); // no dir = talk to the hub over HTTPS (HUB_URL)
+    const threads = dir ? readThreads(dir) : await hubCall('GET', 'threads');
     if (a.list) {
       for (const t of threads) console.log(`${t.id}\t${t.name}${t.folder ? `\t${t.folder}` : ''}`);
       return 0;
@@ -107,7 +108,8 @@ function main() {
       console.error(`thread-send: ${sp.error}`);
       return 2;
     }
-    send(dir, { from: a.from, to: r.id, text: a.text, hop: a.hop, spokesperson: sp.id });
+    const m = { from: a.from, to: r.id, text: a.text, hop: a.hop, spokesperson: sp.id };
+    await deliver({ op: 'thread-msg', ...m }, () => send(dir, m));
     console.log(
       `queued for ${r.id}; the hub delivers within about 30 s. If it is refused, you are told in this session.`,
     );
@@ -118,4 +120,5 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main();

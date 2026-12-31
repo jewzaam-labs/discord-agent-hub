@@ -113,6 +113,7 @@ export function loadSettings(
   const board = section(root, 'board');
   const runner = section(root, 'runner');
   const drop = section(root, 'drop');
+  const hubTools = section(root, 'hubTools');
   const win = process.platform === 'win32';
   const home = os.homedir();
 
@@ -120,6 +121,7 @@ export function loadSettings(
   const tlsKey = optPath(board, 'tlsKey', 'board.tlsKey');
   const origin = optUrl(board, 'origin', 'board.origin', true);
   const tokenFile = optPath(runner, 'tokenFile', 'runner.tokenFile');
+  const hubToolsFile = optPath(hubTools, 'tokenFile', 'hubTools.tokenFile');
 
   let dropOut: HubSettings['drop'];
   if (drop) {
@@ -209,6 +211,7 @@ export function loadSettings(
       url: optUrl(runner, 'url', 'runner.url', true) ?? DEFAULT_RUNNER_URL,
       ...(tokenFile ? { tokenFile } : {}),
     },
+    ...(hubToolsFile ? { hubTools: { tokenFile: hubToolsFile } } : {}),
     ...(dropOut ? { drop: dropOut } : {}),
     ...(alerts ? { alerts } : {}),
     transcribeCommand: (tc as string[] | undefined) ?? transcribeDefault(sourceRoot),

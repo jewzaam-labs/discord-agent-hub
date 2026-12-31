@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deliver, hubCall, hubUrl } from './hub-client.mjs';
 import { parseWhen } from '../src/util/when.ts';
 import { stateDir } from './pr-create.mjs';
 
@@ -70,7 +71,7 @@ export function send(dir, msg) {
   fs.renameSync(`${f}.tmp`, f);
 }
 
-function main() {
+async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(
@@ -79,15 +80,17 @@ function main() {
     return 2;
   }
   try {
-    const dir = stateDir();
+    const dir = hubUrl() ? undefined : stateDir(); // no dir = talk to the hub over HTTPS (HUB_URL)
+    const pending = () =>
+      dir ? readSchedules(dir, a.thread) : hubCall('GET', `schedules?thread=${encodeURIComponent(a.thread)}`);
     if (a.cmd === 'list') {
-      const mine = readSchedules(dir, a.thread);
+      const mine = await pending();
       if (!mine.length) console.log('nothing scheduled for this thread');
       for (const i of mine) console.log(`#${i.id}\t${i.at}\t${i.origin === 'agent' ? 'yours' : 'owner'}\t${i.text}`);
       return 0;
     }
     if (a.cmd === 'cancel') {
-      const it = readSchedules(dir, a.thread).find((i) => i.id === a.id);
+      const it = (await pending()).find((i) => i.id === a.id);
       if (!it) {
         console.error(`schedule: no pending item #${a.id} in this thread`);
         return 1;
@@ -96,16 +99,16 @@ function main() {
         console.error(`schedule: #${a.id} was set by the owner; only the owner can cancel it`);
         return 1;
       }
-      send(dir, { op: 'schedule-cancel', threadId: a.thread, id: a.id });
+      await deliver({ op: 'schedule-cancel', threadId: a.thread, id: a.id }, (m) => send(dir, m));
       console.log(`cancel #${a.id} queued; the hub applies it within about 30 s.`);
       return 0;
     }
-    const mine = readSchedules(dir, a.thread).filter((i) => i.origin === 'agent');
+    const mine = (await pending()).filter((i) => i.origin === 'agent');
     if (mine.length >= MAX_PENDING) {
       console.error(`schedule: ${MAX_PENDING} items are already pending for this thread; cancel one first`);
       return 1;
     }
-    send(dir, { op: 'schedule-add', threadId: a.thread, due: a.due, text: a.text });
+    await deliver({ op: 'schedule-add', threadId: a.thread, due: a.due, text: a.text }, (m) => send(dir, m));
     console.log(
       `queued for ${new Date(a.due).toISOString()}; the hub adds it within about 30 s (see "list"). If it is refused, you are told in this session.`,
     );
@@ -116,4 +119,5 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main();

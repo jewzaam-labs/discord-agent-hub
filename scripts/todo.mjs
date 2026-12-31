@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deliver, hubCall, hubUrl } from './hub-client.mjs';
 import { stateDir } from './pr-create.mjs';
 
 export const MAX_TEXT = 140;
@@ -56,33 +57,35 @@ export function send(dir, msg) {
   fs.renameSync(`${f}.tmp`, f);
 }
 
-function main() {
+async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.error) {
     console.error(`todo: ${a.error}\nusage: node todo.mjs add -- "<text>" | list | done <id>`);
     return 2;
   }
   try {
-    const dir = stateDir();
+    const dir = hubUrl() ? undefined : stateDir(); // no dir = talk to the hub over HTTPS (HUB_URL)
+    const todos = () =>
+      dir ? readAgentTodos(dir, a.thread) : hubCall('GET', `todos?thread=${encodeURIComponent(a.thread)}`);
     if (a.cmd === 'list') {
-      for (const i of readAgentTodos(dir, a.thread)) console.log(`${i.id}\t${i.text}`);
+      for (const i of await todos()) console.log(`${i.id}\t${i.text}`);
       return 0;
     }
     if (a.cmd === 'add') {
-      const open = readAgentTodos(dir, a.thread).length;
+      const open = (await todos()).length;
       if (open >= MAX_OPEN) {
         console.error(`todo: this thread already has ${open} open agent to-dos (limit ${MAX_OPEN}); finish one first`);
         return 1;
       }
-      send(dir, { op: 'todo-add', threadId: a.thread, text: a.text });
+      await deliver({ op: 'todo-add', threadId: a.thread, text: a.text }, (m) => send(dir, m));
       console.log('queued; the hub posts it in the thread within about 30 s.');
       return 0;
     }
-    if (!readAgentTodos(dir, a.thread).some((i) => i.id === a.id)) {
+    if (!(await todos()).some((i) => i.id === a.id)) {
       console.error(`todo: no open agent to-do #${a.id} in this thread (see list)`);
       return 1;
     }
-    send(dir, { op: 'todo-done', threadId: a.thread, id: a.id });
+    await deliver({ op: 'todo-done', threadId: a.thread, id: a.id }, (m) => send(dir, m));
     console.log('queued.');
     return 0;
   } catch (e) {
@@ -91,4 +94,5 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = await main();

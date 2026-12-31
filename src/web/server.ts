@@ -9,6 +9,7 @@ import { MAX_PINS } from '../service/state.ts';
 import type { HubApi, HubEvent } from '../service/types.ts';
 import { RateLimit, MAX_AUDIO_BYTES, VOICE_RID } from '../service/media.ts';
 import { makeLogGate } from '../util/log-dedupe.ts';
+import type { HubTools } from './hubtools.ts';
 import { HttpError, readBody, readJson, str } from './http.ts';
 import { full } from '../util/errors.ts';
 import type { Logger } from '../util/logger.ts';
@@ -33,6 +34,8 @@ export interface ServerOptions {
   publicDir?: string;
   /** Origin of the drop service, allowed in connect-src. */
   dropOrigin?: string;
+  /** Bearer-token door for the hub scripts of a session that cannot reach the state folder (/hub-api/*). Absent = 404. */
+  hubTools?: HubTools;
   now?: () => number;
   /** Unexpected request failures (method and path only; never query). */
   log?: Logger;
@@ -114,6 +117,7 @@ export function createServer(o: ServerOptions) {
   ].join('; ');
 
   const uploadLimit = new RateLimit(30, 10 * 60_000, now);
+  const hubToolsLimit = new RateLimit(30, 60_000, now); // refused bearer attempts per source
   const alertLimit = new RateLimit(30, 60_000, now); // Alertmanager groups and repeats; 30 a minute per source is far above its rate
   const pingLimit = new RateLimit(120, 60_000, now); // recording start/stop/heartbeat pings: one heartbeat per 30 s is the norm
   const decodeSegment = (s: string): string => {
@@ -320,6 +324,20 @@ data: ${JSON.stringify(e.prefs)}
       const ready = h.runner && h.drop !== false;
       if (p === '/healthz') return send(res, 200, { ok: true, ...h });
       return send(res, ready ? 200 : 503, { ready, ...h });
+    }
+
+    if (p.startsWith('/hub-api/') && o.hubTools) {
+      // no browser here, so no Origin check: the bearer token is the only credential
+      if (!o.hubTools.authorized(req)) {
+        if (!hubToolsLimit.take(source)) throw new HttpError(429, 'too many requests');
+        throw new HttpError(401, 'bad token');
+      }
+      if (method === 'POST' && p === '/hub-api/inject') {
+        await o.hubTools.inject(req);
+        return send(res, 202, { ok: true });
+      }
+      if (method === 'GET') return send(res, 200, o.hubTools.read(p.slice('/hub-api/'.length), url.searchParams));
+      throw new HttpError(404, 'not found');
     }
 
     // POST /api/alert is exempt from the Origin check: Alertmanager sends no Origin. It is only a doorbell that

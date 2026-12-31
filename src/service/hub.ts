@@ -1305,6 +1305,7 @@ export class Hub implements HubApi {
       stateDir: s.stateDir,
       tokenFile: s.runner.tokenFile,
       secretFile: s.drop?.secretFile,
+      hubToolsFile: s.hubTools?.tokenFile,
       configDir: this.configDir,
     });
   }
