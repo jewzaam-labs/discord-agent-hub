@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
+import { recordingLogger } from '../testkit/recording-logger.ts';
 import type { HubApi } from '../src/service/types.ts';
 import { makeHubTools } from '../src/web/hubtools.ts';
 import { createServer } from '../src/web/server.ts';
@@ -12,6 +13,7 @@ import { createServer } from '../src/web/server.ts';
 const run = promisify(execFile);
 const TOKEN = 't'.repeat(40);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hubtools-'));
+const logs: unknown[][] = [];
 let base = '';
 let boardBase = '';
 let close = async () => {};
@@ -56,6 +58,7 @@ before(async () => {
     hub: {} as HubApi,
     settings: { host: '127.0.0.1', port: 0, hubToolsPort: 0 },
     devInsecureLoopback: true,
+    log: recordingLogger(logs),
     hubTools: makeHubTools({ stateDir: dir, token: TOKEN }),
   });
   const a = await web.listen();
@@ -144,4 +147,14 @@ test('a source over the refusal limit is refused before its token is checked', a
   for (let i = 0; i < 30; i++) await fetch(`${base}/hub-api/threads`, { headers: { authorization: 'Bearer x' } });
   const r = await fetch(`${base}/hub-api/threads`, { headers: { authorization: `Bearer ${TOKEN}` } });
   assert.equal(r.status, 429);
+});
+
+test('every /hub-api refusal (400, 401, 429, 503) is logged once per status and address', () => {
+  const refused = logs.filter((l) => l[0] === 'web refused');
+  for (const status of [400, 401, 429, 503])
+    assert.ok(
+      refused.some((l) => l[1] === status && String(l[4]).startsWith('/hub-api/')),
+      `${status} refusal logged with its path`,
+    );
+  assert.ok(!JSON.stringify(refused).includes(TOKEN), 'the token is never logged');
 });

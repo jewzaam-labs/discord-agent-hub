@@ -624,7 +624,7 @@ data: ${JSON.stringify(e.prefs)}
         // every refusal is logged (the log is the operator's view); repeats per status and address are gated
         if (
           res.statusCode >= 400 &&
-          res.statusCode < 500 &&
+          (res.statusCode < 500 || refusalReason.has(res)) && // a 5xx the code chose (HttpError, e.g. 503) is a refusal; an unexpected 500 is logged as an error below
           logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`)
         )
           o.log?.warn('web refused', {
