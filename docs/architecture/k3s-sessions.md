@@ -2,7 +2,7 @@
 
 # Claude sessions on k3s (phase 3 design)
 
-Status: decided 2026-12-31 (owner confirmed this architecture); the build slices exist as PRs, nothing is deployed. Nothing was run on the cluster; every claim is marked **verified** (read in code or docs) or **unverified**.
+Status: decided 2026-12-31 (owner confirmed this architecture); build slices are PRs; `setup-k3s` 415 (runner app), 416 (hub config) and `discord-agent-hub` 190 (hub image) are merged. Nothing was run on the cluster. Every claim is marked **verified** (read in code or docs) or **unverified**.
 
 ## Goal
 
@@ -19,7 +19,7 @@ hub pod --(https, bearer token, Service)--> runner pod (Deployment, non-agentic 
 gateway providers claude-runner (Claude token) and github-runner (bot GitHub token): created by a bootstrap Job, attached to each sandbox
 ```
 
-- **The runner is an ordinary pod.** The hub reaches it as a normal Service (`https://discord-agent-runner.discord-agent-runner.svc.cluster.local:8420`), with the bearer token and the runner's own self-signed certificate (the hub trusts exactly that certificate through `NODE_EXTRA_CA_CERTS`). This removes the earlier gateway service-routing blocker (no `enable_gateway_service_routing`, no wildcard DNS, no gateway CA in the hub).
+- **The runner is an ordinary pod.** The hub reaches it as a normal Service (`https://discord-agent-runner.discord-agent-runner.svc.cluster.local:8420`), with the bearer token and the runner's own self-signed certificate, added to the hub's trust store as an extra anchor through `NODE_EXTRA_CA_CERTS` (Node keeps its default CAs; this is not pinning). Pinning is not required: the connection stays in-cluster and the runner's NetworkPolicy admits only the hub pods on 8420. This removes the earlier gateway service-routing blocker (no `enable_gateway_service_routing`, no wildcard DNS, no gateway CA in the hub).
 - **One sandbox per session**, started by the runner (`openshell` backend of `discord-agent-runner`, config `backend: "openshell"`; default `local` unchanged). Claude runs as one long-lived `sandbox exec`, stream-json over its stdin and stdout. Only `claude` is inside the sandbox.
 - **The runner holds no Claude or GitHub token.** The gateway providers `claude-runner` and `github-runner` attach at sandbox create; the sandbox sees placeholders of the form `openshell[:]resolve[:]env[:]NAME` (colons bracketed on purpose, see below) and the proxy swaps them on egress. Only the bootstrap Job pod holds the two tokens (sealed secrets), and only the runner pod's rules sidecar holds the rules deploy key. A cluster Secret cannot be mounted into a sandbox (OpenShell 0.1.13 admission rule), so providers are the only way a credential reaches one.
 - **Never write the placeholder prefix literally in a doc, prompt or log a sandboxed agent will read.** OpenShell 0.1.13 refuses with `403 credential_placeholder_in_request_body` any request body that contains the prefix, and the agent's conversation history resends it on every later request, so one occurrence ends the whole session (upstream issue ai-openshell/openshell#5832, fix PR #6516 not merged). Write it with the colons bracketed, as above, until the fix is released and pinned.
@@ -28,11 +28,11 @@ gateway providers claude-runner (Claude token) and github-runner (bot GitHub tok
 - **Policy and egress.** Sandbox policy (`configmap-config.yaml` in `setup-k3s`): `api.anthropic.com` for `/opt/claude/**` and node; `api.github.com` and `github.com` for `gh` and `git`. The runner pod: DNS, gateway (8080), SSH to public addresses (rules sidecar); ingress only from the hub pods on 8420.
 - **Deletion.** Deleting a session deletes its sandbox; stop, idle exit and runner exit keep it.
 
-Slices (PRs): this document; `discord-agent-runner` image (PR 18) and `openshell` backend (PR 19); `setup-k3s` seal targets (PR 414), runner app (PR 415), hub config (PR 416); `discord-agent-hub` image with `gh` and ssh (PR 190).
+Slices (PRs): this document; `discord-agent-runner` image (PR 18) and `openshell` backend (PR 19); `setup-k3s` seal targets (PR 414), runner app (PR 415, own image `discord-agent-runner` from GHCR, own client certificate and ConfigMap scripts, no dependency on `automated-review`), hub config (PR 416); `discord-agent-hub` image with `gh` and ssh (PR 190).
 
-## Owner decision still open
+## Accepted: OU=operator second holder
 
-**OU=operator second holder.** The runner pod must create and exec sandboxes through the gateway, so it holds a client certificate with `OU=operator`, the gateway-wide administration identity (the review orchestrator holds the other one). That identity can also read provider credentials from the gateway (`GetProviderCredentials`); the runner's code does not ask, but a compromised runner pod could. The runner never holds the tokens in its config, but it is not unable to obtain them. Alternatives: accept the second holder (what is built, approver policy `openshell-ca-operator-runner`, namespace `discord-agent-runner` only), or wait for a narrower gateway identity. Not decided.
+The runner pod must create and exec sandboxes through the gateway, so it holds a client certificate with `OU=operator`, the gateway-wide administration identity (the review orchestrator holds the other one). That identity can also read provider credentials (`GetProviderCredentials`); the runner's code does not ask, but a compromised runner pod could. The owner accepted the second holder (approver policy `openshell-ca-operator-runner`, namespace `discord-agent-runner` only). A narrower gateway identity would replace it if one appears.
 
 ## What the owner does by hand
 
@@ -52,13 +52,12 @@ All in `setup-k3s` (make targets from PR 414; the agent never handles a value). 
 4. `/sandbox` persists across a sandbox restart on our driver (S1 observed it for a stop and start; resume after a runner restart relies on it). Without it a resumed session starts a new conversation.
 5. Header rewrite for the `github-runner` provider: `gh` (Bearer) and `git` over https (Basic carrying the placeholder; the image needs a credential helper returning user `x-access-token` and password `$GITHUB_TOKEN`). Binary paths for `gh` and `git` in the policy match the image.
 6. A long streaming `claude -p --input-format stream-json` session under a placeholder token.
-7. `NODE_EXTRA_CA_CERTS` accepts the runner's self-signed leaf as trust anchor; sandbox names `dar-<uuid>` are accepted by the gateway; `--label`, `--cpu`, `--memory` flags of `sandbox create` in CLI 0.1.13; container builds (CI builds them).
+7. `NODE_EXTRA_CA_CERTS` accepts the runner's self-signed leaf as an extra trust anchor; sandbox names `dar-<uuid>` are accepted by the gateway; `--label`, `--cpu`, `--memory` flags of `sandbox create` in CLI 0.1.13; container builds (CI builds them).
 8. Sizing: `cap: 2`, `--cpu 2 --memory 4Gi` per sandbox and the pod requests are guesses.
 
 ## Open decisions
 
-1. The OU=operator second holder (above).
-2. Claude Code version pin and bump path (the runner image pins `CLAUDE_VERSION` 2.1.352).
-3. Hub scripts inside sessions (`pr-create.mjs`, `thread-send.mjs`, `todo.mjs`) write to the hub's state folder; in-cluster they need an HTTP endpoint on the hub. None exists, so those scripts do not work in a cluster session yet.
-4. `assistant.file` paths and the drop: the runner emits absolute paths of its own filesystem, but files are produced in the sandbox; delivery of a sandbox file to the hub is not built.
-5. Idle sandboxes stay up (cost); a retention rule for the 100+ threads is open.
+1. Claude Code version pin and bump path (the runner image pins `CLAUDE_VERSION` 2.1.352).
+2. Hub scripts inside sessions (`pr-create.mjs`, `thread-send.mjs`, `todo.mjs`) write to the hub's state folder; in-cluster they need an HTTP endpoint on the hub. None exists, so those scripts do not work in a cluster session yet.
+3. `assistant.file` paths and the drop: the runner emits absolute paths of its own filesystem, but files are produced in the sandbox; delivery of a sandbox file to the hub is not built.
+4. Idle sandboxes stay up (cost); a retention rule for the 100+ threads is open.
