@@ -121,6 +121,21 @@ test('the board port does not serve /hub-api', async () => {
   assert.equal(r.status, 404);
 });
 
+test('inject refuses ops and fields the scripts never send, and a full queue', async () => {
+  const post = (body: unknown) =>
+    fetch(`${base}/hub-api/inject`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await post({ threadId: 't1', text: 'x', from: 'me', forUser: true })).status, 400); // plain system notice
+  assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x', forUser: true })).status, 400);
+  assert.equal((await post({ op: 'nope' })).status, 400);
+  assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x' })).status, 202);
+  for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(dir, 'inject', `net-fill${i}.json`), '{}');
+  assert.equal((await post({ op: 'todo-add', threadId: 't1', text: 'x' })).status, 429);
+});
+
 test('a source over the refusal limit is refused before its token is checked', async () => {
   // runs last: it uses up the limiter of 127.0.0.1
   for (let i = 0; i < 30; i++) await fetch(`${base}/hub-api/threads`, { headers: { authorization: 'Bearer x' } });

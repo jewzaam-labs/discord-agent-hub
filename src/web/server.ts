@@ -611,59 +611,63 @@ data: ${JSON.stringify(e.prefs)}
   }
 
   const refusalReason = new WeakMap<http.ServerResponse, string>(); // the HttpError message, for the 'web refused' log
-  const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
-    res.setHeader('Content-Security-Policy', csp);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('X-Frame-Options', 'DENY');
-    if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
-    res.on('finish', () => {
-      // every refusal is logged (the log is the operator's view); repeats per status and address are gated
-      if (
-        res.statusCode >= 400 &&
-        res.statusCode < 500 &&
-        logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`)
-      )
-        o.log?.warn('web refused', {
-          status: res.statusCode,
-          reason: refusalReason.get(res),
-          method: req.method,
-          path: (req.url ?? '').split('?')[0],
-          addr: req.socket.remoteAddress ?? '',
-        });
-    });
-    route(req, res).catch((e: unknown) => {
-      const path = (req.url ?? '').split('?')[0];
-      if (res.headersSent) {
-        // failed mid-response (SSE, streamed body): the client sees a cut connection, the log says why
-        if (logRefusal(`500 ${path} ${errKey(e)}`))
-          o.log?.error('request failed after headers were sent', { method: req.method, path, detail: full(e) });
-        return res.destroy();
-      }
-      if (e instanceof HttpError) {
-        refusalReason.set(res, e.message);
-        // a file opened in a browser tab (Accept: text/html) gets a readable page, not raw JSON
+  // One request wrapper (headers, refusal log, error mapping) for the board and the /hub-api listener; only the router differs.
+  const makeHandler =
+    (routeFn: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>) =>
+    (req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.setHeader('Content-Security-Policy', csp);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Frame-Options', 'DENY');
+      if (!(req.method === 'GET' && (req.url ?? '') in STATIC)) res.setHeader('Cache-Control', 'no-store');
+      res.on('finish', () => {
+        // every refusal is logged (the log is the operator's view); repeats per status and address are gated
         if (
-          (path?.startsWith('/api/file/') || path === '/api/voice/audio') &&
-          String(req.headers.accept).includes('text/html')
-        ) {
-          const msg = e.message;
-          const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>File unavailable</title><body style="font:16px system-ui;padding:2em;max-width:36em"><h3>File unavailable</h3><p>${msg.replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')}</p><p><a href="/">Open the board</a></p>`;
-          res.writeHead(e.status, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Content-Length': Buffer.byteLength(html),
-            'Content-Security-Policy': 'sandbox',
+          res.statusCode >= 400 &&
+          res.statusCode < 500 &&
+          logRefusal(`${res.statusCode} ${req.socket.remoteAddress ?? ''}`)
+        )
+          o.log?.warn('web refused', {
+            status: res.statusCode,
+            reason: refusalReason.get(res),
+            method: req.method,
+            path: (req.url ?? '').split('?')[0],
+            addr: req.socket.remoteAddress ?? '',
           });
-          return res.end(html);
+      });
+      routeFn(req, res).catch((e: unknown) => {
+        const path = (req.url ?? '').split('?')[0];
+        if (res.headersSent) {
+          // failed mid-response (SSE, streamed body): the client sees a cut connection, the log says why
+          if (logRefusal(`500 ${path} ${errKey(e)}`))
+            o.log?.error('request failed after headers were sent', { method: req.method, path, detail: full(e) });
+          return res.destroy();
         }
-        return send(res, e.status, { error: e.message });
-      }
-      if (logRefusal(`500 ${path} ${errKey(e)}`))
-        o.log?.error('request failed', { method: req.method, path, detail: full(e) });
-      send(res, 500, { error: 'internal error' });
-    });
-  };
+        if (e instanceof HttpError) {
+          refusalReason.set(res, e.message);
+          // a file opened in a browser tab (Accept: text/html) gets a readable page, not raw JSON
+          if (
+            (path?.startsWith('/api/file/') || path === '/api/voice/audio') &&
+            String(req.headers.accept).includes('text/html')
+          ) {
+            const msg = e.message;
+            const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>File unavailable</title><body style="font:16px system-ui;padding:2em;max-width:36em"><h3>File unavailable</h3><p>${msg.replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')}</p><p><a href="/">Open the board</a></p>`;
+            res.writeHead(e.status, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Length': Buffer.byteLength(html),
+              'Content-Security-Policy': 'sandbox',
+            });
+            return res.end(html);
+          }
+          return send(res, e.status, { error: e.message });
+        }
+        if (logRefusal(`500 ${path} ${errKey(e)}`))
+          o.log?.error('request failed', { method: req.method, path, detail: full(e) });
+        send(res, 500, { error: 'internal error' });
+      });
+    };
 
+  const handler = makeHandler(route);
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
 
   // /hub-api lives on its own port (hubToolsPort) and nothing else does: sandboxes are admitted to that port only, never to the board's.
@@ -685,15 +689,8 @@ data: ${JSON.stringify(e.prefs)}
     if (req.method === 'GET') return send(res, 200, o.hubTools!.read(p.slice('/hub-api/'.length), url.searchParams));
     throw new HttpError(404, 'not found');
   }
-  const hubHandler = (req: http.IncomingMessage, res: http.ServerResponse) => {
-    res.setHeader('Cache-Control', 'no-store');
-    hubRoute(req, res).catch((e: unknown) => {
-      if (res.headersSent) return res.destroy();
-      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
-      o.log?.error('hub-api request failed', { method: req.method, detail: full(e) });
-      send(res, 500, { error: 'internal error' });
-    });
-  };
+  const hubHandler = makeHandler(hubRoute);
+  // A bind failure of the /hub-api port is fatal like the board's: a hub that looks up but cannot take its scripts would fail silently.
   const hubServer =
     o.hubTools && o.settings.hubToolsPort !== undefined
       ? tls

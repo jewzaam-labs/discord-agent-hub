@@ -11,6 +11,17 @@ const THREAD = /^[A-Za-z0-9_-]{1,64}$/;
 const PR_KEY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/;
 const MAX_BODY = 16 * 1024; // the longest script message is 8000 characters
 const MIN_TOKEN = 32;
+const MAX_PENDING = 200; // net-*.json files the hub has not taken yet; the poll runs every 30 s
+// The ops the scripts send and the fields of each. Anything else (a plain notice with forUser or unread, an unknown op) is refused:
+// a sandbox holds the shared token and must not post system notices or impersonate automated senders.
+const OPS: Record<string, string[]> = {
+  'pr-register': ['key', 'threadId', 'end'],
+  'todo-add': ['threadId', 'text'],
+  'todo-done': ['threadId', 'id'],
+  'thread-msg': ['from', 'to', 'text', 'hop', 'spokesperson'],
+  'schedule-add': ['threadId', 'due', 'text'],
+  'schedule-cancel': ['threadId', 'id'],
+};
 
 export interface HubToolsOptions {
   stateDir: string;
@@ -45,8 +56,14 @@ export function makeHubTools(o: HubToolsOptions) {
     /** POST /hub-api/inject: the body is the inject file; the hub's inject poll validates and applies it (<= 30 s). */
     async inject(req: http.IncomingMessage): Promise<void> {
       const body = await readJson(req, MAX_BODY);
-      if (!Object.keys(body).length) throw new HttpError(400, 'invalid json');
+      const allowed = OPS[String(body['op'])];
+      if (!allowed) throw new HttpError(400, 'unknown op');
+      const extra = Object.keys(body).filter((k) => k !== 'op' && !allowed.includes(k));
+      if (extra.length) throw new HttpError(400, 'unknown field');
       if (!fs.existsSync(path.join(o.stateDir, 'inject-ready'))) throw new HttpError(503, 'hub is not taking injects');
+      const dir = path.join(o.stateDir, 'inject');
+      if (fs.readdirSync(dir).filter((n) => n.startsWith('net-') && n.endsWith('.json')).length >= MAX_PENDING)
+        throw new HttpError(429, 'too many pending injects');
       const f = path.join(o.stateDir, 'inject', `net-${crypto.randomBytes(6).toString('hex')}.json`);
       fs.writeFileSync(`${f}.tmp`, JSON.stringify(body), { mode: 0o600 });
       fs.renameSync(`${f}.tmp`, f);
