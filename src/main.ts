@@ -155,17 +155,25 @@ export async function start(
     undo.push(() => hub.stop());
     await hub.start();
 
+    // A configured but unreadable or too short token file (a Secret not sealed yet) leaves /hub-api off instead of stopping the hub.
+    const hubTools = () => {
+      if (!settings.hubTools) return undefined;
+      try {
+        return makeHubTools({
+          stateDir: settings.stateDir,
+          token: fs.readFileSync(settings.hubTools.tokenFile, 'utf8').trim(),
+        });
+      } catch (e) {
+        log.warn('hubTools disabled', { detail: full(e) });
+        return undefined;
+      }
+    };
     const web = createServer({
       hub,
       settings: settings.board,
       log: log.child('hub.web'),
       devInsecureLoopback: dev,
-      hubTools: settings.hubTools
-        ? makeHubTools({
-            stateDir: settings.stateDir,
-            token: fs.readFileSync(settings.hubTools.tokenFile, 'utf8').trim(),
-          })
-        : undefined,
+      hubTools: hubTools(),
       dropOrigin: settings.drop ? new URL(settings.drop.url).origin : undefined,
     });
     undo.push(() => web.close());
