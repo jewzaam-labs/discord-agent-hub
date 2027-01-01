@@ -271,6 +271,12 @@ const safeText = (s: unknown, max = 80): string =>
     .slice(0, max);
 const hm = (t: number): string =>
   new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+/** ": <reason>" for the turn-error notice; empty when an older runner sends none. The runner redacts; this only bounds it. */
+const reasonOf = (r: unknown): string => {
+  const t = typeof r === 'string' ? r.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  return t ? `: ${t}` : '';
+};
+
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const MARK = /^[ \t]*\[\[file:\s*(.+?)\s*\]\][ \t]*$/gim;
@@ -1204,7 +1210,7 @@ export class Hub implements HubApi {
         if (this.dumping.delete(id) && e.result === 'success') meta.lastDumpAt = meta.lastTurnEndedAt; // shortcut: a turn queued before the dump may end first
         this.store.save();
         if (e.result === 'error' && !limited && !this.compacts.get(id)?.prep)
-          this.notify(id, '⚠ The turn ended with an error. Send a message to try again.');
+          this.notify(id, `⚠ The turn ended with an error${reasonOf(e.reason)}. Send a message to try again.`);
         if (this.compacts.has(id)) await this.compactStep(meta, e.result);
         else if (e.result === 'success') await this.autoCompact(meta, e.contextPercent);
         return;

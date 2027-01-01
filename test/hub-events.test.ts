@@ -778,3 +778,19 @@ test('alarms: capped per thread, the oldest goes first', async (t) => {
   assert.equal(list[0]!.id, 3);
   assert.equal(list.at(-1)!.text, 'r' + (MAX_ALARMS + 2), 'a retried delivery adds no duplicate');
 });
+
+test('the turn-error notice shows the runner reason when sent, the old text when not', async (t) => {
+  const h = await started(t);
+  const id = await h.thread();
+  await say(h, id, 'go');
+  h.runner.emit({ type: 'turn.finished', key: id, result: 'error', reason: 'API Error: 429 rate limited' });
+  await h.settle();
+  assert.ok(
+    h.chat.said.some(
+      (s) => s.text === '⚠ The turn ended with an error: API Error: 429 rate limited. Send a message to try again.',
+    ),
+  );
+  h.runner.emit({ type: 'turn.finished', key: id, result: 'error' });
+  await h.settle();
+  assert.ok(h.chat.said.some((s) => s.text === '⚠ The turn ended with an error. Send a message to try again.'));
+});
