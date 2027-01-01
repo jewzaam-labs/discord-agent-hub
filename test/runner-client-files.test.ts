@@ -36,6 +36,11 @@ before(async () => {
       }
       const p = u.searchParams.get('path');
       if (p === '/sandbox/out/big.zip') return void res.end(big);
+      if (p === '/sandbox/out/stream.zip') {
+        res.writeHead(200); // no Content-Length: chunked
+        for (let i = 0; i < 20; i++) res.write(Buffer.alloc(1000, 1));
+        return void res.end();
+      }
       if (p === '/sandbox/out/cut.zip') {
         res.writeHead(200, { 'content-length': 100 });
         res.write('abc');
@@ -85,4 +90,24 @@ test('fetchFile: a response cut short is an error, never a short file', async ()
   const dest = path.join(tmp, 'cut.zip');
   await assert.rejects(client.fetchFile('k1', '/sandbox/out/cut.zip', dest), RunnerError);
   assert.ok(!fs.existsSync(dest));
+});
+
+test('fetchFile: a defensive ceiling refuses a declared or streamed size over it and leaves no partial file', async () => {
+  const small = new RunnerClient({ url: client['base'].href, token: TOKEN, maxFetchBytes: 5000 });
+  const d1 = path.join(tmp, 'c1.zip');
+  await assert.rejects(
+    small.fetchFile('k1', '/sandbox/out/big.zip', d1),
+    (e: RunnerError) => e.status === 413 && /too large for the hub/.test(e.message),
+  );
+  assert.ok(!fs.existsSync(d1), 'declared size: refused before any byte is written');
+  const d2 = path.join(tmp, 'c2.zip');
+  await assert.rejects(small.fetchFile('k1', '/sandbox/out/stream.zip', d2), (e: RunnerError) => e.status === 413);
+  assert.ok(!fs.existsSync(d2), 'streamed size: stopped at the ceiling, partial file deleted');
+  const d3 = path.join(tmp, 'c3.zip');
+  await new RunnerClient({ url: client['base'].href, token: TOKEN, maxFetchBytes: 20000 }).fetchFile(
+    'k1',
+    '/sandbox/out/stream.zip',
+    d3,
+  );
+  assert.equal(fs.statSync(d3).size, 20000, 'a file at or below the ceiling goes through');
 });

@@ -400,7 +400,7 @@ export class Hub implements HubApi {
   constructor(o: HubOptions) {
     this.runner = o.runner;
     this.settings = o.settings;
-    this.sbx = new SandboxFiles(o.runner, o.settings.stateDir);
+    this.sbx = new SandboxFiles(o.runner, o.settings.stateDir, o.log ?? nullLogger, () => this.clock.now());
     this.configDir = o.configDir;
     this.version = o.version;
     this.prFeed = o.prFeed ?? null;
@@ -1343,7 +1343,15 @@ export class Hub implements HubApi {
     const tmpDirs: string[] = [];
     let want = [...new Set([...requested, ...extra])];
     const lines: string[] = [];
-    if (await this.sbx.enabled()) {
+    let sandbox = false;
+    try {
+      sandbox = await this.sbx.enabled();
+    } catch {
+      // the runner was known to move sandbox files and cannot be asked now: the paths are still sandbox paths, so say so
+      lines.push(...want.map((p) => `(not attached: ${path.posix.basename(p)}: the runner could not be reached)`));
+      want = [];
+    }
+    if (sandbox) {
       // the paths are sandbox paths: fetch the bytes, then check the local copies like any other file
       const got = await this.sbx.fetch(id, want, tmpDirs);
       want = got.paths;
