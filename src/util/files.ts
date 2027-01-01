@@ -45,6 +45,14 @@ const DENY_NAME = new RegExp(
 export const MAX_FILES = 10;
 export const MAX_REQUEST_BYTES = 25 * 1024 * 1024; // per message
 
+/** Why a file NAME (a path in a session sandbox, never read here) cannot be attached, or null: the type and secret-name rules of validate(), so a refused file is never fetched. */
+export function nameRefusal(p: string): string | null {
+  const ext = path.posix.extname(p).toLowerCase();
+  if (!EXT.has(ext)) return `type ${ext || '(none)'} not allowed`;
+  if (DENY_DIR.test(p) || p.split('/').some((s) => DENY_NAME.test(s))) return 'looks like a secret or system file';
+  return null;
+}
+
 export interface FileOptions {
   roots: string[];
   maxBytes: number; // per file

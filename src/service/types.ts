@@ -93,8 +93,8 @@ export interface RunnerPort {
   features?(): Promise<{ files: boolean }>;
   /** Uploads the local file into the session's sandbox; resolves with its sandbox path. */
   upload?(key: string, name: string, file: string): Promise<string>;
-  /** Streams the file at a sandbox path into `dest`. A refusal is a RunnerError with the runner's reason. */
-  fetchFile?(key: string, sandboxPath: string, dest: string): Promise<void>;
+  /** Streams the file at a sandbox path into `dest` (at most `maxBytes`: a 413 above it). A refusal is a RunnerError with the runner's reason. */
+  fetchFile?(key: string, sandboxPath: string, dest: string, maxBytes?: number): Promise<void>;
   /** Streams events with seq > since to onEvent until the stream ends or signal aborts. Rejects with RunnerError(410) when since is too old. */
   events(
     since: number | undefined,

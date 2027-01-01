@@ -8,12 +8,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RunnerError } from './types.ts';
 import type { RunnerPort } from './types.ts';
-import { hubGzDir } from '../util/files.ts';
+import { MAX_FETCH_BYTES } from '../runner/client.ts';
+import { hubGzDir, nameRefusal } from '../util/files.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 
 const ENABLED_MS = 30_000;
+/**
+ * Most bytes fetched from a session sandbox for one reply, all files together. A disk-safety bound for an untrusted source, not a policy:
+ * it is far above any real reply, and what the hub does with a file (attach, or the drop above 20 MiB) is decided elsewhere.
+ */
+export const MAX_REPLY_FETCH_BYTES = 2 * 1024 * 1024 * 1024;
 
 export const sandboxFileHint = (): string =>
   'File sharing: to send the user a screenshot or file, write it under /sandbox/out (or /tmp) and put a line `[[file:<absolute path>]]` in your final reply (one line per file, max 10). ' +
@@ -38,7 +44,15 @@ export class SandboxFiles {
   private stateDir: string;
   private now: () => number;
   private log: Logger;
-  constructor(runner: RunnerPort, stateDir: string, log: Logger = nullLogger, now: () => number = Date.now) {
+  private budget: number;
+  constructor(
+    runner: RunnerPort,
+    stateDir: string,
+    log: Logger = nullLogger,
+    now: () => number = Date.now,
+    budget: number = MAX_REPLY_FETCH_BYTES,
+  ) {
+    this.budget = budget;
     this.log = log;
     this.runner = runner;
     this.stateDir = stateDir;
@@ -77,19 +91,32 @@ export class SandboxFiles {
   async fetch(key: string, paths: string[], tmp: string[]): Promise<{ paths: string[]; lines: string[] }> {
     const got: string[] = [];
     const lines: string[] = [];
+    let left = this.budget;
     for (const p of paths) {
       const name = localName(p);
+      // The hub's type and secret-name rules apply to the name: a refused file is never written to the hub's disk.
+      const refused = nameRefusal(p);
+      if (refused) {
+        lines.push(`(not attached: ${name}: ${refused})`);
+        continue;
+      }
+      if (left <= 0) {
+        lines.push(`(not attached: ${name}: reply too large)`);
+        continue;
+      }
       try {
         const base = hubGzDir(this.stateDir);
         ensureOwnerOnlyDir(base);
         const dir = fs.mkdtempSync(path.join(base, 's-'));
         tmp.push(dir);
         const dest = path.join(dir, name);
-        await this.runner.fetchFile!(key, p, dest);
+        await this.runner.fetchFile!(key, p, dest, left);
+        left -= fs.statSync(dest).size;
         got.push(dest);
       } catch (e) {
-        const why =
+        let why =
           e instanceof RunnerError && e.status >= 400 && e.status < 500 ? e.message : 'the sandbox could not be read';
+        if (e instanceof RunnerError && e.status === 413 && left < MAX_FETCH_BYTES) why = 'reply too large';
         lines.push(`(not attached: ${name}: ${why})`);
       }
     }
