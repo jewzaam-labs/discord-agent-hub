@@ -74,26 +74,47 @@ export const QUOTA_QUERY =
  * Turns the /api/v1/query JSON for QUOTA_QUERY (the automated-review-quota series) into the same Quota the file gives (seven_day on top, five_hour nested).
  * null when seven_day is missing, the body is not a Prometheus result, or the last collection is older than 15 minutes (the prober stalled).
  */
-export function quotaFromPrometheus(body: unknown, now: number): Quota | null {
-  const result = (body as { data?: { result?: unknown } } | null)?.data?.result;
-  if (!Array.isArray(result)) return null;
-  const val = new Map<string, number>();
-  for (const r of result as Array<{ metric?: Record<string, string>; value?: [unknown, unknown] }>) {
-    const v = Number(r?.value?.[1]);
-    if (r?.metric?.__name__ && Number.isFinite(v)) val.set(`${r.metric.__name__}|${r.metric.window ?? ''}`, v);
+export function quotaFromPrometheus(body: unknown, now: number, log?: Pick<Logger, 'warn'>): Quota | null {
+  const b = body as { status?: unknown; data?: { result?: unknown } } | null;
+  if (b?.status !== 'success' || !Array.isArray(b.data?.result)) {
+    log?.warn('quota prometheus: response is not a successful query result (status or data.result)');
+    return null;
   }
-  const last = val.get('claude_quota_last_collection_timestamp_seconds|');
-  if (last === undefined || now - last * 1000 > STALE_MS) return null;
+  const val = new Map<string, { v: number; ts: number }>();
+  let dup = false;
+  for (const r of b.data.result as Array<{ metric?: Record<string, string>; value?: [unknown, unknown] }>) {
+    const v = Number(r?.value?.[1]);
+    if (!r?.metric?.__name__ || !Number.isFinite(v)) continue;
+    const key = `${r.metric.__name__}|${r.metric.window ?? ''}`;
+    const ts = Number(r.value?.[0]);
+    const old = val.get(key);
+    dup ||= old !== undefined;
+    // duplicates (same name and window, other labels such as two scrape jobs): the sample with the newest timestamp wins, the first listed on a tie
+    if (!old || ts > old.ts) val.set(key, { v, ts });
+  }
+  if (dup) log?.warn('quota prometheus: duplicate claude_quota series with different labels; using the newest sample');
+  const last = val.get('claude_quota_last_collection_timestamp_seconds|')?.v;
+  if (last === undefined) {
+    log?.warn(
+      'quota prometheus: no claude_quota_last_collection_timestamp_seconds series (wrong URL or renamed metric?)',
+    );
+    return null;
+  }
+  if (now - last * 1000 > STALE_MS) {
+    log?.warn('quota prometheus: last collection is older than 15 minutes (the prober stalled)');
+    return null;
+  }
   const [main, five] = WINDOWS.map(([key, label, windowHours]) => {
-    const used = val.get(`claude_quota_utilization_ratio|${key}`);
+    const used = val.get(`claude_quota_utilization_ratio|${key}`)?.v;
     if (used === undefined) return null;
-    const reset = val.get(`claude_quota_resets_timestamp_seconds|${key}`);
+    const reset = val.get(`claude_quota_resets_timestamp_seconds|${key}`)?.v;
     return win(
       { percentLeft: (1 - used) * 100, label, windowHours },
       reset === undefined ? null : parseResets(reset),
       label,
     );
   });
+  if (!main) log?.warn('quota prometheus: no claude_quota_utilization_ratio series for seven_day');
   return main ? { ...main, ...(five ? { fiveHour: five } : {}) } : null;
 }
 
@@ -110,7 +131,8 @@ export function pollQuotaPrometheus(
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      cached = { body: await res.json(), at: now() };
+      cached = { body: await res.json().catch(() => null), at: now() };
+      quotaFromPrometheus(cached.body, now(), log); // validate once per poll so a bad URL or renamed metric is logged
     } catch (e) {
       log.warn(`quota prometheus ${baseUrl}: ${(e as Error).message}`);
     }
