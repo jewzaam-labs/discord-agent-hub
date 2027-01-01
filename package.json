@@ -1,6 +1,6 @@
 {
   "name": "discord-agent-hub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Hub for Claude Code agent sessions: browser board, state and command service.",
   "license": "Apache-2.0",

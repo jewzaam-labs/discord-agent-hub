@@ -5,21 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  type AuthState,
-  AUTH_CHECK_FAST_MS,
-  AUTH_CHECK_SLOW_MS,
-  authCheckInterval,
-  CHECK_FAIL_LIMIT,
-  CHECK_FAILING_MESSAGE,
-  type LoginStatus,
-  authMessage,
-  authStep,
-  isAuthError,
-  loginWarning,
-  newAuthState,
-  warnMessage,
-} from './auth-alert.ts';
+import { type AuthState, authMessage, authStep, isAuthError, newAuthState } from './auth-alert.ts';
 import { issueDropToken, putToDrop } from '../drop/client.ts';
 import { MAX_REQUEST_BYTES, chatFilesDir, denyList, hubGzDir, validate } from '../util/files.ts';
 import { fmtAgo } from '../util/countdown.ts';
@@ -232,7 +218,6 @@ export interface HubOptions {
   settings: HubSettings;
   prFeed?: PrFeed | null;
   quota?: () => Quota | null;
-  authCheck?: () => Promise<LoginStatus>; // `claude auth status`; unset = no proactive login check
   clock?: Clock;
   log?: Logger;
   dropSecret?: Buffer;
@@ -384,9 +369,6 @@ export class Hub implements HubApi {
   private msgN = 0;
   private runnerUp = false;
   private loginState: AuthState = newAuthState();
-  private authCheck: (() => Promise<LoginStatus>) | null;
-  private checkFails = 0;
-  private authDelay = AUTH_CHECK_SLOW_MS; // set by each login check (hourly when logged out, failing or ending soon)
   private lastFinal = new Map<string, string>(); // last final assistant text per session, to classify an errored turn
   private dropUp: boolean | null = null;
   private rulesSeen = '';
@@ -405,7 +387,6 @@ export class Hub implements HubApi {
     this.version = o.version;
     this.prFeed = o.prFeed ?? null;
     this.quotaFn = o.quota ?? (() => null);
-    this.authCheck = o.authCheck ?? null;
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? nullLogger;
     this.logGate = makeLogGate(() => this.clock.now());
@@ -610,13 +591,6 @@ export class Hub implements HubApi {
     this.every(15_000, async () => {
       if (this.voiceActive.prune(this.clock.now())) this.publish(); // a recording nobody pings any more is gone
     });
-    if (this.authCheck) {
-      this.tracked.setTimeout(() => this.track(this.runAuthCheck()), 60_000);
-      this.every(
-        () => this.authDelay,
-        () => this.runAuthCheck(),
-      );
-    }
     this.track(this.pollPrs(true));
     this.track(this.checkDrop());
     this.track(this.pollInject());
@@ -1267,38 +1241,15 @@ export class Hub implements HubApi {
     }
   }
 
-  /** One `claude auth status` check: logged out = failing alert; a login ending within 7/3/1 days = heads-up (each once). */
-  private async runAuthCheck(): Promise<void> {
-    let st: LoginStatus;
-    try {
-      st = await this.authCheck!();
-    } catch (e) {
-      this.authDelay = AUTH_CHECK_FAST_MS;
-      this.log.warn(`login check failed: ${(e as Error).message}`); // fixed text from checkClaudeAuth, never output of the command
-      if (++this.checkFails === CHECK_FAIL_LIMIT)
-        this.addChat({ threadId: 'main', role: 'system', text: CHECK_FAILING_MESSAGE, quiet: true });
-      return;
-    }
-    this.checkFails = 0;
-    this.authDelay = authCheckInterval(st, this.clock.now());
-    this.authSignal({ loggedOut: !st.loggedIn });
-    if (!st.loggedIn) return;
-    const level = loginWarning(st.loginExpiresAt, this.clock.now(), this.store.state.loginWarned);
-    if (level === null || st.loginExpiresAt === null) return;
-    this.store.state.loginWarned = { expiresAt: st.loginExpiresAt, level };
-    this.store.save();
-    this.addChat({ threadId: 'main', role: 'system', text: warnMessage(st.loginExpiresAt!) });
-  }
-
   /** Feeds the auth-expiry detector and posts its message to the main thread. */
-  private authSignal(p: Partial<Pick<AuthState, 'reactive' | 'loggedOut'>>): void {
+  private authSignal(p: Partial<Pick<AuthState, 'reactive'>>): void {
     Object.assign(this.loginState, p);
     const a = authStep(this.loginState, this.clock.now());
     if (a)
       this.addChat({
         threadId: 'main',
         role: 'system',
-        text: authMessage(a, this.loginState),
+        text: authMessage(a),
         ...(a === 'recover' ? { quiet: true } : {}),
       });
   }

@@ -1,5 +1,4 @@
 // Entry point: node src/main.ts [--dev-insecure-loopback] [--config-dir <dir>] [--port <n>] [--dryrun] [--debug] [--quiet|-q] [--log-file <path>]. Real wiring only; the fake-runner dev wiring is testkit/dev-main.ts.
-import { checkClaudeAuth } from './service/auth-alert.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeHubTools } from './web/hubtools.ts';
@@ -145,7 +144,6 @@ export async function start(
       runner,
       settings,
       prFeed,
-      authCheck: () => checkClaudeAuth(),
       quota: () => (prom ? prom.get() : readQuota(settings.quotaFile, Date.now(), quotaLog)),
       log: log.child('hub.service'),
       dropSecret,
