@@ -176,3 +176,34 @@ for (const [label, extra] of [
     }
   });
 }
+
+test('stop() stops the Prometheus quota poller', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-main-'));
+  fs.writeFileSync(
+    path.join(dir, 'config.json'),
+    JSON.stringify({ stateDir: path.join(dir, 'state'), quotaPrometheusUrl: 'http://127.0.0.1:9' }),
+  );
+  const timers: unknown[] = [];
+  const cleared: unknown[] = [];
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  globalThis.setInterval = ((f: () => void, ms?: number, ...a: unknown[]) => {
+    const t = realSet(f, ms, ...a);
+    if (ms === 60_000) timers.push(t);
+    return t;
+  }) as typeof setInterval;
+  globalThis.clearInterval = ((t: Parameters<typeof clearInterval>[0]) => {
+    cleared.push(t);
+    realClear(t);
+  }) as typeof clearInterval;
+  try {
+    const svc = await startDev(['--config-dir', dir, '--port', '0']);
+    assert.equal(timers.length, 1);
+    await svc.stop();
+    assert.ok(cleared.includes(timers[0]));
+  } finally {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
