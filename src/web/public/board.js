@@ -475,14 +475,9 @@ function quotaBarEl(w, now) {
   if (w.windowMs === 5 * 60 * 60 * 1000 || w.windowMs === 7 * 24 * 60 * 60 * 1000) {
     const markerCount = w.windowMs === 5 * 60 * 60 * 1000 ? 5 : 7;
     const interval = 100 / markerCount;
-    for (let i = 0; i < markerCount; i++) {
+    for (let i = 1; i < markerCount; i++) {
       const m = h('div', 'marker');
       m.style.left = `${i * interval}%`;
-      m.style.width = '1px';
-      m.style.height = '100%';
-      m.style.background = 'var(--mut)';
-      m.style.position = 'absolute';
-      m.style.top = '0';
       bar.append(m);
     }
   }
