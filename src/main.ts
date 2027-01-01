@@ -185,7 +185,7 @@ export async function start(
     const stop = (): Promise<void> =>
       (stopping ??= (async () => {
         const errs: unknown[] = [];
-        for (const step of [() => web.close(), () => hub.stop()]) {
+        for (const step of [() => web.close(), () => hub.stop(), () => prom?.stop()]) {
           try {
             await step();
           } catch (e) {
