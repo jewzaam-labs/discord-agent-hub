@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readQuota } from '../src/service/quota.ts';
+import { pollQuotaPrometheus, quotaFromPrometheus, readQuota } from '../src/service/quota.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -105,4 +105,66 @@ test('quota: optional fiveHour window, same validation; invalid or reset-while-s
   assert.equal(stale?.fiveHour, undefined, 'a stale 5-hour window that has reset is dropped');
   assert.equal(stale?.percentLeft, 81, 'the 7-day window is kept');
   assert.notEqual(readQuota(file(JSON.stringify({ ...base, fiveHour: five }), old), NOW)?.fiveHour, undefined);
+});
+
+const T = NOW / 1000;
+const series = (name: string, value: number, window?: string) => ({
+  metric: { __name__: name, ...(window ? { window } : {}), job: 'automated-review-quota' },
+  value: [T, String(value)],
+});
+const prom = (collected = T - 60, drop = '') => ({
+  status: 'success',
+  data: {
+    resultType: 'vector',
+    result: [
+      series('claude_quota_utilization_ratio', 0.25, 'five_hour'),
+      series('claude_quota_utilization_ratio', 0.95, 'seven_day'),
+      series('claude_quota_resets_timestamp_seconds', T + 3600, 'five_hour'),
+      series('claude_quota_resets_timestamp_seconds', T + 86400, 'seven_day'),
+      series('claude_quota_last_collection_timestamp_seconds', collected),
+    ].filter((r) => !(drop && `${r.metric.__name__}|${r.metric.window ?? ''}` === drop)),
+  },
+});
+
+test('quotaFromPrometheus: both windows', () => {
+  const q = quotaFromPrometheus(prom(), NOW);
+  assert.ok(q && q.fiveHour);
+  const { percentLeft: p7, fiveHour: f, ...rest } = q;
+  const { percentLeft: p5, ...frest } = f;
+  assert.ok(Math.abs(p7 - 5) < 1e-9 && Math.abs(p5 - 75) < 1e-9);
+  assert.deepEqual(rest, { resetsAt: NOW + 86_400_000, label: '7-day', windowMs: 168 * 3_600_000 });
+  assert.deepEqual(frest, { resetsAt: NOW + 3_600_000, label: '5-hour', windowMs: 5 * 3_600_000 });
+});
+test('quotaFromPrometheus: no five_hour, stale collection, missing seven_day, garbage', () => {
+  assert.equal(quotaFromPrometheus(prom(T - 60, 'claude_quota_utilization_ratio|five_hour'), NOW)?.fiveHour, undefined);
+  assert.equal(quotaFromPrometheus(prom(T - 16 * 60), NOW), null);
+  assert.equal(quotaFromPrometheus(prom(T - 60, 'claude_quota_utilization_ratio|seven_day'), NOW), null);
+  assert.equal(quotaFromPrometheus(prom(T - 60, 'claude_quota_last_collection_timestamp_seconds|'), NOW), null);
+  assert.equal(quotaFromPrometheus({ status: 'error' }, NOW), null);
+  assert.equal(quotaFromPrometheus(null, NOW), null);
+});
+test('pollQuotaPrometheus: queries the API, keeps the last good value until it is stale', async () => {
+  let t = NOW;
+  let ok = true;
+  const urls: string[] = [];
+  const fetchImpl = (async (u: string) => {
+    urls.push(u);
+    return ok ? Response.json(prom(t / 1000 - 10)) : new Response('', { status: 500 });
+  }) as unknown as typeof fetch;
+  const warns: string[] = [];
+  const p = pollQuotaPrometheus(
+    'http://prom:9090/',
+    { warn: (m) => void warns.push(m) },
+    { fetchImpl, now: () => t, intervalMs: 3_600_000 },
+  );
+  await p.refresh();
+  assert.ok(urls[0]?.startsWith('http://prom:9090/api/v1/query?query=%7B__name__%3D~'));
+  assert.equal(p.get()?.label, '7-day');
+  ok = false;
+  await p.refresh();
+  assert.match(warns.at(-1) ?? '', /HTTP 500/);
+  assert.equal(p.get()?.label, '7-day');
+  t += 16 * 60_000;
+  assert.equal(p.get(), null);
+  p.stop();
 });
