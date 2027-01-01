@@ -10,6 +10,7 @@ import { RunnerError } from './types.ts';
 import type { RunnerPort } from './types.ts';
 import { MAX_FETCH_BYTES } from '../runner/client.ts';
 import { hubGzDir, nameRefusal } from '../util/files.ts';
+import { full } from '../util/errors.ts';
 import { nullLogger } from '../util/logger.ts';
 import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
@@ -117,6 +118,12 @@ export class SandboxFiles {
         let why =
           e instanceof RunnerError && e.status >= 400 && e.status < 500 ? e.message : 'the sandbox could not be read';
         if (e instanceof RunnerError && e.status === 413 && left < MAX_FETCH_BYTES) why = 'reply too large';
+        this.log.warn('sandbox file fetch failed', {
+          id: key,
+          file: name,
+          status: e instanceof RunnerError ? e.status : undefined,
+          detail: e instanceof RunnerError ? e.message : full(e),
+        });
         lines.push(`(not attached: ${name}: ${why})`);
       }
     }

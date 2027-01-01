@@ -240,3 +240,23 @@ test('out: one reply has a cumulative fetch budget; files past it are "(not atta
   assert.deepEqual(r.lines, ['(not attached: b.png: reply too large)', '(not attached: d.png: reply too large)']);
   assert.ok(!fetched.includes('/sandbox/out/d.png'), 'nothing is asked for once the budget is used up');
 });
+
+test('out: a failed fetch writes a log entry (file name and runner message or error), besides the user line', async (t) => {
+  const h = await started(t);
+  const sb = sandboxed(h);
+  const id = await h.thread();
+  sb.files.set('/sandbox/out/boom.png', 400);
+  (h.runner as unknown as RunnerPort).fetchFile = async (_k, p) => {
+    if (p.endsWith('weird.png')) throw new TypeError('socket exploded');
+    throw new RunnerError(404, 'file not found in the sandbox');
+  };
+  const m = await reply(h, id, 'done', ['/sandbox/out/gone.png', '/sandbox/out/weird.png']);
+  assert.match(m.text, /\(not attached: gone\.png: file not found in the sandbox\)/);
+  assert.match(m.text, /\(not attached: weird\.png: the sandbox could not be read\)/);
+  const logged = JSON.stringify(h.logs);
+  assert.match(logged, /sandbox file fetch failed/);
+  assert.match(logged, /gone\.png/);
+  assert.match(logged, /file not found in the sandbox/);
+  assert.match(logged, /socket exploded/);
+  assert.ok(!logged.includes('/sandbox/out/'), 'the full sandbox path is not logged');
+});
