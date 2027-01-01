@@ -461,3 +461,27 @@ test('chatFile re-checks the stored path: a file outside the attachable roots is
   });
   assert.equal((h.hub.chatFile(id, 'f2', 0) as { name: string }).name, 'ok.png');
 });
+
+test('a message sent while the runner is down is queued and sent when it is back', async (t) => {
+  const h = makeHub();
+  t.after(h.cleanup);
+  const id = await h.thread();
+  await h.hub.start();
+  await h.settle();
+  h.runner.healthy = false;
+  h.runner.failNext('send', 0); // no answer: the runner pod is restarting
+  const r = await h.hub.incoming({ threadId: id, text: 'while down', origin: 'web' });
+  assert.ok(r.kind === 'text' && /queued/.test(r.text) && !r.failed);
+  assert.equal(h.runner.sent.length, 0);
+  h.clock.advance(31_000); // health poll sees it down
+  await h.settle();
+  h.runner.failNext('send', 0);
+  const r2 = await h.hub.incoming({ threadId: id, text: 'still down', origin: 'web' });
+  assert.ok(r2.kind === 'text' && /queued/.test(r2.text));
+  assert.equal(h.hub.snapshot().health.runner, false);
+  h.runner.healthy = true;
+  h.clock.advance(31_000);
+  await h.settle();
+  assert.equal(h.runner.sent.length, 1, 'both queued messages go out as one batch');
+  assert.match(h.runner.sent[0]!.text, /while down[\s\S]*still down/);
+});
