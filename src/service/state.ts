@@ -64,7 +64,6 @@ export interface PersistedState {
   idlePrep?: boolean; // global switch for idle prep; absent = on
   interThread?: boolean; // global switch for thread-to-thread messages; absent = on
   fiveHourMissingSince?: number; // ms: first fresh quota read without a 5-hour window; cleared by any read that has one (hub.ts checkFiveHour)
-  loginWarned?: { expiresAt: number; level: number }; // login-expiry heads-ups already sent (7, 3, 1 days), so a restart does not repeat them
 }
 
 export const emptyState = (): PersistedState => ({
@@ -173,9 +172,6 @@ export function normalizeState(raw: unknown, warn: (msg: string) => void = () =>
     if (Object.keys(p).length) s.threadPairs = p;
   }
   if (num(raw['fiveHourMissingSince'])) s.fiveHourMissingSince = raw['fiveHourMissingSince'] as number;
-  const lw = raw['loginWarned'];
-  if (isObj(lw) && num(lw['expiresAt']) && num(lw['level']))
-    s.loginWarned = { expiresAt: lw['expiresAt'] as number, level: lw['level'] as number };
   if (Array.isArray(raw['order']))
     s.order = [...new Set(raw['order'].filter((x): x is string => typeof x === 'string' && SAFE_ID.test(x)))];
   if (Array.isArray(raw['groups'])) {
