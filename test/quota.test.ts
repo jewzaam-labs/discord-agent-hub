@@ -168,3 +168,46 @@ test('pollQuotaPrometheus: queries the API, keeps the last good value until it i
   assert.equal(p.get(), null);
   p.stop();
 });
+
+test('quotaFromPrometheus: each silent-null case warns once', () => {
+  const warnsFor = (body: unknown) => {
+    const w: string[] = [];
+    assert.equal(quotaFromPrometheus(body, NOW, { warn: (m) => void w.push(m) }), null);
+    return w;
+  };
+  assert.match(warnsFor({ status: 'error' }).join(), /not a successful query result/);
+  assert.match(warnsFor({ status: 'success', data: { result: 'x' } }).join(), /not a successful query result/);
+  assert.match(warnsFor(null).join(), /not a successful query result/);
+  assert.match(
+    warnsFor(prom(T - 60, 'claude_quota_last_collection_timestamp_seconds|')).join(),
+    /no claude_quota_last_collection/,
+  );
+  assert.match(warnsFor(prom(T - 16 * 60)).join(), /older than 15 minutes/);
+  assert.match(
+    warnsFor(prom(T - 60, 'claude_quota_utilization_ratio|seven_day')).join(),
+    /no claude_quota_utilization_ratio/,
+  );
+});
+test('quotaFromPrometheus: duplicate series take the newest sample and warn', () => {
+  const b = prom();
+  const old = series('claude_quota_utilization_ratio', 0.5, 'seven_day');
+  old.value = [T - 100, '0.5'];
+  b.data.result.unshift(old);
+  b.data.result.push({ ...series('claude_quota_utilization_ratio', 0.1, 'seven_day'), value: [T - 200, '0.1'] });
+  const w: string[] = [];
+  const q = quotaFromPrometheus(b, NOW, { warn: (m) => void w.push(m) });
+  assert.ok(q && Math.abs(q.percentLeft - 5) < 1e-9); // 0.95 has the newest timestamp
+  assert.match(w.join(), /duplicate/);
+});
+test('pollQuotaPrometheus: a non-JSON 200 body warns', async () => {
+  const w: string[] = [];
+  const p = pollQuotaPrometheus(
+    'http://prom:9090',
+    { warn: (m) => void w.push(m) },
+    { fetchImpl: (async () => new Response('<html>')) as unknown as typeof fetch, intervalMs: 3_600_000 },
+  );
+  await p.refresh();
+  assert.match(w.join(), /not a successful query result/);
+  assert.equal(p.get(), null);
+  p.stop();
+});
