@@ -27,7 +27,10 @@ export type PartialEvent = { key: string; seq?: number; t?: string } & (
 export class FakeRunner implements RunnerPort {
   sessions = new Map<string, RunnerSession>();
   sent: { key: string; text: string; attachments?: string[] }[] = [];
-  puts: { key: string; body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string } }[] = [];
+  puts: {
+    key: string;
+    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string; backend?: 'claude' | 'local' };
+  }[] = [];
   answers: { key: string; requestId: string; answers: Record<string, string> }[] = [];
   interrupts: string[] = [];
   stops: string[] = [];
@@ -46,7 +49,7 @@ export class FakeRunner implements RunnerPort {
   now: () => number;
   private listeners = new Set<(e: RunnerEvent) => void>();
   private closers = new Set<() => void>();
-  private failures: { op: FakeOp; status: number }[] = [];
+  private failures: { op: FakeOp; status: number; message?: string }[] = [];
   private replies = new Map<string, string>();
   private n = 0;
 
@@ -56,14 +59,14 @@ export class FakeRunner implements RunnerPort {
   }
 
   /** The next call of `op` rejects with RunnerError(status) once. */
-  failNext(op: FakeOp, status: number): void {
-    this.failures.push({ op, status });
+  failNext(op: FakeOp, status: number, message?: string): void {
+    this.failures.push({ op, status, message });
   }
   private check(op: FakeOp): void {
     const i = this.failures.findIndex((f) => f.op === op);
     if (i < 0) return;
     const [f] = this.failures.splice(i, 1);
-    throw new RunnerError(f!.status, `fake ${op} failed`);
+    throw new RunnerError(f!.status, f!.message ?? `fake ${op} failed`);
   }
 
   emit(p: PartialEvent): RunnerEvent {
@@ -105,7 +108,7 @@ export class FakeRunner implements RunnerPort {
 
   async putSession(
     key: string,
-    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string },
+    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string; backend?: 'claude' | 'local' },
   ): Promise<RunnerSession> {
     this.check('putSession');
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(key)) throw new RunnerError(400, 'invalid key');

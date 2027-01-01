@@ -97,7 +97,7 @@ test('new, review, rule', () => {
 });
 
 test('model', () => {
-  assert.deepEqual(MODELS, ['sonnet', 'haiku', 'opus', 'fable']);
+  assert.deepEqual(MODELS, ['sonnet', 'haiku', 'opus', 'fable', 'local']);
   assert.deepEqual(parse('!model OPUS'), { name: 'model', model: 'opus' });
   const e = parse('!model gpt') as { name: string; message: string };
   assert.equal(e.name, 'error');
