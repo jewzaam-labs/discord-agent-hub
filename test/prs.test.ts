@@ -60,6 +60,16 @@ const cases: [string, Partial<RawPr>, Record<string, unknown> | null][] = [
   ['not requested from the user and not by the agent: hidden', { reviewRequestedFrom: [], author: 'someone' }, null],
   ['requested, other author: still ready', { author: 'dependabot[bot]' }, { state: 'ready' }],
   ['agent PR without a request, clean review: finished, hidden', { reviewRequestedFrom: [] }, null],
+  [
+    'the owner own PR with no request: follows the review flow',
+    { author: 'jewzaam', reviewRequestedFrom: [] },
+    { state: 'ready' },
+  ],
+  [
+    'the owner own draft: Editing',
+    { author: 'JewZaam', reviewRequestedFrom: [], isDraft: true },
+    { state: 'editing', tag: 'draft' },
+  ],
   ['user login compared case-insensitively', { reviewRequestedFrom: ['JewZaam'] }, { state: 'ready' }],
   [
     'no review at head: pending queued',
@@ -548,7 +558,7 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
     gh.calls
       .slice(n)
       .map((q) => (q.includes('search(') ? 'search' : q.includes('mergeStateStatus') ? 'merge' : 'detail'));
-  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'merge', 'detail']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'search', 'merge', 'detail']);
   // no search query asks for a heavy field; searches are separate requests of at most 20
   for (const q of gh.calls.filter((c) => c.includes('search(')))
     for (const heavy of ['reviews(', 'reviewThreads', 'timelineItems', 'mergeable'])
@@ -559,12 +569,12 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   // second poll, nothing moved: only the two searches
   gh.calls.length = 0;
   await go();
-  assert.deepEqual(kinds(0), ['search', 'search', 'search']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'search']);
   // PR 8 gets a new head: only its detail and merge state are read again
   prs = [gql({ number: 7 }), gql({ number: 8, updatedAt: '2026-12-12T11:30:00Z', headRefOid: 'b'.repeat(40) })];
   gh.calls.length = 0;
   await go();
-  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'merge', 'detail']);
+  assert.deepEqual(kinds(0), ['search', 'search', 'search', 'search', 'merge', 'detail']);
   assert.ok(gh.calls.at(-1)!.includes('"ID8"') && !gh.calls.at(-1)!.includes('"ID7"'));
   // after the detail's age limit everything is read again; a merged PR leaves the caches
   prs = [gql({ number: 7 })];
@@ -576,6 +586,17 @@ test('ghFetch: tiers, caching (detail refetched only when head or updatedAt move
   );
   assert.deepEqual([...cache.details.keys()], ['ID7']);
   assert.ok(kinds(0).includes('detail') && kinds(0).includes('merge'));
+});
+
+test('ghFetch: the the owner own PRs are found by an author search of their own; same login for both = one search', async () => {
+  const prs = [gql({ number: 8, author: { login: 'jewzaam' } })];
+  const gh = fakeGh(() => prs);
+  const out = await ghFetch({ ...U, run: gh.run, ...fast, now: () => NOW });
+  assert.equal(gh.calls.filter((c) => c.includes('author:jewzaam ') || c.includes('author:jewzaam sort')).length, 1);
+  assert.equal(out.stats?.kinds['owner-authored'], 1);
+  const same1 = fakeGh(() => prs);
+  const o2 = await ghFetch({ ...U, agentUser: 'jewzaam', run: same1.run, ...fast, now: () => NOW });
+  assert.equal(o2.stats?.kinds['owner-authored'], undefined);
 });
 
 test('ghFetch: a third search finds open skipped PRs of the covered owners; deduped, and its failure keeps the rest', async () => {
@@ -1592,7 +1613,7 @@ test('ghFetch: a later page failing keeps the earlier list of that kind and says
   const inner = fakeGh(() => prs);
   const run: Run = async (c, args) => {
     const q = args.at(-1) ?? '';
-    if (!q.includes('author:')) return inner.run(c, args, {} as never);
+    if (!q.includes('author:thelenorith')) return inner.run(c, args, {} as never);
     if (authored++ === 0) {
       const r = await inner.run(c, args, {} as never);
       const d = JSON.parse(r.stdout);

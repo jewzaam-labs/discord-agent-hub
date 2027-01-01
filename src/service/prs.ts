@@ -156,7 +156,8 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   const changesByOwner = !requested && !!p.changesRequestedBy?.some((u) => same(u, o.githubUser));
   const known = requested || changesByOwner || !!p.everRequestedFrom?.some((u) => same(u, o.githubUser));
   const approvedByOwner = p.reviewDecision === 'APPROVED' && !!p.approvals?.some((a) => same(a.login, o.githubUser));
-  if (!known && !approvedByOwner && !p.reviewSkipped) return null; // a skipped PR is the owner's whether or not he was asked
+  const ownPr = !!p.author && same(p.author, o.githubUser); // his own PR needs no request: it is his to follow (owner 2026-12-31)
+  if (!known && !approvedByOwner && !p.reviewSkipped && !ownPr) return null; // a skipped PR is the owner's whether or not he was asked
   // Dismissed (owner, 2026-12-17): kept in its own bucket so it can be restored from the board; nothing else is evaluated for it.
   if (p.labels?.includes(DISMISS_LABEL))
     return { state: 'dismissed', tag: 'dismissed', tone: '', detail: `updated ${ago(now - updated)}` };
@@ -265,7 +266,7 @@ export function classifyPr(p: RawPr, now: number, o: PrOptions): Classified | nu
   // Clean review of a draft: the review bot marks it ready next, so it is not the owner's yet (a draft has dropped his request).
   if (p.isDraft) return { state: 'pending', tag: 'marking ready', tone: 'b', detail: `updated ${ago(now - updated)}` };
   // Clean review of the current head, and the owner's review is requested: it needs the user.
-  if (!requested) return null;
+  if (!requested && !ownPr) return null;
   return { state: 'ready', tag: AUTO_LABEL, tone: 'g', detail: `updated ${ago(now - updated)}` };
 }
 
@@ -783,7 +784,7 @@ export function toRawPr(g: GqlPr): RawPr {
   };
 }
 
-// Open PRs that request githubUser's review or are authored by agentUser, in the configured owners (docs/operations.md, "PR feed").
+// Open PRs that request githubUser's review or are authored by agentUser or githubUser, in the configured owners (docs/operations.md, "PR feed").
 // Cost model: GitHub 502s on heavy queries and the GraphQL budget (5000 points/h) is shared, so a poll is several SMALL requests, in sequence:
 //   tier 1: one search per kind (review-requested, authored), sorted updated-desc, PAGE PRs a page, pages followed until hasNextPage is false
 //           (safety bound MAX_PAGES: past it the list is flagged `truncated`, never cut silently), cheap fields only;
@@ -964,6 +965,10 @@ export async function ghFetch(
   const kinds: [string, string, string][] = [
     ['review-requested', `review-requested:${o.githubUser}`, users],
     ['authored', `author:${o.agentUser}`, users],
+    // the owner's own PRs (no review request possible on them); one more search because GitHub's search has no OR for author:
+    ...(same(o.githubUser, o.agentUser)
+      ? []
+      : [['owner-authored', `author:${o.githubUser}`, users] as [string, string, string]]),
     // no covered owner = no skipped search (an empty scope would search all of GitHub)
     ...(autoOwners.length
       ? [['skipped', `label:\\"${SKIPPED_LABEL}\\"`, scope(autoOwners)] as [string, string, string]]
