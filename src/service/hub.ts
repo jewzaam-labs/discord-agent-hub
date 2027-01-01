@@ -580,14 +580,10 @@ export class Hub implements HubApi {
     this.schedules.start();
     this.alerts?.start();
     void this.streamLoop();
+    if (this.runnerUp) this.track(this.releaseQuotaHolds()); // queued while the runner was down, before this hub run
     this.every(30_000, async () => {
       await this.safe('health', async () => {
-        const up = await this.runner.health();
-        if (up !== this.runnerUp) {
-          this.healthEdge('runner', up);
-          this.runnerUp = up;
-          this.publish();
-        }
+        this.setRunnerUp(await this.runner.health());
       });
       await this.safe('rules', () => this.checkRules());
       await this.safe('inject', () => this.pollInject());
@@ -1082,7 +1078,7 @@ export class Hub implements HubApi {
       }
       if (this.stopped) break;
       await this.sleep(backoff);
-      backoff = Math.min(backoff * 2, 30_000);
+      backoff = Math.min(backoff * 2, 5_000); // the runner restarts in seconds: reconnect soon
     }
   }
 
@@ -1090,7 +1086,10 @@ export class Hub implements HubApi {
     if (this.runnerUp === up) return;
     this.healthEdge('runner', up);
     this.runnerUp = up;
-    if (up) this.track(this.schedules.tick()); // items that waited for the runner
+    if (up) {
+      this.track(this.schedules.tick()); // items that waited for the runner
+      this.track(this.releaseQuotaHolds()); // messages the owner sent while it was down
+    }
     this.publish();
   }
 
@@ -2180,10 +2179,24 @@ export class Hub implements HubApi {
       this.publish();
       return NONE;
     }
+    // No answer from the runner (status 0, e.g. a restart): queue in the persisted held list; setRunnerUp(true) sends it. An HTTP error still fails.
+    const queue = (): CommandResult => {
+      const extra = (i.attachments ?? [])
+        .map(
+          (p) => `
+[attachment: ${p}]`,
+        )
+        .join('');
+      (meta.held ??= []).push({ t: this.clock.now(), text: i.text + extra });
+      this.store.save();
+      this.publish();
+      return { kind: 'text', text: '⏳ Runner restarting: message queued, it is sent when the runner is back.' };
+    };
     try {
       await this.toSession(meta, i.text, { attachments: i.attachments, typing: true });
     } catch (e) {
       this.setTyping(meta.id, false);
+      if (e instanceof RunnerError && e.status === 0) return queue();
       this.log.error('send', { id: meta.id, detail: full(e) });
       return failed(`⚠ could not reach the session${e instanceof RunnerError ? ` (${e.status})` : ''}. Try again.`);
     }
