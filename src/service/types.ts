@@ -83,6 +83,12 @@ export interface RunnerPort {
   interrupt(key: string): Promise<void>;
   stop(key: string): Promise<void>;
   remove(key: string): Promise<void>;
+  /** Optional (a runner older than these routes, or a fake, has none): what the runner can do. `files`: it moves files in and out of session sandboxes. */
+  features?(): Promise<{ files: boolean }>;
+  /** Uploads the local file into the session's sandbox; resolves with its sandbox path. */
+  upload?(key: string, name: string, file: string): Promise<string>;
+  /** Streams the file at a sandbox path into `dest`. A refusal is a RunnerError with the runner's reason. */
+  fetchFile?(key: string, sandboxPath: string, dest: string): Promise<void>;
   /** Streams events with seq > since to onEvent until the stream ends or signal aborts. Rejects with RunnerError(410) when since is too old. */
   events(
     since: number | undefined,
