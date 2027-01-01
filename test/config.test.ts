@@ -84,6 +84,7 @@ test('loadSettings: every key is read', () => {
     prOwners: ['a', 'b-org'],
     autoReviewOwners: ['x', 'Y-org'],
     quotaFile: abs,
+    quotaPrometheusUrl: 'http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090',
     autoCompactPct: 70,
     questionTimeoutMin: 30,
   };

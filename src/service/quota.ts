@@ -62,3 +62,65 @@ export function readQuota(file: string | undefined, now: number, log?: Pick<Logg
     return null;
   }
 }
+
+const WINDOWS = [
+  ['seven_day', '7-day', 168],
+  ['five_hour', '5-hour', 5],
+] as const;
+export const QUOTA_QUERY =
+  '{__name__=~"claude_quota_(utilization_ratio|resets_timestamp_seconds|last_collection_timestamp_seconds)"}';
+
+/**
+ * Turns the /api/v1/query JSON for QUOTA_QUERY (the automated-review-quota series) into the same Quota the file gives (seven_day on top, five_hour nested).
+ * null when seven_day is missing, the body is not a Prometheus result, or the last collection is older than 15 minutes (the prober stalled).
+ */
+export function quotaFromPrometheus(body: unknown, now: number): Quota | null {
+  const result = (body as { data?: { result?: unknown } } | null)?.data?.result;
+  if (!Array.isArray(result)) return null;
+  const val = new Map<string, number>();
+  for (const r of result as Array<{ metric?: Record<string, string>; value?: [unknown, unknown] }>) {
+    const v = Number(r?.value?.[1]);
+    if (r?.metric?.__name__ && Number.isFinite(v)) val.set(`${r.metric.__name__}|${r.metric.window ?? ''}`, v);
+  }
+  const last = val.get('claude_quota_last_collection_timestamp_seconds|');
+  if (last === undefined || now - last * 1000 > STALE_MS) return null;
+  const [main, five] = WINDOWS.map(([key, label, windowHours]) => {
+    const used = val.get(`claude_quota_utilization_ratio|${key}`);
+    if (used === undefined) return null;
+    const reset = val.get(`claude_quota_resets_timestamp_seconds|${key}`);
+    return win(
+      { percentLeft: (1 - used) * 100, label, windowHours },
+      reset === undefined ? null : parseResets(reset),
+      label,
+    );
+  });
+  return main ? { ...main, ...(five ? { fiveHour: five } : {}) } : null;
+}
+
+/** Polls Prometheus; get() is the synchronous reader the hub's quota callback needs. Read-only query, no credential. */
+export function pollQuotaPrometheus(
+  baseUrl: string,
+  log: Pick<Logger, 'warn'>,
+  opts: { intervalMs?: number; fetchImpl?: typeof fetch; now?: () => number } = {},
+): { get: () => Quota | null; refresh: () => Promise<void>; stop: () => void } {
+  const { intervalMs = 60_000, fetchImpl = fetch, now = Date.now } = opts;
+  const url = `${baseUrl.replace(/\/+$/, '')}/api/v1/query?query=${encodeURIComponent(QUOTA_QUERY)}`;
+  let cached: { body: unknown; at: number } | null = null;
+  const refresh = async (): Promise<void> => {
+    try {
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      cached = { body: await res.json(), at: now() };
+    } catch (e) {
+      log.warn(`quota prometheus ${baseUrl}: ${(e as Error).message}`);
+    }
+  };
+  void refresh();
+  const timer = setInterval(() => void refresh(), intervalMs);
+  timer.unref();
+  return {
+    get: () => (cached && now() - cached.at <= STALE_MS ? quotaFromPrometheus(cached.body, now()) : null),
+    refresh,
+    stop: () => clearInterval(timer),
+  };
+}

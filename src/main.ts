@@ -10,7 +10,7 @@ import { RunnerClient, defaultTokenFile } from './runner/client.ts';
 import { Hub } from './service/hub.ts';
 import { PrFeed, ghFetch, ghIsMerged, newPrCache } from './service/prs.ts';
 import { loadAnnounced } from './service/state.ts';
-import { readQuota } from './service/quota.ts';
+import { pollQuotaPrometheus, readQuota } from './service/quota.ts';
 import { full } from './util/errors.ts';
 import { readVersion } from './util/version.ts';
 import type { HubVersion } from './util/version.ts';
@@ -128,6 +128,10 @@ export async function start(
   const undo: Array<() => unknown> = [];
   try {
     const quotaGate = makeLogGate(Date.now, 15 * 60_000); // one line per distinct quota failure per 15 min
+    const quotaLog = { warn: (msg: string) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)) };
+    // quotaPrometheusUrl wins over quotaFile when both are set
+    const prom = settings.quotaPrometheusUrl ? pollQuotaPrometheus(settings.quotaPrometheusUrl, quotaLog) : null;
+    if (prom) undo.push(() => prom.stop());
     let hubRef: Hub | null = null; // late-bound: the feed is built before the hub
     const { githubUser, agentUser } = settings;
     if (!dev && !(githubUser && agentUser))
@@ -142,10 +146,7 @@ export async function start(
       settings,
       prFeed,
       authCheck: () => checkClaudeAuth(),
-      quota: () =>
-        readQuota(settings.quotaFile, Date.now(), {
-          warn: (msg) => void (quotaGate(msg) && log.child('hub.quota').warn(msg)),
-        }),
+      quota: () => (prom ? prom.get() : readQuota(settings.quotaFile, Date.now(), quotaLog)),
       log: log.child('hub.service'),
       dropSecret,
       configDir: dir,

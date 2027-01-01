@@ -27,7 +27,7 @@ const GH_ACTOR = /^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/; // a user, or a GitHub 
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
 
 // ---------- settings (optional keys in the same config.json) ----------
-export type LoadedSettings = HubSettings & { quotaFile?: string };
+export type LoadedSettings = HubSettings & { quotaFile?: string; quotaPrometheusUrl?: string };
 
 type Obj = Record<string, unknown>;
 
@@ -173,6 +173,7 @@ export function loadSettings(
       }
   }
   const quotaFile = optPath(root, 'quotaFile', 'quotaFile');
+  const quotaPrometheusUrl = optUrl(root, 'quotaPrometheusUrl', 'quotaPrometheusUrl');
   const githubUser = optStr(root, 'githubUser', 'githubUser');
   const agentUser = optStr(root, 'agentUser', 'agentUser');
   const po = root.prOwners;
@@ -236,5 +237,6 @@ export function loadSettings(
     autoCompactPct: optInt(root, 'autoCompactPct', 'autoCompactPct', 0, 100) ?? 70,
     ...(idlePrepMinutes === undefined ? {} : { idlePrepMinutes }),
     ...(quotaFile ? { quotaFile } : {}),
+    ...(quotaPrometheusUrl ? { quotaPrometheusUrl } : {}),
   };
 }
