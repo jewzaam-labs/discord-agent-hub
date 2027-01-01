@@ -1952,6 +1952,8 @@ function renderPins() {
   const list = pinnedList(prefs, sel);
   const nAlarm = alarmsOf(prefs, sel).length;
   const pinList = list.filter((x) => x.kind === 'pin');
+  const oldSec = box.querySelector('.pn');
+  const oldScrollTop = oldSec?.scrollTop ?? 0;
   box.replaceChildren();
   box.classList.toggle('hidden', !list.length);
   if (!list.length) return;
@@ -2002,6 +2004,7 @@ function renderPins() {
       sec.append(it);
     });
   box.append(sec);
+  sec.scrollTop = oldScrollTop;
 }
 function bodyEl(m) {
   if (m.role === 'inject') {
