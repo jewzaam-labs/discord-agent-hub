@@ -38,6 +38,7 @@ import { DISMISS_LABEL, trustedSources, type PrFeed, type RawPr } from './prs.ts
 import * as review from './review.ts';
 import * as rules from './rules.ts';
 import { Alerts } from './alerts.ts';
+import { SandboxFiles, sandboxFileHint } from './sandbox-files.ts';
 import { Schedules } from './schedules.ts';
 import { quotaGateHeld, quotaGateWindows } from '../web/public/format.js';
 import { ProcSampler } from '../util/proc-stats.ts';
@@ -321,6 +322,8 @@ const partName = (n: number): string => String(n).padStart(4, '0');
 
 export class Hub implements HubApi {
   private runner: RunnerPort;
+  private sbx: SandboxFiles; // files of sessions that run in a runner sandbox
+  private sandboxMode = false; // the runner moves sandbox files (last answer; the system prompt names the sandbox folders then)
   private settings: HubSettings;
   private configDir: string | undefined;
   private version: HubVersion | undefined;
@@ -397,6 +400,7 @@ export class Hub implements HubApi {
   constructor(o: HubOptions) {
     this.runner = o.runner;
     this.settings = o.settings;
+    this.sbx = new SandboxFiles(o.runner, o.settings.stateDir);
     this.configDir = o.configDir;
     this.version = o.version;
     this.prFeed = o.prFeed ?? null;
@@ -1336,10 +1340,18 @@ export class Hub implements HubApi {
     if (this.peerTurn.has(id)) return; // started by a thread message and this thread is not the spokesperson: only the spokesperson reports
     const { text: body, requested } = extractFiles(raw);
     this.recordPrOrigin(meta, raw);
-    const v = validate([...new Set([...requested, ...extra])], this.fileOpts());
-    const chatFiles: NonNullable<ChatMessage['files']> = [];
-    const lines = v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`);
     const tmpDirs: string[] = [];
+    let want = [...new Set([...requested, ...extra])];
+    const lines: string[] = [];
+    if (await this.sbx.enabled()) {
+      // the paths are sandbox paths: fetch the bytes, then check the local copies like any other file
+      const got = await this.sbx.fetch(id, want, tmpDirs);
+      want = got.paths;
+      lines.push(...got.lines);
+    }
+    const v = validate(want, this.fileOpts());
+    const chatFiles: NonNullable<ChatMessage['files']> = [];
+    lines.push(...v.rejected.map((r) => `(not attached: ${path.basename(r.path)}: ${r.reason})`));
     let total = 0;
     for (const f of v.ok) {
       if (f.size <= FILE_LIMIT) {
@@ -2241,7 +2253,7 @@ export class Hub implements HubApi {
       ruleText
         ? `The following rules are part of your instructions; you already have them, do not go looking for them in files:\n${ruleText}`
         : '',
-      fileHint(this.settings.fileRoots),
+      this.sandboxMode ? sandboxFileHint() : fileHint(this.settings.fileRoots),
       `Your thread folder: in\\${folder}, out\\${folder}`,
       `Thread title: ${meta.name}`,
     ]
@@ -2251,6 +2263,7 @@ export class Hub implements HubApi {
 
   private async ensureSession(meta: ThreadMeta): Promise<void> {
     if (this.mirror.has(meta.id) && !this.needPut.has(meta.id)) return;
+    this.sandboxMode = await this.sbx.enabled();
     const put = () =>
       this.runner.putSession(meta.id, {
         model: meta.model || DEFAULT_MODEL,
@@ -2293,6 +2306,11 @@ export class Hub implements HubApi {
     o: { attachments?: string[] | undefined; typing?: boolean; raw?: boolean; auto?: boolean } = {},
   ): Promise<void> {
     await this.ensureSession(meta);
+    // A sandbox session cannot read the hub's files: they go up first and the session is given the sandbox paths.
+    const attachments =
+      o.attachments?.length && (await this.sbx.enabled())
+        ? await this.sbx.upload(meta.id, o.attachments)
+        : o.attachments;
     const wasRunning = threadState(this.mirror.get(meta.id)) === 'running';
     let out = t;
     let newHash: string | undefined; // stored only after the runner accepted the send
@@ -2332,7 +2350,7 @@ export class Hub implements HubApi {
     }
     if (o.typing) this.setTyping(meta.id, true);
     try {
-      await this.runner.send(meta.id, out, o.attachments?.length ? o.attachments : undefined);
+      await this.runner.send(meta.id, out, attachments?.length ? attachments : undefined);
       this.setOrigin(meta, o.auto ? 'auto' : 'owner', wasRunning);
       if (handoff) {
         delete meta.pendingHandoff;

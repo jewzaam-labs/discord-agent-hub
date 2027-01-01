@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { isLoopbackHost } from '../config.ts';
 import { RunnerError } from '../service/types.ts';
@@ -228,6 +229,76 @@ export class RunnerClient implements RunnerPort {
 
   async remove(key: string): Promise<void> {
     await this.call('DELETE', `/v1/sessions/${encodeURIComponent(key)}`);
+  }
+
+  async features(): Promise<{ files: boolean }> {
+    const r = await this.call('GET', '/v1/health');
+    return { files: (r.json as { files?: unknown } | null)?.files === true };
+  }
+
+  /** One request with a streamed body or response (file bytes). The timeout is idle time, not total time, so a big file may take long. */
+  private stream(
+    method: string,
+    p: string,
+    send: ((req: http.ClientRequest) => Promise<void>) | undefined,
+    onOk: (res: http.IncomingMessage) => Promise<unknown>,
+  ): Promise<unknown> {
+    const o = this.opts(method, p, true);
+    o.timeout = Math.max(this.timeoutMs, 60_000);
+    return new Promise((resolve, reject) => {
+      const req = this.lib.request(o, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 400) {
+          const parts: Buffer[] = [];
+          res.on('data', (c: Buffer) => parts.length < 64 && parts.push(c));
+          res.on('end', () => reject(this.errorFrom(status, Buffer.concat(parts).toString('utf8'))));
+          res.on('error', () => reject(this.errorFrom(status, '')));
+          return;
+        }
+        onOk(res).then(resolve, (e: unknown) =>
+          reject(e instanceof RunnerError ? e : new RunnerError(0, (e as Error).message)),
+        );
+      });
+      req.on('timeout', () => req.destroy(new RunnerError(0, 'runner request timed out')));
+      req.on('error', (e) => reject(e instanceof RunnerError ? e : new RunnerError(0, e.message)));
+      if (send) send(req).catch((e: unknown) => req.destroy(e as Error));
+      else req.end();
+    });
+  }
+
+  async upload(key: string, name: string, file: string): Promise<string> {
+    const size = fs.statSync(file).size;
+    const p = `/v1/sessions/${encodeURIComponent(key)}/upload?name=${encodeURIComponent(name)}`;
+    const body = (await this.stream(
+      'PUT',
+      p,
+      async (req) => {
+        req.setHeader('Content-Type', 'application/octet-stream');
+        req.setHeader('Content-Length', size);
+        await pipeline(fs.createReadStream(file), req);
+      },
+      async (res) => {
+        const parts: Buffer[] = [];
+        for await (const c of res) parts.push(c as Buffer);
+        return Buffer.concat(parts).toString('utf8');
+      },
+    )) as string;
+    const r = JSON.parse(body) as { path?: unknown };
+    if (typeof r.path !== 'string') throw new RunnerError(0, 'runner returned no upload path');
+    return r.path;
+  }
+
+  async fetchFile(key: string, sandboxPath: string, dest: string): Promise<void> {
+    const p = `/v1/sessions/${encodeURIComponent(key)}/file?path=${encodeURIComponent(sandboxPath)}`;
+    try {
+      await this.stream('GET', p, undefined, async (res) => {
+        await pipeline(res, fs.createWriteStream(dest, { mode: 0o600 }));
+        if (!res.complete) throw new RunnerError(0, 'the file arrived incomplete');
+      });
+    } catch (e) {
+      fs.rmSync(dest, { force: true });
+      throw e;
+    }
   }
 
   events(
