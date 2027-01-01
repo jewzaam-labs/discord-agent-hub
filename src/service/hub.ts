@@ -1247,7 +1247,10 @@ export class Hub implements HubApi {
         if (isAuthError(e.code)) this.authSignal({ reactive: true });
         this.setTyping(id, false);
         this.compacts.delete(id);
-        this.notify(id, `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})`);
+        this.notify(
+          id,
+          `⚠ session error: ${safeText(e.code, 40)} (log ${safeText(e.logRef, 40)})${this.store.state.threads[id]?.model === 'local' ? '. This thread runs on the local model: check that the model server is on and reachable.' : ''}`,
+        );
         return;
       default:
         return;
@@ -2245,6 +2248,7 @@ export class Hub implements HubApi {
     const put = () =>
       this.runner.putSession(meta.id, {
         model: meta.model || DEFAULT_MODEL,
+        backend: meta.model === 'local' ? 'local' : 'claude', // the runner swaps a live session when it differs
         cwd: meta.cwd || this.settings.sourceRoot,
         appendSystemPrompt: this.systemPrompt(meta),
         ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
@@ -2457,6 +2461,7 @@ export class Hub implements HubApi {
         }
       }
       case 'model': {
+        if ((meta.model === 'local') !== (p.model === 'local')) return text(await this.swapModel(meta, p.model));
         meta.model = p.model;
         this.store.save();
         if (this.mirror.get(meta.id)?.state === 'running')
@@ -2518,6 +2523,28 @@ export class Hub implements HubApi {
         );
     }
     return NONE;
+  }
+
+  /** !model to or from the local model: the runner resumes the same conversation under the other model, in the same sandbox. Only between turns (a swap restarts the process), so a running turn is refused here, not queued; the runner refuses a conversation too large for the local window. */
+  private async swapModel(meta: ThreadMeta, model: string): Promise<string> {
+    if (this.mirror.get(meta.id)?.state === 'running') return 'A turn is running: try again when it finishes.';
+    const before = meta.model;
+    meta.model = model;
+    this.needPut.add(meta.id);
+    try {
+      await this.ensureSession(meta);
+    } catch (e) {
+      meta.model = before;
+      this.store.save();
+      if (e instanceof RunnerError && (e.status === 409 || e.status === 400)) return `Not switched: ${e.message}`;
+      this.log.error('model swap', { id: meta.id, detail: full(e) });
+      return 'Not switched: the session service could not be reached. Try again.';
+    }
+    this.store.save();
+    this.publish();
+    return model === 'local'
+      ? 'Switched to the local model; it applies from the next message.'
+      : `Switched to Claude (${model}); it applies from the next message.`;
   }
 
   private async newThread(arg: string, startText?: string, parseFolder = true): Promise<string> {

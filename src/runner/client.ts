@@ -201,7 +201,7 @@ export class RunnerClient implements RunnerPort {
 
   async putSession(
     key: string,
-    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string },
+    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string; backend?: 'claude' | 'local' },
   ): Promise<RunnerSession> {
     return (await this.call('PUT', `/v1/sessions/${encodeURIComponent(key)}`, body)).json as RunnerSession;
   }

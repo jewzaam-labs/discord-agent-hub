@@ -1,7 +1,7 @@
 // Hub commands (the `!` prefix; `/` text goes to Claude unchanged). parse() returns null for ordinary text.
 // fable is allowed for a thread's main session (user decision); the "never fable" rule is for sub-agents inside sessions.
 import { QUOTA_GATES } from '../web/public/format.js';
-export const MODELS: string[] = ['sonnet', 'haiku', 'opus', 'fable'];
+export const MODELS: string[] = ['sonnet', 'haiku', 'opus', 'fable', 'local'];
 
 export type Parsed =
   | { name: 'compact'; text: string }
@@ -49,7 +49,11 @@ export const COMMANDS: [string, string, string][] = [
     'global switch for thread-to-thread messages (default on; also in the board Owner menu); without an argument it shows the state. Anywhere',
   ],
   ['stop', '', 'thread: interrupt the running turn (the session stays resumable)'],
-  ['model', ` <${MODELS.join('|')}>`, "thread: set the model of this thread's session (applies from the next message)"],
+  [
+    'model',
+    ` <${MODELS.join('|')}>`,
+    "thread: set the model of this thread's session (applies from the next message). local is the local model: only between turns, and only when the conversation fits its window (else compact first); any other model switches back to Claude",
+  ],
   [
     'quota',
     ' <never|5h|7d|both>',

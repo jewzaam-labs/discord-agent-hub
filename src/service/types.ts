@@ -74,7 +74,7 @@ export interface RunnerPort {
   listSessions(): Promise<RunnerSession[]>;
   putSession(
     key: string,
-    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string },
+    body: { model: string; cwd: string; appendSystemPrompt?: string; sessionId?: string; backend?: 'claude' | 'local' },
   ): Promise<RunnerSession>;
   send(key: string, text: string, attachments?: string[]): Promise<void>;
   answer(key: string, requestId: string, answers: Record<string, string>): Promise<void>;
