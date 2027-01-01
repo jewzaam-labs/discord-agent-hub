@@ -151,3 +151,42 @@ test('an old runner or the laptop backend: no new route is called, files behave 
   await r2.hub.incoming({ threadId: id2, text: 'hi', origin: 'web' });
   assert.equal(r2.runner.sent.length, 1);
 });
+
+test('out: a file over the runner client ceiling is a "(not attached: ... too large for the hub)" line', async (t) => {
+  const h = await started(t);
+  sandboxed(h);
+  (h.runner as unknown as RunnerPort).fetchFile = async () => {
+    throw new RunnerError(413, 'too large for the hub');
+  };
+  const id = await h.thread();
+  const m = await reply(h, id, 'done', ['/sandbox/out/huge.zip']);
+  assert.match(m.text, /\(not attached: huge\.zip: too large for the hub\)/);
+});
+
+test('probe: a failed probe is never cached as "no"; once the runner said files, a failed probe is an error and a log line', async (t) => {
+  const h = await started(t);
+  sandboxed(h);
+  const r = h.runner as unknown as RunnerPort;
+  let mode: 'down' | 'up' = 'down';
+  r.features = async () => {
+    if (mode === 'down') throw new RunnerError(0, 'connection refused');
+    return { files: true };
+  };
+  const id = await h.thread();
+  // never reported files: a failed probe is "no" for this call only
+  await h.hub.incoming({ threadId: id, text: 'hi', origin: 'web' });
+  mode = 'up';
+  h.clock.t += 1;
+  const up = await h.hub.saveUpload(id, 'a.txt', Buffer.from('x'));
+  await h.hub.incoming({ threadId: id, text: 'look', origin: 'web', attachments: [up.handle] });
+  assert.ok(h.runner.sent.at(-1)!.attachments![0]!.startsWith('/sandbox/in/'), 'the next call asks again and gets yes');
+  // reported files, then the probe fails (after the 30 s cache)
+  mode = 'down';
+  h.clock.t += 60_000;
+  const up2 = await h.hub.saveUpload(id, 'b.txt', Buffer.from('y'));
+  const n = h.runner.sent.length;
+  const res = await h.hub.incoming({ threadId: id, text: 'again', origin: 'web', attachments: [up2.handle] });
+  assert.equal(res.kind, 'text', 'the user is told');
+  assert.equal(h.runner.sent.length, n, 'hub paths are not sent to a sandbox session');
+  assert.ok(h.logs.some((l) => JSON.stringify(l).includes('feature probe failed')));
+});

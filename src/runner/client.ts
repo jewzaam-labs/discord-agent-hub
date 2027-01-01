@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { isLoopbackHost } from '../config.ts';
@@ -25,7 +26,16 @@ export function defaultTokenFile(
   return path.posix.join(home, '.config', 'discord-agent-runner', 'token');
 }
 
+/**
+ * Hard ceiling on one file fetched from a session sandbox. The sandbox is an untrusted boundary and the bytes go to the hub's disk: this
+ * bounds the damage of a runaway or hostile file. It is a disk-safety bound, not a policy: the hub's own limits (20 MiB attach, the drop
+ * above it) decide what happens to any file below it.
+ */
+export const MAX_FETCH_BYTES = 1024 * 1024 * 1024;
+
 export interface RunnerClientOptions {
+  /** Test hook: replaces MAX_FETCH_BYTES. */
+  maxFetchBytes?: number;
   url: string;
   /** Literal token (tests); otherwise read from tokenFile. */
   token?: string;
@@ -84,6 +94,7 @@ export class RunnerClient implements RunnerPort {
   private timeoutMs: number;
   private sseIdleMs: number;
   private log?: Logger;
+  private maxFetch: number;
   private healthGate = makeLogGate(Date.now);
 
   constructor(o: RunnerClientOptions) {
@@ -98,6 +109,7 @@ export class RunnerClient implements RunnerPort {
     this.timeoutMs = o.timeoutMs ?? 15_000;
     this.sseIdleMs = o.sseIdleMs ?? 90_000;
     this.log = o.log;
+    this.maxFetch = o.maxFetchBytes ?? MAX_FETCH_BYTES;
   }
 
   private bearer(): string {
@@ -292,7 +304,16 @@ export class RunnerClient implements RunnerPort {
     const p = `/v1/sessions/${encodeURIComponent(key)}/file?path=${encodeURIComponent(sandboxPath)}`;
     try {
       await this.stream('GET', p, undefined, async (res) => {
-        await pipeline(res, fs.createWriteStream(dest, { mode: 0o600 }));
+        const tooBig = () => new RunnerError(413, 'too large for the hub');
+        if (Number(res.headers['content-length']) > this.maxFetch) {
+          res.destroy();
+          throw tooBig();
+        }
+        let n = 0;
+        const cap = new Transform({
+          transform: (c: Buffer, _enc, cb) => ((n += c.length) > this.maxFetch ? cb(tooBig()) : cb(null, c)),
+        });
+        await pipeline(res, cap, fs.createWriteStream(dest, { mode: 0o600 }));
         if (!res.complete) throw new RunnerError(0, 'the file arrived incomplete');
       });
     } catch (e) {

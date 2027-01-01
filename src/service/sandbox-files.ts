@@ -9,6 +9,8 @@ import path from 'node:path';
 import { RunnerError } from './types.ts';
 import type { RunnerPort } from './types.ts';
 import { hubGzDir } from '../util/files.ts';
+import { nullLogger } from '../util/logger.ts';
+import type { Logger } from '../util/logger.ts';
 import { ensureOwnerOnlyDir } from '../util/store.ts';
 
 const ENABLED_MS = 30_000;
@@ -35,21 +37,27 @@ export class SandboxFiles {
   private runner: RunnerPort;
   private stateDir: string;
   private now: () => number;
-  constructor(runner: RunnerPort, stateDir: string, now: () => number = Date.now) {
+  private log: Logger;
+  constructor(runner: RunnerPort, stateDir: string, log: Logger = nullLogger, now: () => number = Date.now) {
+    this.log = log;
     this.runner = runner;
     this.stateDir = stateDir;
     this.now = now;
   }
 
-  /** True when the runner moves sandbox files. Asked at most every 30 s; a failed ask counts as no. */
+  /** True when the runner moves sandbox files. Asked at most every 30 s. Throws when a runner that reported `files` can no longer be asked. */
   async enabled(): Promise<boolean> {
     const r = this.runner;
     if (!r.features || !r.upload || !r.fetchFile) return false;
     if (this.now() - this.at < ENABLED_MS && this.at) return this.on;
     try {
       this.on = (await r.features()).files;
-    } catch {
-      this.on = false;
+    } catch (e) {
+      // A failed probe is never cached. Once the runner has said it moves sandbox files, falling back to hub paths would send the
+      // session paths it cannot read: the failure surfaces instead (a RunnerError, and a log line).
+      this.log.warn('runner feature probe failed', { detail: String((e as Error)?.message ?? e).slice(0, 200) });
+      if (this.on) throw e;
+      return false;
     }
     this.at = this.now();
     return this.on;
