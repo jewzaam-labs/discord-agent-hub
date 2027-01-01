@@ -19,7 +19,13 @@ export type PartialEvent = { key: string; seq?: number; t?: string } & (
   | { type: 'file.refused'; reason: string }
   | { type: 'question.asked'; question: Question }
   | { type: 'question.cleared'; requestId: string; answered: boolean }
-  | { type: 'turn.finished'; result: 'success' | 'error' | 'interrupted'; costUsd?: number; contextPercent?: number }
+  | {
+      type: 'turn.finished';
+      result: 'success' | 'error' | 'interrupted';
+      reason?: string;
+      costUsd?: number;
+      contextPercent?: number;
+    }
   | { type: 'limit.reached'; resetsAt?: string }
   | { type: 'session.error'; code: string; logRef: string }
 );
