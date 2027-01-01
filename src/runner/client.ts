@@ -300,18 +300,19 @@ export class RunnerClient implements RunnerPort {
     return r.path;
   }
 
-  async fetchFile(key: string, sandboxPath: string, dest: string): Promise<void> {
+  async fetchFile(key: string, sandboxPath: string, dest: string, maxBytes?: number): Promise<void> {
+    const limit = Math.min(this.maxFetch, maxBytes ?? Infinity);
     const p = `/v1/sessions/${encodeURIComponent(key)}/file?path=${encodeURIComponent(sandboxPath)}`;
     try {
       await this.stream('GET', p, undefined, async (res) => {
         const tooBig = () => new RunnerError(413, 'too large for the hub');
-        if (Number(res.headers['content-length']) > this.maxFetch) {
+        if (Number(res.headers['content-length']) > limit) {
           res.destroy();
           throw tooBig();
         }
         let n = 0;
         const cap = new Transform({
-          transform: (c: Buffer, _enc, cb) => ((n += c.length) > this.maxFetch ? cb(tooBig()) : cb(null, c)),
+          transform: (c: Buffer, _enc, cb) => ((n += c.length) > limit ? cb(tooBig()) : cb(null, c)),
         });
         await pipeline(res, cap, fs.createWriteStream(dest, { mode: 0o600 }));
         if (!res.complete) throw new RunnerError(0, 'the file arrived incomplete');

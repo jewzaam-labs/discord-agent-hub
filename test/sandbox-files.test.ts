@@ -6,6 +6,7 @@ import test from 'node:test';
 import { RunnerError } from '../src/service/types.ts';
 import type { RunnerPort } from '../src/service/types.ts';
 import { hubGzDir } from '../src/util/files.ts';
+import { SandboxFiles } from '../src/service/sandbox-files.ts';
 import { makeHub } from '../testkit/fake-runner.ts';
 import type { Harness } from '../testkit/fake-runner.ts';
 
@@ -189,4 +190,53 @@ test('probe: a failed probe is never cached as "no"; once the runner said files,
   assert.equal(res.kind, 'text', 'the user is told');
   assert.equal(h.runner.sent.length, n, 'hub paths are not sent to a sandbox session');
   assert.ok(h.logs.some((l) => JSON.stringify(l).includes('feature probe failed')));
+});
+
+test('out: a file the hub would refuse by name is never fetched (nothing is written to the hub disk for it)', async (t) => {
+  const h = await started(t);
+  const sb = sandboxed(h);
+  const id = await h.thread();
+  for (const p of [
+    '/sandbox/out/run.exe',
+    '/sandbox/out/my-token.txt',
+    '/tmp/.ssh/notes.txt',
+    '/sandbox/out/.env.md',
+    '/sandbox/out/noext',
+  ])
+    sb.files.set(p, Buffer.from('x'));
+  sb.files.set('/sandbox/out/ok.png', Buffer.from('x'));
+  const m = await reply(h, id, 'done', [...sb.files.keys()]);
+  assert.deepEqual(sb.fetched, ['/sandbox/out/ok.png'], 'only the allowed name was asked for');
+  assert.ok(!sb.fetched.some((p) => /exe|token|ssh|env|noext/.test(p)));
+  assert.match(m.text, /run\.exe: type \.exe not allowed/);
+  assert.match(m.text, /my-token\.txt: looks like a secret/);
+  assert.match(m.text, /notes\.txt: looks like a secret/);
+  assert.match(m.text, /noext: type \(none\) not allowed/);
+});
+
+test('out: one reply has a cumulative fetch budget; files past it are "(not attached: reply too large)"', async (t) => {
+  const h = await started(t);
+  const sizes: Record<string, number> = { 'a.png': 6, 'b.png': 6, 'c.png': 4, 'd.png': 1 };
+  const fetched: string[] = [];
+  const runner = {
+    fetchFile: async (_k: string, p: string, dest: string, max?: number) => {
+      fetched.push(p);
+      const n = sizes[path.posix.basename(p)]!;
+      if (max !== undefined && n > max) throw new RunnerError(413, 'too large for the hub');
+      fs.writeFileSync(dest, Buffer.alloc(n, 1));
+    },
+  } as unknown as RunnerPort;
+  const f = new SandboxFiles(runner, h.settings.stateDir, undefined, undefined, 10);
+  const tmp: string[] = [];
+  const r = await f.fetch(
+    'k',
+    ['a.png', 'b.png', 'c.png', 'd.png'].map((n) => '/sandbox/out/' + n),
+    tmp,
+  );
+  assert.deepEqual(
+    r.paths.map((p) => path.basename(p)),
+    ['a.png', 'c.png'],
+  );
+  assert.deepEqual(r.lines, ['(not attached: b.png: reply too large)', '(not attached: d.png: reply too large)']);
+  assert.ok(!fetched.includes('/sandbox/out/d.png'), 'nothing is asked for once the budget is used up');
 });
